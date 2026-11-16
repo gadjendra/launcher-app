@@ -1,0 +1,211 @@
+package com.example
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.data.AndroidAppsRepository
+import com.example.data.DefaultFontSettingsRepository
+import com.example.data.DefaultIndicatorColorRepository
+import com.example.data.DefaultWallpaperRepository
+import com.example.data.DefaultWeatherRepository
+import com.example.data.SystemStatusMonitor
+import com.example.data.WEATHER_REFRESH_INTERVAL_MS
+import com.example.ui.LauncherScreen
+import com.example.ui.LauncherViewModel
+import com.example.ui.theme.VoidHomeTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: LauncherViewModel by viewModels {
+        LauncherViewModel.Factory(
+            repository = AndroidAppsRepository(applicationContext),
+            weatherRepository = DefaultWeatherRepository(applicationContext),
+            wallpaperRepository = DefaultWallpaperRepository(applicationContext),
+            indicatorColorRepository = DefaultIndicatorColorRepository(applicationContext),
+            fontSettingsRepository = DefaultFontSettingsRepository(applicationContext),
+        )
+    }
+
+    private lateinit var statusMonitor: SystemStatusMonitor
+    private val homePressedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    private val packageChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            viewModel.refreshAll()
+        }
+    }
+
+    private var isPackageReceiverRegistered = false
+    private var needsRefreshOnResume = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        statusMonitor = SystemStatusMonitor(applicationContext)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+
+        registerPackageReceiver()
+
+        setContent {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            VoidHomeTheme(fontOption = uiState.fontSettings.fontOption) {
+                val listState: LazyListState = rememberLazyListState()
+                var resetOverlaySignal by remember { mutableIntStateOf(0) }
+
+                val lifecycleOwner = LocalLifecycleOwner.current
+                LaunchedEffect(lifecycleOwner) {
+                    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (true) {
+                            delay(WEATHER_REFRESH_INTERVAL_MS)
+                            viewModel.refreshWeatherIfStale()
+                        }
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    homePressedEvents.collect {
+                        resetOverlaySignal += 1
+                        viewModel.clearSearch()
+                        viewModel.selectAppForMenu(null)
+                        viewModel.closeCityPicker()
+                        listState.scrollToItem(0)
+                    }
+                }
+
+                LauncherScreen(
+                    uiState = uiState,
+                    statusStreams = statusMonitor.streams,
+                    listState = listState,
+                    getCachedAppIcon = viewModel::getCachedAppIcon,
+                    resetOverlaySignal = resetOverlaySignal,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onMoveHomeAppUp = viewModel::moveHomeAppUp,
+                    onMoveHomeAppDown = viewModel::moveHomeAppDown,
+                    onMoveHomeAppToTop = viewModel::moveHomeAppToTop,
+                    onMoveHomeAppToEnd = viewModel::moveHomeAppToEnd,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onOpenCityPicker = viewModel::openCityPicker,
+                    onCloseCityPicker = viewModel::closeCityPicker,
+                    onCitySearchQueryChange = viewModel::onCitySearchQueryChange,
+                    onCitySearchSubmit = viewModel::submitCitySearch,
+                    onSelectCity = viewModel::selectCity,
+                    onSelectLocationMode = viewModel::selectLocationMode,
+                    onLocationPermissionResult = viewModel::onLocationPermissionResult,
+                    onSelectHomeIconStyle = viewModel::setHomeIconStyle,
+                    onPickWallpaperUri = viewModel::onWallpaperSelected,
+                    onOpenWallpaperCrop = viewModel::onOpenExistingWallpaperCrop,
+                    onConfirmWallpaperCrop = viewModel::onConfirmWallpaperCrop,
+                    onCancelWallpaperCrop = viewModel::onCancelWallpaperCrop,
+                    onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                    onWallpaperAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                    onResetWallpaperAdjustments = viewModel::onResetWallpaperAdjustments,
+                    onVignetteChange = viewModel::onVignetteChanged,
+                    onResetVignette = viewModel::onResetVignette,
+                    onWallpaperPickFailed = viewModel::onWallpaperPickFailed,
+                    onClearWallpaperError = viewModel::clearWallpaperError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
+                    onUpdateCustomIndicatorColorsChange = viewModel::onUpdateCustomIndicatorColorsChange,
+                    onResetIndicatorColors = viewModel::onResetIndicatorColors,
+                    onSelectFont = viewModel::onSelectFont,
+                    onUpdateFontColor = viewModel::onUpdateFontColor,
+                    onUpdateFontColorChange = viewModel::onUpdateFontColorChange,
+                    onResetFontSettings = viewModel::onResetFontSettings,
+                )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        statusMonitor.start()
+        needsRefreshOnResume = false
+    }
+
+    override fun onStop() {
+        statusMonitor.stop()
+        needsRefreshOnResume = true
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        homePressedEvents.tryEmit(Unit)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshOnResume()
+        viewModel.refreshWeatherIfStale()
+        if (needsRefreshOnResume) {
+            statusMonitor.refreshNow()
+            needsRefreshOnResume = false
+        }
+        statusMonitor.startTrafficPolling()
+    }
+
+    override fun onPause() {
+        statusMonitor.stopTrafficPolling()
+        needsRefreshOnResume = true
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (isPackageReceiverRegistered) {
+            runCatching { unregisterReceiver(packageChangeReceiver) }
+            isPackageReceiverRegistered = false
+        }
+        super.onDestroy()
+    }
+
+    private fun registerPackageReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(packageChangeReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(packageChangeReceiver, filter)
+        }
+        isPackageReceiverRegistered = true
+    }
+}

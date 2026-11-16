@@ -1,0 +1,226 @@
+package com.example.data
+
+import android.content.Context
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as lerpRgb
+import androidx.compose.ui.graphics.toArgb
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.example.ui.theme.BatteryHighGreen
+import com.example.ui.theme.BatteryLowRed
+import com.example.ui.theme.BatteryMediumYellow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlin.math.abs
+
+@Immutable
+data class IndicatorPaletteColors(
+    val high: Color,
+    val medium: Color,
+    val low: Color,
+)
+
+enum class IndicatorPalettePreset(
+    val id: String,
+    val colors: IndicatorPaletteColors,
+) {
+    CLASSIC(
+        id = "classic",
+        colors = IndicatorPaletteColors(
+            high = BatteryHighGreen,
+            medium = BatteryMediumYellow,
+            low = BatteryLowRed,
+        ),
+    ),
+    COOL(
+        id = "cool",
+        colors = IndicatorPaletteColors(
+            high = Color(0xFF2DD4BF),
+            medium = Color(0xFF3B82F6),
+            low = Color(0xFFA855F7),
+        ),
+    ),
+    NEON(
+        id = "neon",
+        colors = IndicatorPaletteColors(
+            high = Color(0xFFA3E635),
+            medium = Color(0xFFFB923C),
+            low = Color(0xFFEC4899),
+        ),
+    ),
+    AMBER(
+        id = "amber",
+        colors = IndicatorPaletteColors(
+            high = Color(0xFFFDE047),
+            medium = Color(0xFFF97316),
+            low = Color(0xFFB91C1C),
+        ),
+    ),
+    MONO(
+        id = "mono",
+        colors = IndicatorPaletteColors(
+            high = Color(0xFFFFFFFF),
+            medium = Color(0xFFB4B4B4),
+            low = Color(0xFF525252),
+        ),
+    ),
+    CUSTOM(
+        id = "custom",
+        colors = IndicatorPaletteColors(
+            high = BatteryHighGreen,
+            medium = BatteryMediumYellow,
+            low = BatteryLowRed,
+        ),
+    );
+
+    companion object {
+        fun fromId(id: String?): IndicatorPalettePreset =
+            entries.firstOrNull { it.id == id } ?: CLASSIC
+    }
+}
+
+@Immutable
+data class IndicatorColorSettings(
+    val selectedPreset: IndicatorPalettePreset = IndicatorPalettePreset.CLASSIC,
+    val customColors: IndicatorPaletteColors = IndicatorPalettePreset.CLASSIC.colors,
+) {
+    val activeColors: IndicatorPaletteColors
+        get() = if (selectedPreset == IndicatorPalettePreset.CUSTOM) {
+            customColors
+        } else {
+            selectedPreset.colors
+        }
+}
+
+interface IndicatorColorRepository {
+    val settings: Flow<IndicatorColorSettings>
+    suspend fun selectPreset(preset: IndicatorPalettePreset)
+    suspend fun updateCustomColors(colors: IndicatorPaletteColors)
+    suspend fun resetToClassic()
+}
+
+object NoOpIndicatorColorRepository : IndicatorColorRepository {
+    override val settings: Flow<IndicatorColorSettings> = flowOf(IndicatorColorSettings())
+    override suspend fun selectPreset(preset: IndicatorPalettePreset) {}
+    override suspend fun updateCustomColors(colors: IndicatorPaletteColors) {}
+    override suspend fun resetToClassic() {}
+}
+
+class DefaultIndicatorColorRepository(
+    private val context: Context,
+) : IndicatorColorRepository {
+
+    private val presetKey = stringPreferencesKey("indicator_palette_id")
+    private val customHighKey = intPreferencesKey("indicator_custom_high")
+    private val customMediumKey = intPreferencesKey("indicator_custom_medium")
+    private val customLowKey = intPreferencesKey("indicator_custom_low")
+
+    override val settings: Flow<IndicatorColorSettings> =
+        context.launcherDataStore.data.map { prefs ->
+            val preset = IndicatorPalettePreset.fromId(prefs[presetKey])
+            val defaults = IndicatorPalettePreset.CLASSIC.colors
+            val customColors = IndicatorPaletteColors(
+                high = prefs[customHighKey]?.let(::Color) ?: defaults.high,
+                medium = prefs[customMediumKey]?.let(::Color) ?: defaults.medium,
+                low = prefs[customLowKey]?.let(::Color) ?: defaults.low,
+            )
+            IndicatorColorSettings(
+                selectedPreset = preset,
+                customColors = customColors,
+            )
+        }
+
+    override suspend fun selectPreset(preset: IndicatorPalettePreset) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[presetKey] = preset.id
+        }
+    }
+
+    override suspend fun updateCustomColors(colors: IndicatorPaletteColors) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[presetKey] = IndicatorPalettePreset.CUSTOM.id
+            prefs[customHighKey] = colors.high.toArgb()
+            prefs[customMediumKey] = colors.medium.toArgb()
+            prefs[customLowKey] = colors.low.toArgb()
+        }
+    }
+
+    override suspend fun resetToClassic() {
+        context.launcherDataStore.edit { prefs ->
+            prefs[presetKey] = IndicatorPalettePreset.CLASSIC.id
+        }
+    }
+}
+
+fun indicatorColorForPercent(
+    percent: Int,
+    palette: IndicatorPaletteColors = IndicatorPalettePreset.CLASSIC.colors,
+): Color = indicatorColorForPercent(percent.toFloat(), palette)
+
+fun indicatorColorForPercent(
+    percent: Float,
+    palette: IndicatorPaletteColors = IndicatorPalettePreset.CLASSIC.colors,
+): Color {
+    val clamped = percent.coerceIn(0f, 100f)
+    return when {
+        clamped >= 70f -> palette.high
+        clamped > 50f -> lerpIndicatorColor(palette.high, palette.medium, (70f - clamped) / 20f)
+        clamped == 50f -> palette.medium
+        clamped > 20f -> lerpIndicatorColor(palette.medium, palette.low, (50f - clamped) / 30f)
+        else -> palette.low
+    }
+}
+
+internal fun lerpIndicatorColor(
+    start: Color,
+    end: Color,
+    t: Float,
+): Color {
+    val f = t.coerceIn(0f, 1f)
+    val r1 = start.red
+    val g1 = start.green
+    val b1 = start.blue
+    val max1 = maxOf(r1, g1, b1)
+    val min1 = minOf(r1, g1, b1)
+    val delta1 = max1 - min1
+    val sat1 = if (max1 > 0f) delta1 / max1 else 0f
+
+    val r2 = end.red
+    val g2 = end.green
+    val b2 = end.blue
+    val max2 = maxOf(r2, g2, b2)
+    val min2 = minOf(r2, g2, b2)
+    val delta2 = max2 - min2
+    val sat2 = if (max2 > 0f) delta2 / max2 else 0f
+
+    // When either endpoint is grayscale/white (near-zero saturation), blend in sRGB to avoid phantom hue tints
+    if (sat1 < 0.08f || sat2 < 0.08f) {
+        return lerpRgb(start, end, f)
+    }
+
+    val hue1 = rgbDeltaToHue(r1, g1, b1, max1, delta1)
+    val hue2 = rgbDeltaToHue(r2, g2, b2, max2, delta2)
+
+    var deltaHue = hue2 - hue1
+    if (abs(deltaHue) > 180f) {
+        deltaHue += if (deltaHue > 0f) -360f else 360f
+    }
+    val hue = ((hue1 + deltaHue * f) % 360f + 360f) % 360f
+    val sat = (sat1 + (sat2 - sat1) * f).coerceIn(0f, 1f)
+    val value = (max1 + (max2 - max1) * f).coerceIn(0f, 1f)
+    return Color.hsv(hue = hue, saturation = sat, value = value)
+}
+
+private fun rgbDeltaToHue(r: Float, g: Float, b: Float, max: Float, delta: Float): Float {
+    if (delta <= 1e-6f) return 0f
+    val raw = when (max) {
+        r -> ((g - b) / delta) % 6f
+        g -> ((b - r) / delta) + 2f
+        else -> ((r - g) / delta) + 4f
+    }
+    val deg = raw * 60f
+    return if (deg < 0f) deg + 360f else deg
+}

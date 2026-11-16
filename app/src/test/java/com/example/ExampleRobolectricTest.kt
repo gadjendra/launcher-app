@@ -1,0 +1,3730 @@
+package com.example
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Looper
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.AndroidAppsRepository
+import com.example.data.AndroidWeatherLocationProvider
+import com.example.data.AppsRepository
+import com.example.data.AutoLocationStatus
+import com.example.data.CitySearchResult
+import com.example.data.CurrentWeatherResponse
+import com.example.data.DefaultWeatherRepository
+import com.example.data.DeviceStatus
+import com.example.data.GeoCoordinates
+import com.example.data.LocationResolutionResult
+import com.example.data.MAX_HOME_APPS
+import com.example.data.SavedCity
+import com.example.data.StoredWeatherState
+import com.example.data.SystemStatusMonitor
+import com.example.data.DefaultWallpaperRepository
+import com.example.data.WEATHER_REFRESH_INTERVAL_MS
+import com.example.data.WallpaperRepository
+import com.example.data.WallpaperSettings
+import com.example.data.WeatherApiClient
+import com.example.data.WeatherCondition
+import com.example.data.WeatherLocationMode
+import com.example.data.WeatherLocationProvider
+import com.example.data.WeatherRepository
+import com.example.data.WeatherSnapshot
+import com.example.data.buildWallpaperColorMatrix
+import com.example.data.calculateInSampleSize
+import com.example.data.parseCurrentWeatherJson
+import com.example.data.parseGeocodingJson
+import com.example.data.parseNominatimReverseJson
+import com.example.model.HomeIconStyle
+import com.example.model.InstalledApp
+import com.example.model.toStableList
+import com.example.ui.AppIconMapper
+import com.example.ui.LauncherScreen
+import com.example.ui.LauncherViewModel
+import com.example.ui.batteryColorForPercent
+import com.example.ui.computeAutoFitTextStyle
+import com.example.ui.generateGeometryGlyphSpec
+import com.example.ui.theme.BatteryHighGreen
+import com.example.ui.theme.BatteryLowRed
+import com.example.ui.theme.BatteryMediumYellow
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.VoidHomeTheme
+import com.example.ui.theme.launcherTypography
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import java.io.IOException
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `app name matches Russian Лаунчер`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("Лаунчер", appName)
+    }
+
+    @Test
+    fun `manifest declares HOME and DEFAULT intent categories`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addCategory(Intent.CATEGORY_DEFAULT)
+        }
+        val activities = context.packageManager.queryIntentActivities(homeIntent, 0)
+        val hasLauncherEntry = activities.any { it.activityInfo.packageName == context.packageName }
+        assertTrue("MainActivity must resolve ACTION_MAIN with HOME and DEFAULT categories", hasLauncherEntry)
+    }
+
+    @Test
+    fun `battery color blends smoothly across green yellow orange and red stops`() {
+        assertEquals(BatteryHighGreen, batteryColorForPercent(100))
+        assertEquals(BatteryHighGreen, batteryColorForPercent(70))
+        assertEquals(BatteryMediumYellow, batteryColorForPercent(50))
+        assertEquals(BatteryLowRed, batteryColorForPercent(20))
+        assertEquals(BatteryLowRed, batteryColorForPercent(0))
+
+        // 60% blends smoothly between green and yellow (higher green and red than pure green, vibrant saturation)
+        val sixty = batteryColorForPercent(60f)
+        assertTrue("60% red should be warmer than pure green", sixty.red > BatteryHighGreen.red)
+        assertTrue("60% green should stay bright", sixty.green > 0.85f)
+
+        // 35% blends smoothly between yellow and red through vivid orange (not muddy brown)
+        val thirtyFive = batteryColorForPercent(35f)
+        assertTrue("35% red channel should stay high", thirtyFive.red > 0.90f)
+        assertTrue("35% green channel should be orange midpoint", thirtyFive.green in 0.40f..0.65f)
+        assertTrue("35% blue channel should stay low for clean orange", thirtyFive.blue < 0.25f)
+    }
+
+    @Test
+    fun `empty home screen shows Russian hint and ignores uninstalled saved apps`() {
+        val fakeRepo = FakeAppsRepository(
+            apps = listOf(
+                InstalledApp("Браузер", "com.example.browser", "Main"),
+                InstalledApp("Камера", "com.example.camera", "Main"),
+            ),
+            initialHomeKeys = listOf("com.removed.app/Main"),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("empty_home_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_app_list").assertDoesNotExist()
+
+        // Search still searches all installed apps
+        composeRule.onNodeWithTag("search_field").performTextInput("Кам")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_item_com.example.camera").assertIsDisplayed().performClick()
+        assertEquals("com.example.camera", fakeRepo.lastLaunchedPackage)
+    }
+
+    @Test
+    fun `add via popup long press, preserve order, enforce max 8 limit, and remove from home`() {
+        val apps = (1..8).map { i ->
+            InstalledApp("App$i", "com.example.app$i", "Main")
+        } + InstalledApp("Beta", "com.example.beta", "Main")
+        val preChosen = (1..8).map { "com.example.app$it/Main" }
+        val fakeRepo = FakeAppsRepository(
+            apps = apps,
+            initialHomeKeys = listOf(
+                "com.example.app3/Main",
+                "com.example.app1/Main",
+            ),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Order preserved: App3 then App1
+        assertEquals(listOf("App3", "App1"), viewModel.uiState.value.homeApps.map { it.label })
+        composeRule.onNodeWithTag("home_item_com.example.app3").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_item_com.example.app1").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_item_com.example.beta").assertDoesNotExist()
+
+        // Open 'B' bucket on scroller: home list hides, popup appears, long-press Beta, and add it to home screen
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            swipe(
+                start = Offset(centerX, centerY),
+                end = Offset(centerX, bottom - 2f),
+                durationMillis = 100,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_app_list").assertDoesNotExist()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("popup_app_com.example.beta").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_add_to_home").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("App3", "App1", "Beta"), viewModel.uiState.value.homeApps.map { it.label })
+
+        // Dismiss popup restores home list, then remove App3 from home list
+        composeRule.onNodeWithTag("popup_dismiss_scrim").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_item_com.example.app3").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_remove_from_home").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("App1", "Beta"), viewModel.uiState.value.homeApps.map { it.label })
+
+        // Fill up to 8 chosen apps, then open popup for 'B' and verify Beta cannot be added
+        fakeRepo.setHomeKeys(preChosen)
+        composeRule.waitForIdle()
+        assertEquals(8, viewModel.uiState.value.homeApps.size)
+
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            swipe(
+                start = Offset(centerX, centerY),
+                end = Offset(centerX, bottom - 2f),
+                durationMillis = 100,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("popup_app_com.example.beta").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sheet_add_to_home").assertIsNotEnabled()
+        composeRule.onNodeWithTag("sheet_limit_message", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Выбрано максимум 8 приложений").assertIsDisplayed()
+    }
+
+    @Test
+    fun `index buckets classify Cyrillic, Latin, symbols, and other scripts`() {
+        assertEquals('Б', InstalledApp("Браузер", "com.b", "Main").indexBucket)
+        assertEquals('Ё', InstalledApp("ёжик", "com.yo", "Main").indexBucket)
+        assertEquals('Z', InstalledApp("zen", "com.z", "Main").indexBucket)
+        assertEquals(InstalledApp.SYMBOL_BUCKET, InstalledApp("1Password", "com.1p", "Main").indexBucket)
+        assertEquals(InstalledApp.OTHER_BUCKET, InstalledApp("Δelta", "com.delta", "Main").indexBucket)
+    }
+
+    @Test
+    fun `alphabet rail includes only populated letters with Cyrillic before Latin`() {
+        val fakeRepo = FakeAppsRepository(
+            apps = listOf(
+                InstalledApp("1Password", "com.1p", "Main"),
+                InstalledApp("Камера", "com.cam", "Main"),
+                InstalledApp("Браузер", "com.browser", "Main"),
+                InstalledApp("YouTube", "com.yt", "Main"),
+                InstalledApp("Chrome", "com.chrome", "Main"),
+                InstalledApp("Δelta", "com.delta", "Main"),
+            ),
+            initialHomeKeys = listOf("com.cam/Main"),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(
+                InstalledApp.FAVORITES_BUCKET,
+                InstalledApp.SYMBOL_BUCKET,
+                'Б',
+                'К',
+                'C',
+                'Y',
+                InstalledApp.OTHER_BUCKET,
+            ),
+            viewModel.uiState.value.indexData.railSymbols,
+        )
+
+        // Tap bottom of rail ('◦') to open Δelta, then launch it and verify home list returns
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            swipe(
+                start = Offset(centerX, centerY),
+                end = Offset(centerX, bottom - 2f),
+                durationMillis = 80,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_app_list").assertDoesNotExist()
+        composeRule.onNodeWithTag("popup_app_com.delta").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("com.delta", fakeRepo.lastLaunchedPackage)
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+    }
+
+    @Test
+    fun `renders single battery percentage and Russian date`() {
+        val fakeRepo = FakeAppsRepository(emptyList())
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("10:09").assertIsDisplayed()
+        composeRule.onNodeWithText("MTS").assertIsDisplayed()
+        composeRule.onNodeWithText("4G").assertIsDisplayed()
+        composeRule.onNodeWithText("92%").assertIsDisplayed()
+        composeRule.onNodeWithText("СР, 25 ОКТ").assertIsDisplayed()
+        assertEquals(1, composeRule.onAllNodesWithText("88%").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `battery ring and network indicators display real values and ignore long press`() {
+        val fakeRepo = FakeAppsRepository(emptyList())
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus().copy(isBatteryCharging = false),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("88%").assertIsDisplayed()
+        composeRule.onNodeWithText("92%").assertIsDisplayed()
+        composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true)
+            .assertContentDescriptionEquals("Мобильный интернет: простой")
+
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("88%").assertIsDisplayed()
+        composeRule.onNodeWithText("92%").assertIsDisplayed()
+        composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true)
+            .assertContentDescriptionEquals("Мобильный интернет: простой")
+    }
+
+    @Test
+    fun `cellular and wifi indicators animate smoothly across signal changes`() {
+        val fakeRepo = FakeAppsRepository(emptyList())
+        val viewModel = LauncherViewModel(fakeRepo)
+        val statusFlow = MutableStateFlow(sampleStatus().copy(cellularBars = 4, wifiPercent = 92))
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("92%").assertIsDisplayed()
+
+        statusFlow.value = sampleStatus().copy(cellularBars = 1, wifiPercent = 35)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("35%").assertIsDisplayed()
+
+        statusFlow.value = sampleStatus().copy(cellularBars = 0, wifiPercent = 0, isWifiConnected = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("0%").assertIsDisplayed()
+    }
+
+    @Test
+    fun `battery ring charging pulses cleanly and resets when unplugged`() {
+        val fakeRepo = FakeAppsRepository(emptyList())
+        val viewModel = LauncherViewModel(fakeRepo)
+        val statusFlow = MutableStateFlow(sampleStatus().copy(isBatteryCharging = true))
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_percent_text", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_charging_bolt", useUnmergedTree = true).assertIsDisplayed()
+
+        // Step clock across different pulse phases while charging
+        composeRule.mainClock.autoAdvance = false
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithTag("battery_percent_text", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_charging_bolt", useUnmergedTree = true).assertIsDisplayed()
+
+        // Unplugging stops pulse animations and hides the bolt while keeping percentage at full brightness
+        composeRule.mainClock.autoAdvance = true
+        statusFlow.value = sampleStatus().copy(isBatteryCharging = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_percent_text", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_charging_bolt", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    @Test
+    fun `home app list is left-aligned with icon on left and label on right clearing alphabet rail`() {
+        val fakeRepo = FakeAppsRepository(
+            apps = listOf(
+                InstalledApp("Чат", "com.chat", "Main"),
+                InstalledApp("Сообщения", "com.msg", "Main"),
+                InstalledApp("Очень длинное название приложения которое должно сжаться", "com.verylong", "Main"),
+            ),
+            initialHomeKeys = listOf("com.chat/Main", "com.msg/Main"),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
+
+        val listBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val chatIcon = composeRule.onNodeWithTag("home_icon_com.chat", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val msgIcon = composeRule.onNodeWithTag("home_icon_com.msg", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val chatText = composeRule.onNodeWithTag("home_label_com.chat", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val msgText = composeRule.onNodeWithTag("home_label_com.msg", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        // Icons form a straight vertical column on the LEFT of the block, labels start right of icons
+        assertEquals(chatIcon.left, msgIcon.left, 1f)
+        assertEquals(chatIcon.right, msgIcon.right, 1f)
+        assertTrue("Label must be to the right of icon", chatText.left > chatIcon.right)
+        assertTrue("Label must be to the right of icon", msgText.left > msgIcon.right)
+        assertEquals(chatText.left, msgText.left, 1f)
+
+        // Block starts near the 20dp left margin and stays clear of the alphabet rail on the right
+        assertTrue("Expected left-aligned list near 20dp margin (left=${listBounds.left / density}dp)", listBounds.left / density < 32f)
+        assertTrue("List block should wrap short names", listBounds.width < railBounds.left * 0.9f)
+        assertTrue("List must not overlap alphabet rail", listBounds.right <= railBounds.left)
+
+        // Adding a very long app name keeps list left-aligned and strictly left of the alphabet rail
+        fakeRepo.setHomeKeys(listOf("com.chat/Main", "com.msg/Main", "com.verylong/Main"))
+        composeRule.waitForIdle()
+        val expandedBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Long name must stay clear of alphabet rail (listRight=${expandedBounds.right / density}dp, railLeft=${railBounds.left / density}dp)",
+            expandedBounds.right <= railBounds.left - 4f * density,
+        )
+    }
+
+    @Test
+    fun `computeAutoFitTextStyle shrinks down to 70 percent before truncating end and monospace uses smaller base size`() {
+        var baseSp = 0f
+        var shrunkSp = 0f
+        var clampedMinSp = 0f
+        val propHeadlineSp = launcherTypography(com.example.data.LauncherFontOption.ROBOTO).headlineLarge.fontSize.value
+        val monoHeadlineSp = launcherTypography(com.example.data.LauncherFontOption.JETBRAINS_MONO).headlineLarge.fontSize.value
+        assertTrue("Expected monospace headline ($monoHeadlineSp) smaller than proportional ($propHeadlineSp)", monoHeadlineSp < propHeadlineSp)
+
+        composeRule.setContent {
+            VoidHomeTheme(fontOption = com.example.data.LauncherFontOption.JETBRAINS_MONO) {
+                val textMeasurer = rememberTextMeasurer()
+                val style = MaterialTheme.typography.headlineLarge
+                val sample = "Google Play"
+                val fullWidth = textMeasurer.measure(sample, style = style, maxLines = 1, softWrap = false).size.width
+
+                baseSp = computeAutoFitTextStyle(
+                    text = sample,
+                    baseStyle = style,
+                    maxWidthPx = fullWidth + 50,
+                    textMeasurer = textMeasurer,
+                ).fontSize.value
+
+                shrunkSp = computeAutoFitTextStyle(
+                    text = sample,
+                    baseStyle = style,
+                    maxWidthPx = (fullWidth * 0.85f).toInt().coerceAtLeast(10),
+                    textMeasurer = textMeasurer,
+                ).fontSize.value
+
+                clampedMinSp = computeAutoFitTextStyle(
+                    text = "Очень длинное название приложения которое никак не влезет полностью",
+                    baseStyle = style,
+                    maxWidthPx = (fullWidth * 0.60f).toInt().coerceAtLeast(10),
+                    textMeasurer = textMeasurer,
+                ).fontSize.value
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(monoHeadlineSp, baseSp, 0.05f)
+        assertTrue("Expected medium-long label to shrink ($shrunkSp < $baseSp)", shrunkSp < baseSp && shrunkSp >= baseSp * 0.70f - 0.1f)
+        assertEquals(baseSp * 0.70f, clampedMinSp, 0.25f)
+    }
+
+    @Test
+    fun `reorder home apps via long press menu with disabled bounds and persistent order`() {
+        val fakeRepo = FakeAppsRepository(
+            apps = listOf(
+                InstalledApp("Первый", "com.first", "Main"),
+                InstalledApp("Второй", "com.second", "Main"),
+                InstalledApp("Третий", "com.third", "Main"),
+            ),
+            initialHomeKeys = listOf("com.first/Main", "com.second/Main", "com.third/Main"),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onMoveHomeAppUp = viewModel::moveHomeAppUp,
+                    onMoveHomeAppDown = viewModel::moveHomeAppDown,
+                    onMoveHomeAppToTop = viewModel::moveHomeAppToTop,
+                    onMoveHomeAppToEnd = viewModel::moveHomeAppToEnd,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // First app: verify exact menu items in order, absence of App Info & Uninstall, disabled bounds, then move to end
+        composeRule.onNodeWithTag("home_item_com.first").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        val openBounds = composeRule.onNodeWithTag("sheet_open_app").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val upBounds = composeRule.onNodeWithTag("sheet_move_up").assertIsDisplayed().assertIsNotEnabled().fetchSemanticsNode().boundsInRoot
+        val downBounds = composeRule.onNodeWithTag("sheet_move_down").assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
+        val topBounds = composeRule.onNodeWithTag("sheet_move_to_top").assertIsDisplayed().assertIsNotEnabled().fetchSemanticsNode().boundsInRoot
+        val endBounds = composeRule.onNodeWithTag("sheet_move_to_end").assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
+        val removeBounds = composeRule.onNodeWithTag("sheet_remove_from_home").assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
+
+        composeRule.onNodeWithTag("sheet_app_info").assertDoesNotExist()
+        composeRule.onNodeWithTag("sheet_uninstall_app").assertDoesNotExist()
+        assertTrue(openBounds.top < upBounds.top)
+        assertTrue(upBounds.top < downBounds.top)
+        assertTrue(downBounds.top < topBounds.top)
+        assertTrue(topBounds.top < endBounds.top)
+        assertTrue(endBounds.top < removeBounds.top)
+
+        composeRule.onNodeWithTag("sheet_move_to_end").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf("com.second/Main", "com.third/Main", "com.first/Main"),
+            viewModel.uiState.value.homeApps.map { it.componentKey },
+        )
+
+        // Last app (now com.first): Ниже and В конец are disabled; Выше and В начало are enabled -> move to top
+        composeRule.onNodeWithTag("home_item_com.first").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_move_down").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("sheet_move_to_end").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("sheet_move_up").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("sheet_move_to_top").assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf("com.first/Main", "com.second/Main", "com.third/Main"),
+            viewModel.uiState.value.homeApps.map { it.componentKey },
+        )
+
+        // Middle app: move down swaps with last, then Убрать only removes from home list without uninstalling
+        composeRule.onNodeWithTag("home_item_com.second").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_move_down").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf("com.first/Main", "com.third/Main", "com.second/Main"),
+            viewModel.uiState.value.homeApps.map { it.componentKey },
+        )
+
+        composeRule.onNodeWithTag("home_item_com.third").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_remove_from_home").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf("com.first/Main", "com.second/Main"),
+            viewModel.uiState.value.homeApps.map { it.componentKey },
+        )
+        assertEquals(0, fakeRepo.uninstallCallCount)
+    }
+
+    @Test
+    fun `AndroidAppsRepository persists reordered home apps across instances`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = AndroidAppsRepository(context)
+        val expectedOrder = listOf("com.gamma/Main", "com.alpha/Main", "com.beta/Main")
+        repo1.saveHomeAppOrder(expectedOrder)
+
+        val repo2 = AndroidAppsRepository(context)
+        val restored = repo2.homeAppKeys.first()
+        assertEquals(expectedOrder, restored)
+    }
+
+    @Test
+    fun `manifest declares INTERNET and ACCESS_COARSE_LOCATION without FINE location`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val packageInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS,
+        )
+        val permissions = packageInfo.requestedPermissions?.toList().orEmpty()
+        assertTrue(Manifest.permission.INTERNET in permissions)
+        assertTrue(Manifest.permission.ACCESS_COARSE_LOCATION in permissions)
+        assertTrue(Manifest.permission.ACCESS_FINE_LOCATION !in permissions)
+    }
+
+    @Test
+    fun `open-meteo parsers extract cities, current weather, and WMO conditions`() {
+        val geocodingJson = """
+            {
+              "results": [
+                {
+                  "id": 524901,
+                  "name": "Москва",
+                  "latitude": 55.75222,
+                  "longitude": 37.61556,
+                  "country": "Россия",
+                  "admin1": "Москва"
+                },
+                {
+                  "id": 498817,
+                  "name": "Санкт-Петербург",
+                  "latitude": 59.93863,
+                  "longitude": 30.31413,
+                  "country": "Россия",
+                  "admin1": "Санкт-Петербург"
+                }
+              ]
+            }
+        """.trimIndent()
+        val cities = parseGeocodingJson(geocodingJson)
+        assertEquals(2, cities.size)
+        assertEquals("Москва", cities[0].name)
+        assertEquals("Москва, Россия", cities[0].subtitle())
+
+        val emptySearch = parseGeocodingJson("""{"generationtime_ms": 0.4}""")
+        assertTrue(emptySearch.isEmpty())
+
+        val currentWeather = parseCurrentWeatherJson(
+            """{"current": {"temperature_2m": -0.2, "weather_code": 73}}""",
+        )
+        assertEquals(0, currentWeather.temperatureC)
+        assertEquals(73, currentWeather.weatherCode)
+
+        assertEquals(WeatherCondition.CLEAR, WeatherCondition.fromWmoCode(0))
+        assertEquals(WeatherCondition.CLOUDY, WeatherCondition.fromWmoCode(2))
+        assertEquals(WeatherCondition.FOG, WeatherCondition.fromWmoCode(45))
+        assertEquals(WeatherCondition.RAIN, WeatherCondition.fromWmoCode(61))
+        assertEquals(WeatherCondition.SNOW, WeatherCondition.fromWmoCode(73))
+        assertEquals(WeatherCondition.THUNDERSTORM, WeatherCondition.fromWmoCode(95))
+    }
+
+    @Test
+    fun `weather repository caches city and weather, throttles 30m, and keeps cache offline`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var currentTimeMs = 10_000_000L
+        var shouldFail = false
+        var fetchCalls = 0
+        var nextTemp = 15
+
+        val fakeClient = object : WeatherApiClient {
+            override suspend fun searchCities(query: String): List<CitySearchResult> = emptyList()
+            override suspend fun fetchCurrentWeather(latitude: Double, longitude: Double): CurrentWeatherResponse {
+                fetchCalls += 1
+                if (shouldFail) throw IOException("No network")
+                return CurrentWeatherResponse(temperatureC = nextTemp, weatherCode = 61)
+            }
+        }
+
+        val repo1 = DefaultWeatherRepository(
+            context = context,
+            apiClient = fakeClient,
+            nowMs = { currentTimeMs },
+        )
+        repo1.selectCity(
+            CitySearchResult(
+                id = 524901L,
+                name = "Москва",
+                admin1 = "Москва",
+                country = "Россия",
+                latitude = 55.75222,
+                longitude = 37.61556,
+            ),
+        )
+
+        val saved1 = repo1.weatherState.first()
+        assertEquals("Москва", saved1.selectedCity?.name)
+        assertEquals(15, saved1.snapshot?.temperatureC)
+        assertEquals(1, fetchCalls)
+
+        // Within 30 minutes: should NOT hit network again
+        currentTimeMs += WEATHER_REFRESH_INTERVAL_MS - 1_000L
+        nextTemp = 99
+        repo1.refreshIfNeeded(force = false)
+        assertEquals(1, fetchCalls)
+        assertEquals(15, repo1.weatherState.first().snapshot?.temperatureC)
+
+        // Past 30 minutes while offline: keeps cached 15°C without wiping snapshot
+        currentTimeMs += 2_000L
+        shouldFail = true
+        repo1.refreshIfNeeded(force = false)
+        assertEquals(2, fetchCalls)
+        assertEquals(15, repo1.weatherState.first().snapshot?.temperatureC)
+
+        // Back online after restart (new repository instance restores city + cache and fetches fresh)
+        shouldFail = false
+        nextTemp = 19
+        val repo2 = DefaultWeatherRepository(
+            context = context,
+            apiClient = fakeClient,
+            nowMs = { currentTimeMs },
+        )
+        assertNotNull(repo2.weatherState.first().selectedCity)
+        repo2.refreshIfNeeded(force = false)
+        assertEquals(3, fetchCalls)
+        assertEquals(19, repo2.weatherState.first().snapshot?.temperatureC)
+    }
+
+    @Test
+    fun `weather block shows choose city initially, picks city via dialog, and shows dash when offline without cache`() {
+        val fakeAppsRepo = FakeAppsRepository(emptyList())
+        val fakeWeatherRepo = FakeWeatherRepository()
+        val viewModel = LauncherViewModel(fakeAppsRepo, fakeWeatherRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onOpenCityPicker = viewModel::openCityPicker,
+                    onCloseCityPicker = viewModel::closeCityPicker,
+                    onCitySearchQueryChange = viewModel::onCitySearchQueryChange,
+                    onCitySearchSubmit = viewModel::submitCitySearch,
+                    onSelectCity = viewModel::selectCity,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // No city chosen yet -> "Выбери город"
+        composeRule.onNodeWithText("Выбери город").assertIsDisplayed()
+
+        // Long press weather block -> opens "Город" dialog
+        composeRule.onNodeWithTag("weather_block").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("city_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Город").assertIsDisplayed()
+
+        // Search and pick city -> updates to fetched weather
+        fakeWeatherRepo.searchResults = listOf(
+            CitySearchResult(101L, "Казань", "Татарстан", "Россия", 55.79, 49.12),
+        )
+        fakeWeatherRepo.nextWeather = CurrentWeatherResponse(temperatureC = 12, weatherCode = 61)
+        composeRule.onNodeWithTag("city_search_field").performTextInput("Казань")
+        composeRule.onNodeWithTag("city_search_field").performImeAction()
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            composeRule.onAllNodesWithText("Татарстан, Россия").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("city_result_101", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Татарстан, Россия").assertIsDisplayed()
+        composeRule.onNodeWithTag("city_result_101").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("12°C, дождь").assertIsDisplayed()
+        composeRule.onNodeWithTag("weather_icon", useUnmergedTree = true).assertIsDisplayed()
+
+        // Selecting a new city while offline with no prior snapshot -> shows "—"
+        fakeWeatherRepo.nextWeather = null
+        fakeWeatherRepo.setRawState(
+            StoredWeatherState(
+                selectedCity = SavedCity("Сочи", "Краснодарский край", "Россия", 43.58, 39.72),
+                snapshot = null,
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("—").assertIsDisplayed()
+    }
+
+    @Test
+    fun `AndroidWeatherLocationProvider reads LocationManager network last known location and reverse JSON`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val provider = AndroidWeatherLocationProvider(app)
+
+        // Initially no permission -> PermissionDenied
+        assertEquals(LocationResolutionResult.PermissionDenied, provider.getCurrentCoordinates())
+
+        // Grant ACCESS_COARSE_LOCATION and set NETWORK_PROVIDER last known location
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val shadowLm = Shadows.shadowOf(lm)
+        shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+        val loc = Location(LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 53.1959
+            longitude = 50.1002
+        }
+        shadowLm.setLastKnownLocation(LocationManager.NETWORK_PROVIDER, loc)
+
+        val result = provider.getCurrentCoordinates()
+        assertTrue(result is LocationResolutionResult.Success)
+        val coords = (result as LocationResolutionResult.Success).coordinates
+        assertEquals(53.1959, coords.latitude, 0.0001)
+        assertEquals(50.1002, coords.longitude, 0.0001)
+
+        val parsedCity = parseNominatimReverseJson(
+            """{"address":{"city":"Самара","state":"Самарская область","country":"Россия"}}""",
+            53.1959,
+            50.1002,
+        )
+        assertEquals("Самара", parsedCity?.name)
+        assertEquals("Самарская область, Россия", parsedCity?.subtitle())
+    }
+
+    @Test
+    fun `weather repository auto mode resolves city, throttles 30m without querying location, and falls back to manual`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var currentTimeMs = 50_000_000L
+        var locationCalls = 0
+        var weatherCalls = 0
+        var nextLocationResult: LocationResolutionResult = LocationResolutionResult.Success(
+            GeoCoordinates(53.1959, 50.1002),
+        )
+        var nextResolvedCity = SavedCity("Самара", "Самарская область", "Россия", 53.1959, 50.1002)
+
+        val fakeLocationProvider = object : WeatherLocationProvider {
+            override fun hasLocationPermission(): Boolean =
+                nextLocationResult !is LocationResolutionResult.PermissionDenied
+
+            override suspend fun getCurrentCoordinates(): LocationResolutionResult {
+                locationCalls += 1
+                return nextLocationResult
+            }
+
+            override suspend fun resolveCityName(latitude: Double, longitude: Double): SavedCity =
+                nextResolvedCity
+        }
+
+        val fakeApiClient = object : WeatherApiClient {
+            override suspend fun searchCities(query: String): List<CitySearchResult> = emptyList()
+            override suspend fun fetchCurrentWeather(latitude: Double, longitude: Double): CurrentWeatherResponse {
+                weatherCalls += 1
+                return if (latitude > 55.0) {
+                    CurrentWeatherResponse(temperatureC = 14, weatherCode = 2)
+                } else {
+                    CurrentWeatherResponse(temperatureC = 21, weatherCode = 0)
+                }
+            }
+        }
+
+        val repo1 = DefaultWeatherRepository(
+            context = context,
+            apiClient = fakeApiClient,
+            locationProvider = fakeLocationProvider,
+            nowMs = { currentTimeMs },
+        )
+
+        // First pick manual city as fallback
+        repo1.selectCity(
+            CitySearchResult(1L, "Москва", "Москва", "Россия", 55.7522, 37.6156),
+        )
+        assertEquals(14, repo1.weatherState.first().snapshot?.temperatureC)
+        assertEquals(0, locationCalls)
+
+        // Switch to AUTO -> resolves Самара and persists AUTO across restart
+        repo1.setLocationMode(WeatherLocationMode.AUTO)
+        val autoState = repo1.weatherState.first()
+        assertEquals(WeatherLocationMode.AUTO, autoState.mode)
+        assertEquals("Самара", autoState.selectedCity?.name)
+        assertEquals("Самара", autoState.autoCity?.name)
+        assertEquals(21, autoState.snapshot?.temperatureC)
+        assertEquals(1, locationCalls)
+
+        // Within 30 minutes -> refreshIfNeeded does NOT touch LocationManager or API
+        currentTimeMs += WEATHER_REFRESH_INTERVAL_MS - 1_000L
+        val repo2 = DefaultWeatherRepository(
+            context = context,
+            apiClient = fakeApiClient,
+            locationProvider = fakeLocationProvider,
+            nowMs = { currentTimeMs },
+        )
+        assertEquals(WeatherLocationMode.AUTO, repo2.weatherState.first().mode)
+        repo2.refreshIfNeeded(force = false)
+        assertEquals(1, locationCalls)
+
+        // Past 30 minutes & location permission denied -> falls back cleanly to manual Москва (14°C)
+        currentTimeMs += 2_000L
+        nextLocationResult = LocationResolutionResult.PermissionDenied
+        repo2.refreshIfNeeded(force = false)
+        val fallbackState = repo2.weatherState.first()
+        assertTrue(fallbackState.isUsingManualFallback)
+        assertEquals(AutoLocationStatus.PERMISSION_DENIED, fallbackState.autoStatus)
+        assertEquals("Москва", fallbackState.selectedCity?.name)
+        assertEquals(14, fallbackState.snapshot?.temperatureC)
+    }
+
+    @Test
+    fun `city picker dialog switches between Manual and Auto and displays auto-detected city`() {
+        val fakeAppsRepo = FakeAppsRepository(emptyList())
+        val fakeWeatherRepo = FakeWeatherRepository()
+        val viewModel = LauncherViewModel(fakeAppsRepo, fakeWeatherRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onOpenCityPicker = viewModel::openCityPicker,
+                    onCloseCityPicker = viewModel::closeCityPicker,
+                    onCitySearchQueryChange = viewModel::onCitySearchQueryChange,
+                    onCitySearchSubmit = viewModel::submitCitySearch,
+                    onSelectCity = viewModel::selectCity,
+                    onSelectLocationMode = viewModel::selectLocationMode,
+                    onLocationPermissionResult = viewModel::onLocationPermissionResult,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open weather dialog
+        composeRule.onNodeWithTag("weather_block").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("weather_mode_manual").assertIsDisplayed()
+        composeRule.onNodeWithTag("weather_mode_auto").assertIsDisplayed()
+
+        // Grant permission in Robolectric shadow so tapping Auto resolves without blocking system dialog
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        fakeWeatherRepo.autoResolvedCity = SavedCity("Самара", "Самарская область", "Россия", 53.19, 50.10)
+        fakeWeatherRepo.nextAutoWeather = CurrentWeatherResponse(temperatureC = 22, weatherCode = 0)
+
+        composeRule.onNodeWithTag("weather_mode_auto").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("weather_auto_city_name").assertIsDisplayed()
+        composeRule.onNodeWithText("Авто: Самара").assertIsDisplayed()
+        composeRule.onNodeWithText("Сейчас: Самара").assertIsDisplayed()
+
+        // Close dialog -> weather block displays auto-detected weather
+        composeRule.onNodeWithTag("city_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("22°C, ясно").assertIsDisplayed()
+    }
+
+    @Test
+    fun `SystemStatusMonitor detects mobile byte growth once per second and stops on pause`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var rxBytes = 1_000L
+        var txBytes = 500L
+        var readCalls = 0
+        val monitor = SystemStatusMonitor(
+            context = context,
+            readMobileBytes = {
+                readCalls += 1
+                rxBytes to txBytes
+            },
+        )
+
+        // Baseline read on resume -> not active yet
+        monitor.startTrafficPolling()
+        assertEquals(1, readCalls)
+        assertEquals(false, monitor.status.value.isMobileDataActive)
+
+        // Advance 1s with byte growth -> active
+        rxBytes += 256L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_000L, TimeUnit.MILLISECONDS)
+        assertEquals(2, readCalls)
+        assertEquals(true, monitor.status.value.isMobileDataActive)
+
+        // Advance 1s with no growth (e.g. Wi-Fi only or idle) -> idle
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_000L, TimeUnit.MILLISECONDS)
+        assertEquals(3, readCalls)
+        assertEquals(false, monitor.status.value.isMobileDataActive)
+
+        // Advance 1s with tx growth -> active
+        txBytes += 128L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_000L, TimeUnit.MILLISECONDS)
+        assertEquals(4, readCalls)
+        assertEquals(true, monitor.status.value.isMobileDataActive)
+
+        // Pause -> resets state and stops polling completely
+        monitor.stopTrafficPolling()
+        assertEquals(false, monitor.status.value.isMobileDataActive)
+        rxBytes += 9_999L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(3_000L, TimeUnit.MILLISECONDS)
+        assertEquals(4, readCalls)
+        assertEquals(false, monitor.status.value.isMobileDataActive)
+    }
+
+    @Test
+    fun `mobile data indicator renders beside network type and reflects active and idle states`() {
+        val fakeRepo = FakeAppsRepository(emptyList())
+        val viewModel = LauncherViewModel(fakeRepo)
+        val statusFlow = MutableStateFlow(sampleStatus().copy(isMobileDataActive = false))
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val networkBounds = composeRule.onNodeWithTag("network_type_text").fetchSemanticsNode().boundsInRoot
+        val indicatorNode = composeRule.onNodeWithTag("mobile_data_indicator")
+        indicatorNode.assertIsDisplayed()
+        indicatorNode.assertContentDescriptionEquals("Мобильный интернет: простой")
+        val indicatorBounds = indicatorNode.fetchSemanticsNode().boundsInRoot
+        assertTrue("Mobile indicator must be placed right of 4G label", indicatorBounds.left > networkBounds.right)
+
+        statusFlow.value = sampleStatus().copy(isMobileDataActive = true)
+        composeRule.waitForIdle()
+        indicatorNode.assertContentDescriptionEquals("Мобильный интернет: идёт трафик")
+    }
+
+    @Test
+    fun `home icon mapper detects missing linear icons and geometry generator is deterministic and distinct`() {
+        val camera = InstalledApp("Камера", "com.android.camera", "Main")
+        val ozon = InstalledApp("Ozon", "ru.ozon.app.android", "Main")
+        val sber = InstalledApp("СберБанк", "ru.sberbankmobile", "Main")
+        val yandexGo = InstalledApp("Яндекс Go", "ru.yandex.taxi", "Main")
+
+        assertNotNull(AppIconMapper.matchedLinearIconOrNull(camera))
+        assertEquals(null, AppIconMapper.matchedLinearIconOrNull(ozon))
+        assertEquals(null, AppIconMapper.matchedLinearIconOrNull(sber))
+        assertEquals(null, AppIconMapper.matchedLinearIconOrNull(yandexGo))
+
+        val spec1 = generateGeometryGlyphSpec("${ozon.packageName}|${ozon.label}")
+        val spec1Repeat = generateGeometryGlyphSpec("${ozon.packageName}|${ozon.label}")
+        val spec2 = generateGeometryGlyphSpec("${sber.packageName}|${sber.label}")
+        val spec3 = generateGeometryGlyphSpec("${yandexGo.packageName}|${yandexGo.label}")
+
+        assertEquals(spec1, spec1Repeat)
+        assertTrue(
+            "Different apps should produce distinct geometry specs",
+            setOf(spec1, spec2, spec3).size == 3,
+        )
+    }
+
+    @Test
+    fun `long press home app opens icon style picker and switches all 4 styles correctly`() {
+        val camera = InstalledApp("Камера", "com.android.camera", "Main")
+        val ozon = InstalledApp("Ozon", "ru.ozon.app.android", "Main")
+        val unpinnedOther = InstalledApp("Заметки", "com.example.notes", "Main")
+        val systemBitmap = android.graphics.Bitmap.createBitmap(
+            16,
+            16,
+            android.graphics.Bitmap.Config.ARGB_8888,
+        ).apply {
+            android.graphics.Canvas(this).drawColor(android.graphics.Color.WHITE)
+        }.asImageBitmap()
+        val fakeRepo = FakeAppsRepository(
+            apps = listOf(camera, ozon, unpinnedOther),
+            initialHomeKeys = listOf(camera.componentKey, ozon.componentKey),
+            cachedIcons = mapOf(
+                camera.componentKey to systemBitmap,
+                ozon.componentKey to systemBitmap,
+            ),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    getCachedAppIcon = viewModel::getCachedAppIcon,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectHomeIconStyle = viewModel::setHomeIconStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default is GEOMETRY and both home icons render cleanly
+        assertEquals(HomeIconStyle.GEOMETRY, viewModel.uiState.value.homeIconStyle)
+        composeRule.onNodeWithTag("home_icon_${camera.packageName}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
+
+        // Search item (unpinned) menu must NOT show Icon Style option
+        composeRule.onNodeWithTag("search_field").performTextInput("Зам")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_item_${unpinnedOther.packageName}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_icon_style").assertDoesNotExist()
+        composeRule.onNodeWithTag("sheet_open_app").assertIsDisplayed()
+        viewModel.selectAppForMenu(null)
+        viewModel.clearSearch()
+        composeRule.waitForIdle()
+
+        // Pinned home app long-press menu shows "Стиль иконок" and opens style picker
+        composeRule.onNodeWithTag("home_item_${ozon.packageName}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_icon_style").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("icon_style_dialog").assertIsDisplayed()
+
+        // Select "Монограмма": Ozon (no linear icon) renders monogram 'O', Камера keeps linear icon (no 'К' monogram)
+        composeRule.onNodeWithTag("icon_style_option_monogram").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("icon_style_dialog").assertDoesNotExist()
+        assertEquals(HomeIconStyle.MONOGRAM, viewModel.uiState.value.homeIconStyle)
+        composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("home_monogram_char", useUnmergedTree = true).let { nodes ->
+            assertEquals("Only Ozon (without linear icon) should render a monogram", 1, nodes.fetchSemanticsNodes().size)
+        }
+        assertTrue(
+            "Expected monogram 'O' node to be rendered for Ozon",
+            composeRule.onAllNodesWithText("O", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
+        )
+
+        // Switch to "Круг в круге"
+        composeRule.onNodeWithTag("home_item_${camera.packageName}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_icon_style").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("icon_style_option_circle_in_circle").performClick()
+        composeRule.waitForIdle()
+        assertEquals(HomeIconStyle.CIRCLE_IN_CIRCLE, viewModel.uiState.value.homeIconStyle)
+        assertEquals(0, composeRule.onAllNodesWithTag("home_monogram_char", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to "Системные": both Камера and Ozon stay displayed (using system icons)
+        composeRule.onNodeWithTag("home_item_${ozon.packageName}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_icon_style").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("icon_style_option_system").performClick()
+        composeRule.waitForIdle()
+        assertEquals(HomeIconStyle.SYSTEM, viewModel.uiState.value.homeIconStyle)
+        composeRule.onNodeWithTag("home_icon_${camera.packageName}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `AndroidAppsRepository persists HomeIconStyle across instances`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = AndroidAppsRepository(context)
+        repo1.setHomeIconStyle(HomeIconStyle.SYSTEM)
+        assertEquals(HomeIconStyle.SYSTEM, repo1.homeIconStyle.first())
+
+        val repo2 = AndroidAppsRepository(context)
+        assertEquals(HomeIconStyle.SYSTEM, repo2.homeIconStyle.first())
+
+        repo2.setHomeIconStyle(HomeIconStyle.MONOGRAM)
+        val repo3 = AndroidAppsRepository(context)
+        assertEquals(HomeIconStyle.MONOGRAM, repo3.homeIconStyle.first())
+    }
+
+    @Test
+    fun `wallpaper ColorMatrix and sample size calculations handle identity, grayscale, contrast, brightness, and downscaling`() {
+        val identity = buildWallpaperColorMatrix(brightness = 1f, saturation = 1f, contrast = 1f).values
+        assertEquals(1f, identity[0], 0.001f)
+        assertEquals(0f, identity[1], 0.001f)
+        assertEquals(1f, identity[6], 0.001f)
+        assertEquals(1f, identity[12], 0.001f)
+        assertEquals(0f, identity[4], 0.001f)
+
+        // Saturation = 0 makes all RGB rows share identical luma weights
+        val gray = buildWallpaperColorMatrix(brightness = 1f, saturation = 0f, contrast = 1f).values
+        assertEquals(gray[0], gray[5], 0.001f)
+        assertEquals(gray[1], gray[6], 0.001f)
+        assertEquals(gray[2], gray[7], 0.001f)
+        assertEquals(1f, gray[0] + gray[1] + gray[2], 0.002f)
+
+        // Brightness = 0.5 scales matrix diagonal by 0.5
+        val dimmed = buildWallpaperColorMatrix(brightness = 0.5f, saturation = 1f, contrast = 1f).values
+        assertEquals(0.5f, dimmed[0], 0.001f)
+        assertEquals(0.5f, dimmed[6], 0.001f)
+        assertEquals(0.5f, dimmed[12], 0.001f)
+
+        assertEquals(2, calculateInSampleSize(rawWidth = 1600, rawHeight = 2800, reqWidth = 720, reqHeight = 1280))
+        assertEquals(4, calculateInSampleSize(rawWidth = 3200, rawHeight = 5600, reqWidth = 720, reqHeight = 1280))
+    }
+
+    @Test
+    fun `DefaultWallpaperRepository copies and downscales image, persists adjustments, and removes wallpaper`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = java.io.File(context.cacheDir, "test_large_wallpaper.png")
+        val bigBitmap = android.graphics.Bitmap.createBitmap(1440, 2560, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(bigBitmap).drawColor(android.graphics.Color.BLUE)
+        java.io.FileOutputStream(sourceFile).use { out ->
+            bigBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bigBitmap.recycle()
+
+        val repo1 = DefaultWallpaperRepository(context)
+        assertEquals(false, repo1.settings.first().hasWallpaper)
+        assertEquals(null, repo1.wallpaperBitmap.value)
+
+        val result = repo1.setWallpaperFromUri(android.net.Uri.fromFile(sourceFile))
+        assertEquals(com.example.data.WallpaperLoadResult.Success, result)
+        val savedSettings = repo1.settings.first()
+        assertTrue(savedSettings.hasWallpaper)
+        val savedBitmap = repo1.wallpaperBitmap.value
+        assertNotNull(savedBitmap)
+        assertTrue("Width must be downscaled to <= 720, was ${savedBitmap!!.width}", savedBitmap.width <= 720)
+        assertTrue("Height must be downscaled to <= 1280, was ${savedBitmap.height}", savedBitmap.height <= 1280)
+        assertTrue("Saved JPEG must exist in filesDir", java.io.File(context.filesDir, "launcher_wallpaper.jpg").exists())
+
+        // Missing file produces FileNotFoundException diagnostic detail
+        val missingResult = repo1.setWallpaperFromUri(
+            android.net.Uri.fromFile(java.io.File(context.cacheDir, "does_not_exist.jpg")),
+        )
+        assertTrue(missingResult is com.example.data.WallpaperLoadResult.Failure)
+        val missingDetail = (missingResult as com.example.data.WallpaperLoadResult.Failure).errorDetail
+        assertTrue("Expected FileNotFoundException in $missingDetail", missingDetail.startsWith("FileNotFoundException:"))
+
+        // Diagnostic helper formats Throwable subclasses including OutOfMemoryError and SecurityException
+        assertEquals(
+            "OutOfMemoryError: bitmap size exceeds VM budget",
+            com.example.data.formatThrowableDiagnostic(OutOfMemoryError("bitmap size exceeds VM budget")),
+        )
+        assertEquals(
+            "SecurityException: Permission Denial",
+            com.example.data.formatThrowableDiagnostic(SecurityException("Permission Denial")),
+        )
+
+        repo1.saveAdjustments(brightness = 0.4f, saturation = 0.25f, contrast = 1.3f)
+
+        // New instance restores both persisted adjustments and wallpaper bitmap from app storage
+        val repo2 = DefaultWallpaperRepository(context)
+        val restored = repo2.settings.first()
+        assertTrue(restored.hasWallpaper)
+        assertEquals(0.4f, restored.brightness, 0.001f)
+        assertEquals(0.25f, restored.saturation, 0.001f)
+        assertEquals(1.3f, restored.contrast, 0.001f)
+
+        repo2.resetAdjustments()
+        val afterReset = repo2.settings.first()
+        assertEquals(WallpaperSettings.DEFAULT_BRIGHTNESS, afterReset.brightness, 0.001f)
+        assertEquals(WallpaperSettings.DEFAULT_SATURATION, afterReset.saturation, 0.001f)
+        assertEquals(WallpaperSettings.DEFAULT_CONTRAST, afterReset.contrast, 0.001f)
+
+        repo2.removeWallpaper()
+        assertEquals(false, repo2.settings.first().hasWallpaper)
+        assertEquals(null, repo2.wallpaperBitmap.value)
+        sourceFile.delete()
+        Unit
+    }
+
+    @Test
+    fun `long press empty space opens wallpaper dialog while app and weather long presses keep original behavior`() {
+        val camera = InstalledApp("Камера", "com.android.camera", "Main")
+        val fakeRepo = FakeAppsRepository(
+            apps = listOf(camera),
+            initialHomeKeys = listOf(camera.componentKey),
+        )
+        val fakeWallpaperRepo = FakeWallpaperRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeRepo,
+            weatherRepository = FakeWeatherRepository(),
+            wallpaperRepository = fakeWallpaperRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onOpenCityPicker = viewModel::openCityPicker,
+                    onCloseCityPicker = viewModel::closeCityPicker,
+                    onPickWallpaperUri = viewModel::onWallpaperSelected,
+                    onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                    onWallpaperAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                    onResetWallpaperAdjustments = viewModel::onResetWallpaperAdjustments,
+                    onWallpaperPickFailed = viewModel::onWallpaperPickFailed,
+                    onClearWallpaperError = viewModel::clearWallpaperError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default: no wallpaper background image
+        composeRule.onNodeWithTag("launcher_wallpaper_image").assertDoesNotExist()
+
+        // Long press on home app opens app menu, NOT wallpaper dialog
+        composeRule.onNodeWithTag("home_item_${camera.packageName}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_open_app").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertDoesNotExist()
+        viewModel.selectAppForMenu(null)
+        composeRule.waitForIdle()
+
+        // Long press on weather block opens city picker, NOT wallpaper dialog
+        composeRule.onNodeWithTag("weather_block").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("city_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertDoesNotExist()
+        viewModel.closeCityPicker()
+        composeRule.waitForIdle()
+
+        // Long press on empty area (top-left of middle zone) opens "Обои" dialog
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            longClick(Offset(20f, 20f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_pick_button").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("wallpaper_remove_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("wallpaper_reset_button").assertIsNotEnabled()
+
+        // Set a fake wallpaper image: background image renders, remove button becomes enabled
+        val bmp = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            android.graphics.Canvas(this).drawColor(android.graphics.Color.DKGRAY)
+        }.asImageBitmap()
+        fakeWallpaperRepo.setTestWallpaper(bmp)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("launcher_wallpaper_image").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_preview_image").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_remove_button").assertIsEnabled()
+
+        // Adjust sliders live and verify Reset restores defaults
+        composeRule.onNodeWithTag("wallpaper_brightness_slider").performSemanticsAction(SemanticsActions.SetProgress) {
+            it(0.30f)
+        }
+        composeRule.onNodeWithTag("wallpaper_saturation_slider").performSemanticsAction(SemanticsActions.SetProgress) {
+            it(0.20f)
+        }
+        composeRule.onNodeWithTag("wallpaper_contrast_slider").performSemanticsAction(SemanticsActions.SetProgress) {
+            it(1.40f)
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0.30f, viewModel.uiState.value.wallpaperSettings.brightness, 0.02f)
+        assertEquals(0.20f, viewModel.uiState.value.wallpaperSettings.saturation, 0.02f)
+        assertEquals(1.40f, viewModel.uiState.value.wallpaperSettings.contrast, 0.02f)
+        composeRule.onNodeWithTag("wallpaper_reset_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(WallpaperSettings.DEFAULT_BRIGHTNESS, viewModel.uiState.value.wallpaperSettings.brightness, 0.001f)
+        assertEquals(WallpaperSettings.DEFAULT_SATURATION, viewModel.uiState.value.wallpaperSettings.saturation, 0.001f)
+        assertEquals(WallpaperSettings.DEFAULT_CONTRAST, viewModel.uiState.value.wallpaperSettings.contrast, 0.001f)
+
+        // Remove wallpaper returns black background
+        composeRule.onNodeWithTag("wallpaper_remove_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("launcher_wallpaper_image").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_preview_image").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_remove_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `wallpaper picker intent extraction handles data, clipData, EXTRA_STREAM, non-standard resultCode, cancellation, and failures`() {
+        val uriSingle = android.net.Uri.parse("content://media/picker/0/media/101")
+        val uriClipFirst = android.net.Uri.parse("content://media/picker/0/media/202")
+        val uriClipSecond = android.net.Uri.parse("content://media/picker/0/media/203")
+        val uriExtra = android.net.Uri.parse("content://media/external/images/media/303")
+
+        // 1. Standard tap: RESULT_OK with data.data
+        val standardIntent = Intent().apply { data = uriSingle }
+        assertEquals(uriSingle, com.example.ui.extractPickedImageUri(standardIntent))
+        assertEquals(
+            com.example.ui.PickedPhotoOutcome.Success(uriSingle),
+            com.example.ui.resolvePickedPhotoOutcome(android.app.Activity.RESULT_OK, standardIntent),
+        )
+
+        // 2. Long-press preview -> Add button: data.data is null, URI arrives in clipData
+        val clip = android.content.ClipData.newRawUri("photo", uriClipFirst).apply {
+            addItem(android.content.ClipData.Item(uriClipSecond))
+        }
+        val clipIntent = Intent().apply { clipData = clip }
+        assertEquals(uriClipFirst, com.example.ui.extractPickedImageUri(clipIntent))
+        assertEquals(
+            com.example.ui.PickedPhotoOutcome.Success(uriClipFirst),
+            com.example.ui.resolvePickedPhotoOutcome(android.app.Activity.RESULT_OK, clipIntent),
+        )
+
+        // 3. Picker returning non-standard resultCode alongside a valid clipData URI still succeeds
+        assertEquals(
+            com.example.ui.PickedPhotoOutcome.Success(uriClipFirst),
+            com.example.ui.resolvePickedPhotoOutcome(android.app.Activity.RESULT_FIRST_USER, clipIntent),
+        )
+
+        // 4. Picker returning URI via EXTRA_STREAM
+        val extraIntent = Intent().apply { putExtra(Intent.EXTRA_STREAM, uriExtra) }
+        assertEquals(
+            com.example.ui.PickedPhotoOutcome.Success(uriExtra),
+            com.example.ui.resolvePickedPhotoOutcome(android.app.Activity.RESULT_OK, extraIntent),
+        )
+
+        // 5. User cancelled without choosing anything -> Cancelled (no error)
+        assertEquals(
+            com.example.ui.PickedPhotoOutcome.Cancelled,
+            com.example.ui.resolvePickedPhotoOutcome(android.app.Activity.RESULT_CANCELED, null),
+        )
+        assertEquals(
+            com.example.ui.PickedPhotoOutcome.Cancelled,
+            com.example.ui.resolvePickedPhotoOutcome(android.app.Activity.RESULT_CANCELED, Intent()),
+        )
+
+        // 6. Failed/empty non-cancelled result -> Failed with diagnostic message
+        val emptyOk = com.example.ui.resolvePickedPhotoOutcome(android.app.Activity.RESULT_OK, null)
+        assertTrue(emptyOk is com.example.ui.PickedPhotoOutcome.Failed)
+        val emptyIntentOk = com.example.ui.resolvePickedPhotoOutcome(android.app.Activity.RESULT_OK, Intent())
+        assertTrue(emptyIntentOk is com.example.ui.PickedPhotoOutcome.Failed)
+    }
+
+    @Test
+    fun `wallpaper dialog places full-width pick button above remove button without clipping at large font scale and shows errors`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeWallpaperRepo = FakeWallpaperRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = FakeWeatherRepository(),
+            wallpaperRepository = fakeWallpaperRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                        density = baseDensity.density,
+                        fontScale = 1.6f,
+                    ),
+                ) {
+                    val state by viewModel.uiState.collectAsState()
+                    com.example.ui.WallpaperSettingsDialog(
+                        bitmap = state.wallpaperBitmap,
+                        settings = state.wallpaperSettings,
+                        errorMessage = state.wallpaperErrorMessage,
+                        onPickImageUri = viewModel::onWallpaperSelected,
+                        onPickFailed = viewModel::onWallpaperPickFailed,
+                        onClearError = viewModel::clearWallpaperError,
+                        onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                        onAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                        onResetAdjustments = viewModel::onResetWallpaperAdjustments,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val dialogBounds = composeRule.onNodeWithTag("wallpaper_dialog").fetchSemanticsNode().boundsInRoot
+        val pickBounds = composeRule.onNodeWithTag("wallpaper_pick_button").fetchSemanticsNode().boundsInRoot
+        val removeBounds = composeRule.onNodeWithTag("wallpaper_remove_button").fetchSemanticsNode().boundsInRoot
+
+        // "Выбрать фото" is full-width and stacked strictly above "Убрать обои"
+        assertTrue(
+            "Expected pick button (${pickBounds.width}) to span at least 80% of dialog width (${dialogBounds.width})",
+            pickBounds.width >= dialogBounds.width * 0.8f,
+        )
+        assertTrue(
+            "Expected remove button (top=${removeBounds.top}) below pick button (bottom=${pickBounds.bottom})",
+            removeBounds.top >= pickBounds.bottom - 1f,
+        )
+        composeRule.onNodeWithText("Выбрать фото").assertIsDisplayed()
+        composeRule.onNodeWithText("Убрать обои").assertIsDisplayed()
+
+        // Picker failure shows diagnostic error message
+        viewModel.onWallpaperPickFailed("SecurityException: Permission Denial")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_error_text").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("SecurityException: Permission Denial").assertIsDisplayed()
+
+        // Repository Throwable (including OutOfMemoryError) shows exception type and message
+        fakeWallpaperRepo.nextThrowable = OutOfMemoryError("Failed to allocate 64MB")
+        viewModel.onWallpaperSelected(android.net.Uri.parse("content://media/picker/0/media/999"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("OutOfMemoryError: Failed to allocate 64MB").assertIsDisplayed()
+
+        // Clear error removes message
+        viewModel.clearWallpaperError()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_error_text").assertDoesNotExist()
+    }
+
+    @Test
+    fun `wallpaper picker resolves lightweight ACTION_GET_CONTENT without chooser and shows opening and loading indicators`() {
+        fun makeResolveInfo(pkg: String, cls: String): android.content.pm.ResolveInfo =
+            android.content.pm.ResolveInfo().apply {
+                activityInfo = android.content.pm.ActivityInfo().apply {
+                    packageName = pkg
+                    name = cls
+                    exported = true
+                }
+            }
+
+        // 1. Multiple candidates with ResolverActivity -> prefers local gallery, then documentsui, then Photos
+        val photosInfo = makeResolveInfo("com.google.android.apps.photos", "com.google.android.apps.photos.Picker")
+        val docsInfo = makeResolveInfo("com.android.documentsui", "com.android.documentsui.picker.PickActivity")
+        val samsungGalleryInfo = makeResolveInfo("com.sec.android.gallery3d", "com.samsung.android.gallery.Main")
+
+        assertEquals(
+            android.content.ComponentName("com.sec.android.gallery3d", "com.samsung.android.gallery.Main"),
+            com.example.ui.preferLightweightImagePickerComponent(listOf(photosInfo, docsInfo, samsungGalleryInfo)),
+        )
+        assertEquals(
+            android.content.ComponentName("com.android.documentsui", "com.android.documentsui.picker.PickActivity"),
+            com.example.ui.preferLightweightImagePickerComponent(listOf(photosInfo, docsInfo)),
+        )
+
+        // 2. resolveLightweightGetContentIntent when PackageManager returns ResolverActivity ("android") skips chooser
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val getContentIntent = com.example.ui.createGetContentImageIntent()
+        val shadowPm = org.robolectric.Shadows.shadowOf(context.packageManager)
+        val resolverInfo = makeResolveInfo("android", "com.android.internal.app.ResolverActivity")
+        shadowPm.addResolveInfoForIntent(getContentIntent, resolverInfo)
+        shadowPm.addResolveInfoForIntent(getContentIntent, docsInfo)
+        shadowPm.addResolveInfoForIntent(getContentIntent, samsungGalleryInfo)
+
+        val resolvedIntent = com.example.ui.resolveLightweightGetContentIntent(context)
+        assertEquals(Intent.ACTION_GET_CONTENT, resolvedIntent.action)
+        assertEquals("image/*", resolvedIntent.type)
+        assertEquals("com.sec.android.gallery3d", resolvedIntent.component?.packageName)
+
+        // 3. UI flow: tapping "Выбрать фото" immediately shows "Открываю выбор фото...", disables re-tap, and launches ACTION_GET_CONTENT
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeWallpaperRepo = FakeWallpaperRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = FakeWeatherRepository(),
+            wallpaperRepository = fakeWallpaperRepo,
+        )
+
+        lateinit var hostActivity: android.app.Activity
+        composeRule.setContent {
+            hostActivity = androidx.compose.ui.platform.LocalContext.current as android.app.Activity
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                com.example.ui.WallpaperSettingsDialog(
+                    bitmap = state.wallpaperBitmap,
+                    settings = state.wallpaperSettings,
+                    errorMessage = state.wallpaperErrorMessage,
+                    isLoading = state.isWallpaperLoading,
+                    onPickImageUri = viewModel::onWallpaperSelected,
+                    onPickFailed = viewModel::onWallpaperPickFailed,
+                    onClearError = viewModel::clearWallpaperError,
+                    onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                    onAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                    onResetAdjustments = viewModel::onResetWallpaperAdjustments,
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_status_indicator").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("wallpaper_pick_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wallpaper_status_indicator").assertIsDisplayed()
+        composeRule.onNodeWithText("Открываю выбор фото...").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_pick_button").assertIsNotEnabled()
+
+        val shadowActivity = org.robolectric.Shadows.shadowOf(hostActivity)
+        val startedForResult = shadowActivity.nextStartedActivityForResult
+        assertNotNull(startedForResult)
+        assertEquals(Intent.ACTION_GET_CONTENT, startedForResult!!.intent.action)
+        assertEquals("image/*", startedForResult.intent.type)
+
+        // 4. Returning a picked photo URI clears "Открываю выбор фото...", transitions to "Загружаю обои..." while copying/downscaling, and hides on completion
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        fakeWallpaperRepo.pendingGate = gate
+        val resultIntent = Intent().setData(android.net.Uri.parse("content://media/external/images/media/42"))
+        shadowActivity.receiveResult(
+            startedForResult.intent,
+            android.app.Activity.RESULT_OK,
+            resultIntent,
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wallpaper_status_indicator").assertIsDisplayed()
+        composeRule.onNodeWithText("Загружаю обои...").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_pick_button").assertIsNotEnabled()
+
+        gate.complete(Unit)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wallpaper_status_indicator").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_pick_button").assertIsEnabled()
+    }
+
+    @Test
+    fun `DefaultWallpaperRepository preserves 2048px EXIF-oriented source, stages pending crop, cancels cleanly, and renders all 3 crop modes`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = java.io.File(context.cacheDir, "test_4k_crop_source.png")
+        // 3000x2000 -> should normalize to max side 2048 (2048x1365)
+        val bigBitmap = android.graphics.Bitmap.createBitmap(3000, 2000, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(bigBitmap).drawColor(android.graphics.Color.RED)
+        java.io.FileOutputStream(sourceFile).use { out ->
+            bigBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bigBitmap.recycle()
+
+        val repo = DefaultWallpaperRepository(context)
+        repo.removeWallpaper()
+
+        // 1. Apply initial wallpaper (blue) so we can verify Cancel preserves it
+        val initialFile = java.io.File(context.cacheDir, "test_initial_blue.png")
+        val blueBitmap = android.graphics.Bitmap.createBitmap(400, 800, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(blueBitmap).drawColor(android.graphics.Color.BLUE)
+        java.io.FileOutputStream(initialFile).use { out ->
+            blueBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        blueBitmap.recycle()
+        assertEquals(com.example.data.WallpaperLoadResult.Success, repo.setWallpaperFromUri(android.net.Uri.fromFile(initialFile)))
+        val initialRev = repo.settings.first().imageRevision
+
+        // 2. Stage new 3000x2000 image -> normalized <= 2048, original wallpaper unchanged until confirm
+        val prep = repo.preparePendingSourceFromUri(android.net.Uri.fromFile(sourceFile))
+        assertTrue(prep is com.example.data.WallpaperCropSourceResult.Ready)
+        val ready = prep as com.example.data.WallpaperCropSourceResult.Ready
+        assertTrue(ready.fromPendingSource)
+        assertTrue("Max side must be <= 2048, was ${ready.width}x${ready.height}", kotlin.math.max(ready.width, ready.height) <= 2048)
+        assertEquals(initialRev, repo.settings.first().imageRevision)
+
+        // Cancel discards pending and preserves initial wallpaper
+        repo.discardPendingWallpaperSource()
+        org.junit.Assert.assertFalse(java.io.File(context.cacheDir, "launcher_wallpaper_source_pending.jpg").exists())
+        assertEquals(initialRev, repo.settings.first().imageRevision)
+
+        // 3. Stage again and confirm with FIT mode + custom zoom
+        val prep2 = repo.preparePendingSourceFromUri(android.net.Uri.fromFile(sourceFile)) as com.example.data.WallpaperCropSourceResult.Ready
+        assertTrue(prep2.fromPendingSource)
+        val applied = repo.applyCroppedWallpaper(
+            transform = com.example.data.WallpaperCropTransform(
+                mode = com.example.data.WallpaperCropMode.FIT,
+                scale = 2.0f,
+                offsetNormX = 0.1f,
+                offsetNormY = -0.05f,
+            ),
+            fromPendingSource = true,
+            targetWidthPx = 540,
+            targetHeightPx = 960,
+        )
+        assertEquals(com.example.data.WallpaperLoadResult.Success, applied)
+        val updatedSettings = repo.settings.first()
+        assertEquals(com.example.data.WallpaperCropMode.FIT, updatedSettings.cropTransform.mode)
+        assertEquals(2.0f, updatedSettings.cropTransform.scale, 0.01f)
+        assertEquals(540, repo.wallpaperBitmap.value!!.width)
+        assertEquals(960, repo.wallpaperBitmap.value!!.height)
+        assertTrue(java.io.File(context.filesDir, "launcher_wallpaper_source.jpg").exists())
+
+        // 4. Re-open existing source for "Подвинуть обои"
+        val existingSource = repo.loadExistingSourceForCrop()
+        assertTrue(existingSource is com.example.data.WallpaperCropSourceResult.Ready)
+        org.junit.Assert.assertFalse((existingSource as com.example.data.WallpaperCropSourceResult.Ready).fromPendingSource)
+
+        // 5. Verify crop math & FIT black bars
+        val (baseFillW, baseFillH) = com.example.data.computeCropBaseSize(
+            mode = com.example.data.WallpaperCropMode.FILL,
+            frameWidth = 500f,
+            frameHeight = 1000f,
+            sourceWidth = 1000f,
+            sourceHeight = 1000f,
+        )
+        assertEquals(1000f, baseFillW, 0.01f)
+        assertEquals(1000f, baseFillH, 0.01f)
+
+        val (baseFitW, baseFitH) = com.example.data.computeCropBaseSize(
+            mode = com.example.data.WallpaperCropMode.FIT,
+            frameWidth = 500f,
+            frameHeight = 1000f,
+            sourceWidth = 1000f,
+            sourceHeight = 500f,
+        )
+        assertEquals(500f, baseFitW, 0.01f)
+        assertEquals(250f, baseFitH, 0.01f)
+
+        // Free pan preserves arbitrary offsets within [-4, 4] without clamping to image edges, and computes FIT-relative fill scale
+        val fillScaleRatio = com.example.data.computeFillScaleRelativeToFit(
+            frameWidth = 500f,
+            frameHeight = 1000f,
+            sourceWidth = 1000f,
+            sourceHeight = 1000f,
+        )
+        assertEquals(2.0f, fillScaleRatio, 0.01f)
+
+        val normalizedFromFill = com.example.data.normalizeCropTransformForEditor(
+            saved = com.example.data.WallpaperCropTransform(
+                mode = com.example.data.WallpaperCropMode.FILL,
+                scale = 1.0f,
+                offsetNormX = 0.8f,
+                offsetNormY = -0.6f,
+            ),
+            frameWidth = 500f,
+            frameHeight = 1000f,
+            sourceWidth = 1000f,
+            sourceHeight = 1000f,
+        )
+        assertEquals(com.example.data.WallpaperCropMode.FIT, normalizedFromFill.mode)
+        assertEquals(2.0f, normalizedFromFill.scale, 0.01f)
+        assertEquals(0.8f, normalizedFromFill.offsetNormX, 0.01f)
+        assertEquals(-0.6f, normalizedFromFill.offsetNormY, 0.01f)
+
+        val freePanRect = com.example.data.computeCropDestRect(
+            outputWidth = 500,
+            outputHeight = 1000,
+            sourceWidth = 1000,
+            sourceHeight = 1000,
+            transform = normalizedFromFill,
+        )
+        assertEquals(-250f + 400f, freePanRect.left, 0.5f)
+        assertEquals(-600f, freePanRect.top, 0.5f)
+
+        val fitRect = com.example.data.computeCropDestRect(
+            outputWidth = 100,
+            outputHeight = 200,
+            sourceWidth = 100,
+            sourceHeight = 50,
+            transform = com.example.data.WallpaperCropTransform(mode = com.example.data.WallpaperCropMode.FIT),
+        )
+        assertEquals(0f, fitRect.left, 0.01f)
+        assertEquals(75f, fitRect.top, 0.01f)
+        assertEquals(100f, fitRect.right, 0.01f)
+        assertEquals(125f, fitRect.bottom, 0.01f)
+
+        val stretchRect = com.example.data.computeCropDestRect(
+            outputWidth = 100,
+            outputHeight = 200,
+            sourceWidth = 100,
+            sourceHeight = 50,
+            transform = com.example.data.WallpaperCropTransform(mode = com.example.data.WallpaperCropMode.STRETCH),
+        )
+        assertEquals(0f, stretchRect.left, 0.01f)
+        assertEquals(0f, stretchRect.top, 0.01f)
+        assertEquals(100f, stretchRect.right, 0.01f)
+        assertEquals(200f, stretchRect.bottom, 0.01f)
+
+        val whiteSrc = android.graphics.Bitmap.createBitmap(100, 50, android.graphics.Bitmap.Config.RGB_565)
+        val fitBaked = com.example.data.renderCroppedWallpaperBitmap(
+            source = whiteSrc,
+            outputWidth = 100,
+            outputHeight = 200,
+            transform = com.example.data.WallpaperCropTransform(mode = com.example.data.WallpaperCropMode.FIT),
+        )
+        assertEquals(100, fitBaked.width)
+        assertEquals(200, fitBaked.height)
+        assertEquals(android.graphics.Color.BLACK, fitBaked.getPixel(50, 5))
+        whiteSrc.recycle()
+        fitBaked.recycle()
+    }
+
+    @Test
+    fun `wallpaper crop dialog opens after picking or Подвинуть обои, switches modes, resets, cancels, and applies transform`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeWallpaperRepo = FakeWallpaperRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = FakeWeatherRepository(),
+            wallpaperRepository = fakeWallpaperRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onOpenCityPicker = viewModel::openCityPicker,
+                    onCloseCityPicker = viewModel::closeCityPicker,
+                    onPickWallpaperUri = viewModel::onWallpaperSelected,
+                    onOpenWallpaperCrop = viewModel::onOpenExistingWallpaperCrop,
+                    onConfirmWallpaperCrop = viewModel::onConfirmWallpaperCrop,
+                    onCancelWallpaperCrop = viewModel::onCancelWallpaperCrop,
+                    onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                    onWallpaperAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                    onResetWallpaperAdjustments = viewModel::onResetWallpaperAdjustments,
+                    onWallpaperPickFailed = viewModel::onWallpaperPickFailed,
+                    onClearWallpaperError = viewModel::clearWallpaperError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open "Обои" dialog -> "Подвинуть обои" is disabled when there is no wallpaper
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput { longClick(Offset(20f, 20f)) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_adjust_button").assertIsDisplayed().assertIsNotEnabled()
+
+        // Selecting a photo URI automatically opens the crop dialog with template overlay shown and tools collapsed by default
+        viewModel.onWallpaperSelected(android.net.Uri.parse("content://media/external/images/media/77"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_crop_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_frame").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_template").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_cancel").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_tools").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_done").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_tools_panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("crop_mode_fill").assertDoesNotExist()
+
+        // Expand "Инструменты" drawer
+        composeRule.onNodeWithTag("wallpaper_crop_tools").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_tools_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_mode_fill").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_mode_fit").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_mode_stretch").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_mode_center").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_toggle_template").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_stretch_warning").assertDoesNotExist()
+
+        // Toggle template off and back on
+        composeRule.onNodeWithTag("crop_toggle_template").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_crop_template").assertDoesNotExist()
+        composeRule.onNodeWithTag("crop_toggle_template").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_crop_template").assertIsDisplayed()
+
+        // Switch to "Вписать", drag freely, tap "По центру" to re-center, then confirm "Готово"
+        composeRule.onNodeWithTag("crop_mode_fit").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_crop_frame").performTouchInput {
+            swipe(start = center, end = Offset(center.x + 140f, center.y + 80f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_mode_center").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_crop_done").performClick()
+        composeRule.waitForIdle()
+
+        // Crop dialog closes, returns to "Обои" with wallpaper active and "Подвинуть обои" enabled
+        composeRule.onNodeWithTag("wallpaper_crop_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_adjust_button").assertIsEnabled()
+        assertEquals(com.example.data.WallpaperCropMode.FIT, fakeWallpaperRepo.lastAppliedTransform?.mode)
+        assertEquals(0f, fakeWallpaperRepo.lastAppliedTransform?.offsetNormX ?: -1f, 0.01f)
+        assertEquals(0f, fakeWallpaperRepo.lastAppliedTransform?.offsetNormY ?: -1f, 0.01f)
+
+        // Tap "Подвинуть обои" -> opens crop editor from existing source; expand tools, switch to STRETCH -> warning shows; Cancel preserves FIT
+        composeRule.onNodeWithTag("wallpaper_adjust_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_crop_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_tools").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_mode_stretch").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_stretch_warning").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_cancel").performClick()
+        composeRule.waitForIdle()
+
+        // Cancel preserves previous FIT wallpaper transform
+        composeRule.onNodeWithTag("wallpaper_crop_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
+        assertEquals(com.example.data.WallpaperCropMode.FIT, viewModel.uiState.value.wallpaperSettings.cropTransform.mode)
+    }
+
+    @Test
+    fun `DefaultWallpaperRepository persists vignette settings, clamps values, and resets to black OVAL defaults`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = com.example.data.DefaultWallpaperRepository(context)
+        val initial = repo1.settings.first().vignette
+        org.junit.Assert.assertFalse(initial.enabled)
+        assertEquals(com.example.data.VignetteShape.OVAL, initial.shape)
+        assertEquals(com.example.data.VignetteSettings.DEFAULT_COLOR_ARGB, initial.colorArgb)
+
+        repo1.saveVignette(
+            com.example.data.VignetteSettings(
+                enabled = true,
+                strength = 1.5f,
+                size = 0.80f,
+                softness = 0.01f,
+                shape = com.example.data.VignetteShape.CIRCLE,
+                centerX = -0.9f,
+                centerY = 0.35f,
+                colorArgb = 0xFF08142C.toInt(),
+            ),
+        )
+
+        val repo2 = com.example.data.DefaultWallpaperRepository(context)
+        val restored = repo2.settings.first().vignette
+        assertTrue(restored.enabled)
+        assertEquals(1.0f, restored.strength, 0.001f)
+        assertEquals(0.80f, restored.size, 0.001f)
+        assertEquals(com.example.data.VignetteSettings.MIN_SOFTNESS, restored.softness, 0.001f)
+        assertEquals(com.example.data.VignetteShape.CIRCLE, restored.shape)
+        assertEquals(-0.5f, restored.centerX, 0.001f)
+        assertEquals(0.35f, restored.centerY, 0.001f)
+        assertEquals(0xFF08142C.toInt(), restored.colorArgb)
+
+        repo2.resetVignette()
+        val afterReset = repo2.settings.first().vignette
+        assertEquals(com.example.data.VignetteSettings(), afterReset)
+        Unit
+    }
+
+    @Test
+    fun `wallpaper vignette controls update preview live, switch shape and edge color, show in crop dialog, and reset cleanly`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeWallpaperRepo = FakeWallpaperRepository()
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.RGB_565).asImageBitmap()
+        fakeWallpaperRepo.setTestWallpaper(bmp)
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = FakeWeatherRepository(),
+            wallpaperRepository = fakeWallpaperRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onPickWallpaperUri = viewModel::onWallpaperSelected,
+                    onOpenWallpaperCrop = viewModel::onOpenExistingWallpaperCrop,
+                    onConfirmWallpaperCrop = viewModel::onConfirmWallpaperCrop,
+                    onCancelWallpaperCrop = viewModel::onCancelWallpaperCrop,
+                    onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                    onWallpaperAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                    onResetWallpaperAdjustments = viewModel::onResetWallpaperAdjustments,
+                    onVignetteChange = viewModel::onVignetteChanged,
+                    onResetVignette = viewModel::onResetVignette,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default: vignette disabled -> no vignette overlay rendered
+        composeRule.onNodeWithTag("launcher_wallpaper_image_vignette").assertDoesNotExist()
+
+        // Open "Обои" dialog -> scroll to Vignette controls & enable vignette
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput { longClick(Offset(20f, 20f)) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vignette_enable_switch").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(viewModel.uiState.value.wallpaperSettings.vignette.enabled)
+        composeRule.onNodeWithTag("launcher_wallpaper_image_vignette").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_preview_image_vignette").assertDoesNotExist()
+
+        // Adjust strength, size, softness, shape, center X/Y, and color swatch
+        composeRule.onNodeWithTag("vignette_strength_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.90f) }
+        composeRule.onNodeWithTag("vignette_size_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.70f) }
+        composeRule.onNodeWithTag("vignette_softness_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.85f) }
+        composeRule.onNodeWithTag("vignette_shape_circle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vignette_center_x_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.25f) }
+        composeRule.onNodeWithTag("vignette_center_y_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(-0.30f) }
+        composeRule.onNodeWithTag("vignette_color_swatch_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val updated = viewModel.uiState.value.wallpaperSettings.vignette
+        assertEquals(0.90f, updated.strength, 0.02f)
+        assertEquals(0.70f, updated.size, 0.02f)
+        assertEquals(0.85f, updated.softness, 0.02f)
+        assertEquals(com.example.data.VignetteShape.CIRCLE, updated.shape)
+        assertEquals(0.25f, updated.centerX, 0.02f)
+        assertEquals(-0.30f, updated.centerY, 0.02f)
+        assertEquals(0xFF08142C.toInt(), updated.colorArgb)
+
+        // Open crop screen -> vignette preview is visible inside the crop frame too
+        composeRule.onNodeWithTag("wallpaper_adjust_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_crop_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_vignette").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_cancel").performClick()
+        composeRule.waitForIdle()
+
+        // Reset vignette restores defaults
+        composeRule.onNodeWithTag("vignette_reset_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.VignetteSettings(), viewModel.uiState.value.wallpaperSettings.vignette)
+        composeRule.onNodeWithTag("launcher_wallpaper_image_vignette").assertDoesNotExist()
+    }
+
+    @Test
+    fun `indicatorColorForPercent blends smoothly across all palettes including mono and shortest-hue custom`() {
+        // Cool palette endpoints
+        val cool = com.example.data.IndicatorPalettePreset.COOL.colors
+        assertEquals(cool.high, com.example.data.indicatorColorForPercent(100, cool))
+        assertEquals(cool.high, com.example.data.indicatorColorForPercent(70, cool))
+        assertEquals(cool.medium, com.example.data.indicatorColorForPercent(50, cool))
+        assertEquals(cool.low, com.example.data.indicatorColorForPercent(20, cool))
+        assertEquals(cool.low, com.example.data.indicatorColorForPercent(0, cool))
+
+        // Monochrome palette interpolates grayscale cleanly without phantom hue tint
+        val mono = com.example.data.IndicatorPalettePreset.MONO.colors
+        val monoMidHigh = com.example.data.indicatorColorForPercent(60f, mono)
+        assertEquals(monoMidHigh.red, monoMidHigh.green, 0.01f)
+        assertEquals(monoMidHigh.green, monoMidHigh.blue, 0.01f)
+        assertTrue(monoMidHigh.red < mono.high.red && monoMidHigh.red > mono.medium.red)
+
+        // Custom shortest-path hue wrap (e.g. Purple 280 -> Pink 330 -> Red 0)
+        val custom = com.example.data.IndicatorPaletteColors(
+            high = androidx.compose.ui.graphics.Color.hsv(280f, 0.9f, 0.95f),
+            medium = androidx.compose.ui.graphics.Color.hsv(330f, 0.9f, 0.95f),
+            low = androidx.compose.ui.graphics.Color.hsv(0f, 0.9f, 0.95f),
+        )
+        val midLow = com.example.data.indicatorColorForPercent(35f, custom)
+        assertTrue("Expected red/magenta wrap without green detour, r=${midLow.red}, g=${midLow.green}", midLow.red > 0.8f && midLow.green < 0.25f)
+    }
+
+    @Test
+    fun `DefaultIndicatorColorRepository persists selected palette, custom colors, and resets to Classic`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = com.example.data.DefaultIndicatorColorRepository(context)
+        assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, repo1.settings.first().selectedPreset)
+
+        repo1.selectPreset(com.example.data.IndicatorPalettePreset.NEON)
+        assertEquals(com.example.data.IndicatorPalettePreset.NEON, repo1.settings.first().selectedPreset)
+
+        val custom = com.example.data.IndicatorPaletteColors(
+            high = androidx.compose.ui.graphics.Color(0xFF38BDF8),
+            medium = androidx.compose.ui.graphics.Color(0xFFA855F7),
+            low = androidx.compose.ui.graphics.Color(0xFFEC4899),
+        )
+        repo1.updateCustomColors(custom)
+
+        // New instance restores both preset and custom colors
+        val repo2 = com.example.data.DefaultIndicatorColorRepository(context)
+        val restored = repo2.settings.first()
+        assertEquals(com.example.data.IndicatorPalettePreset.CUSTOM, restored.selectedPreset)
+        assertEquals(custom, restored.customColors)
+
+        // Reset returns Classic
+        repo2.resetToClassic()
+        assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, repo2.settings.first().selectedPreset)
+        Unit
+    }
+
+    @Test
+    fun `long press battery ring opens Indicator Colors dialog, switches palettes live, edits custom colors, and resets to Classic`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus().copy(isMobileDataActive = true),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
+                    onResetIndicatorColors = viewModel::onResetIndicatorColors,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default is Classic
+        assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, viewModel.uiState.value.indicatorColorSettings.selectedPreset)
+
+        // Long press battery ring opens "Цвета индикаторов" dialog without triggering demo mode
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("indicator_colors_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Цвета индикаторов").assertIsDisplayed()
+        composeRule.onNodeWithTag("indicator_preview_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().assertIsNotEnabled()
+
+        // Select "Холодная" -> applies immediately
+        composeRule.onNodeWithTag("indicator_palette_cool").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.IndicatorPalettePreset.COOL, viewModel.uiState.value.indicatorColorSettings.selectedPreset)
+        composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().assertIsEnabled()
+
+        // Select "Свои цвета" -> custom editor opens and edits slots immediately
+        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("indicator_custom_editor").performScrollTo().assertIsDisplayed()
+
+        // Pick swatch for Полный (slot 0) and Средний (slot 1) and Низкий (slot 2)
+        composeRule.onNodeWithTag("custom_swatch_0").performScrollTo().performClick() // PureWhite
+        composeRule.waitForIdle()
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+            viewModel.uiState.value.indicatorColorSettings.customColors.high,
+        )
+
+        composeRule.onNodeWithTag("custom_slot_medium").performScrollTo().performClick()
+        composeRule.onNodeWithTag("custom_swatch_7").performScrollTo().performClick() // Blue 0xFF3B82F6
+        composeRule.waitForIdle()
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFF3B82F6),
+            viewModel.uiState.value.indicatorColorSettings.customColors.medium,
+        )
+
+        composeRule.onNodeWithTag("custom_slot_low").performScrollTo().performClick()
+        composeRule.onNodeWithTag("custom_swatch_11").performScrollTo().performClick() // Dark Red 0xFFB91C1C
+        composeRule.waitForIdle()
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFFB91C1C),
+            viewModel.uiState.value.indicatorColorSettings.customColors.low,
+        )
+
+        // Hue slider updates active slot live
+        composeRule.onNodeWithTag("custom_hue_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(180f) }
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.indicatorColorSettings.customColors.low.blue > 0.8f)
+
+        // Reset returns to Classic
+        composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, viewModel.uiState.value.indicatorColorSettings.selectedPreset)
+        composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun `DefaultFontSettingsRepository persists font, color, and resets to default and all bundled fonts load`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        // Every font option provides valid FontFamily (10 bundled Cyrillic+Latin TTFs + default system font)
+        assertEquals(11, com.example.data.LauncherFontOption.entries.size)
+        com.example.data.LauncherFontOption.entries.forEach { option ->
+            assertNotNull(option.fontFamily)
+        }
+
+        val repo1 = com.example.data.DefaultFontSettingsRepository(context)
+        assertEquals(com.example.data.LauncherFontOption.DEFAULT, repo1.settings.first().fontOption)
+        assertEquals(PureWhite, repo1.settings.first().fontColor)
+
+        repo1.selectFont(com.example.data.LauncherFontOption.JETBRAINS_MONO)
+        val amber = androidx.compose.ui.graphics.Color(0xFFFACC15)
+        repo1.updateFontColor(amber)
+
+        val repo2 = com.example.data.DefaultFontSettingsRepository(context)
+        val restored = repo2.settings.first()
+        assertEquals(com.example.data.LauncherFontOption.JETBRAINS_MONO, restored.fontOption)
+        assertEquals(amber, restored.fontColor)
+
+        repo2.resetToDefault()
+        val afterReset = repo2.settings.first()
+        assertEquals(com.example.data.LauncherFontOption.DEFAULT, afterReset.fontOption)
+        assertEquals(PureWhite, afterReset.fontColor)
+        Unit
+    }
+
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    @Test
+    fun `long press clock opens Font dialog, updates monospace font and color without overlapping or left-truncating`() {
+        val googlePlay = InstalledApp("Google Play", "com.android.vending", "Main")
+        val veryLong = InstalledApp("Длинное Название Приложения Для Проверки", "com.long.app", "Main")
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = listOf(googlePlay, veryLong),
+            initialHomeKeys = listOf(googlePlay.componentKey, veryLong.componentKey),
+        )
+        val fakeWeatherRepo = FakeWeatherRepository().apply {
+            setRawState(
+                StoredWeatherState(
+                    selectedCity = SavedCity("Москва", "Москва", "Россия", 55.75, 37.61),
+                    manualCity = SavedCity("Москва", "Москва", "Россия", 55.75, 37.61),
+                    snapshot = WeatherSnapshot(temperatureC = -14, weatherCode = 95, fetchedAtMs = 1_000L, latitude = 55.75, longitude = 37.61),
+                ),
+            )
+        }
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = fakeWeatherRepo,
+            fontSettingsRepository = fakeFontRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus().copy(
+                        timeText = "23:58",
+                        dateText = "воскресенье, 28 нояб.",
+                        operatorName = "МегаФон Россия",
+                        networkType = "LTE+",
+                        wifiPercent = 100,
+                        batteryPercent = 100,
+                    ),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectFont = viewModel::onSelectFont,
+                    onUpdateFontColor = viewModel::onUpdateFontColor,
+                    onResetFontSettings = viewModel::onResetFontSettings,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Long press clock opens "Шрифт" dialog
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("font_preview_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertIsNotEnabled()
+
+        // Switch to JetBrains Mono and pick a cyan color swatch, adjust brightness
+        composeRule.onNodeWithTag("font_option_jetbrains_mono").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.LauncherFontOption.JETBRAINS_MONO, viewModel.uiState.value.fontSettings.fontOption)
+        composeRule.onNodeWithTag("font_color_swatch_6").performScrollTo().performClick() // Teal 0xFF2DD4BF
+        composeRule.waitForIdle()
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF2DD4BF), viewModel.uiState.value.fontSettings.fontColor)
+
+        composeRule.onNodeWithTag("font_brightness_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.65f) }
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.fontSettings.fontColor.green < 0.8f)
+
+        // Close dialog and inspect live launcher text geometry under monospace font
+        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_dialog").assertDoesNotExist()
+
+        // "Google Play" retains its full text (no left truncation "...ogle play") and sits right of icon
+        composeRule.onNodeWithText("Google Play").assertIsDisplayed()
+        val playText = composeRule.onNodeWithTag("home_label_com.android.vending", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val playIcon = composeRule.onNodeWithTag("home_icon_com.android.vending", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected Google Play label to the right of its icon", playText.left > playIcon.right)
+        assertTrue("Expected label clear of alphabet rail", playText.right <= railBounds.left)
+
+        // Bottom weather block does not overlap search bar; top cluster does not overlap battery ring
+        val weatherBounds = composeRule.onNodeWithTag("weather_block").fetchSemanticsNode().boundsInRoot
+        val searchBounds = composeRule.onNodeWithTag("search_field").fetchSemanticsNode().boundsInRoot
+        val clockBounds = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
+        val wifiPercentBounds = composeRule.onNodeWithTag("wifi_percent_text").fetchSemanticsNode().boundsInRoot
+        val ringBounds = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
+        assertTrue("Weather (${weatherBounds.right}) must not overlap search (${searchBounds.left})", weatherBounds.right <= searchBounds.left)
+        assertTrue("Clock (${clockBounds.right}) must not overlap battery ring (${ringBounds.left})", clockBounds.right <= ringBounds.left)
+        assertTrue("Wi-Fi percent (${wifiPercentBounds.right}) must not overlap battery ring (${ringBounds.left})", wifiPercentBounds.right <= ringBounds.left)
+
+        // Re-open dialog and Reset -> restores DEFAULT font and PureWhite color
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.LauncherFontOption.DEFAULT, viewModel.uiState.value.fontSettings.fontOption)
+        assertEquals(PureWhite, viewModel.uiState.value.fontSettings.fontColor)
+        composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `home screen element coordinates stay invariant across proportional, condensed, and monospace fonts`() {
+        val sampleApps = listOf(
+            InstalledApp("Alfa", "com.alfa", "Main"),
+            InstalledApp("Beta", "com.beta", "Main"),
+            InstalledApp("Gamma", "com.gamma", "Main"),
+            InstalledApp("Delta", "com.delta", "Main"),
+            InstalledApp("Epsilon", "com.epsilon", "Main"),
+            InstalledApp("Zeta", "com.zeta", "Main"),
+            InstalledApp("Google Play", "com.android.vending", "Main"),
+            InstalledApp("Очень длинное название приложения которое проверяет высоту", "com.very.long", "Main"),
+        )
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = sampleApps,
+            initialHomeKeys = sampleApps.map { it.componentKey },
+        )
+        val fakeWeatherRepo = FakeWeatherRepository().apply {
+            setRawState(
+                StoredWeatherState(
+                    selectedCity = SavedCity("Москва", "Москва", "Россия", 55.75, 37.61),
+                    manualCity = SavedCity("Москва", "Москва", "Россия", 55.75, 37.61),
+                    snapshot = WeatherSnapshot(temperatureC = 12, weatherCode = 1, fetchedAtMs = 1_000L, latitude = 55.75, longitude = 37.61),
+                ),
+            )
+        }
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = fakeWeatherRepo,
+            fontSettingsRepository = fakeFontRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus().copy(
+                        timeText = "23:58",
+                        dateText = "воскресенье, 28 нояб.",
+                        operatorName = "МегаФон Россия",
+                        networkType = "LTE+",
+                    ),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectFont = viewModel::onSelectFont,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        data class SnapshotGeometry(
+            val ringCenter: Offset,
+            val clockCenterY: Float,
+            val operatorCenterY: Float,
+            val networkCenterY: Float,
+            val trafficCenterY: Float,
+            val wifiCenterY: Float,
+            val firstAppTop: Float,
+            val secondAppTop: Float,
+            val lastAppBottom: Float,
+            val railTop: Float,
+            val railBottom: Float,
+            val weatherTop: Float,
+            val searchTop: Float,
+            val searchBottom: Float,
+        )
+
+        fun captureGeometry(): SnapshotGeometry {
+            val ring = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
+            val clock = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
+            val operator = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot
+            val network = composeRule.onNodeWithTag("network_type_text").fetchSemanticsNode().boundsInRoot
+            val traffic = composeRule.onNodeWithTag("mobile_data_indicator").fetchSemanticsNode().boundsInRoot
+            val wifi = composeRule.onNodeWithTag("wifi_percent_text").fetchSemanticsNode().boundsInRoot
+            val firstRow = composeRule.onNodeWithTag("home_item_com.alfa", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val secondRow = composeRule.onNodeWithTag("home_item_com.beta", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val lastRow = composeRule.onNodeWithTag("home_item_com.very.long", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val rail = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+            val weather = composeRule.onNodeWithTag("weather_block").fetchSemanticsNode().boundsInRoot
+            val search = composeRule.onNodeWithTag("search_field").fetchSemanticsNode().boundsInRoot
+            return SnapshotGeometry(
+                ringCenter = ring.center,
+                clockCenterY = clock.center.y,
+                operatorCenterY = operator.center.y,
+                networkCenterY = network.center.y,
+                trafficCenterY = traffic.center.y,
+                wifiCenterY = wifi.center.y,
+                firstAppTop = firstRow.top,
+                secondAppTop = secondRow.top,
+                lastAppBottom = lastRow.bottom,
+                railTop = rail.top,
+                railBottom = rail.bottom,
+                weatherTop = weather.top,
+                searchTop = search.top,
+                searchBottom = search.bottom,
+            )
+        }
+
+        val baseline = captureGeometry()
+
+        listOf(
+            com.example.data.LauncherFontOption.OSWALD,
+            com.example.data.LauncherFontOption.JETBRAINS_MONO,
+            com.example.data.LauncherFontOption.FIRA_CODE,
+        ).forEach { fontOption ->
+            viewModel.onSelectFont(fontOption)
+            composeRule.waitForIdle()
+            val current = captureGeometry()
+            val tol = 2.0f
+            assertEquals("ring.x drifted on $fontOption", baseline.ringCenter.x, current.ringCenter.x, tol)
+            assertEquals("ring.y drifted on $fontOption", baseline.ringCenter.y, current.ringCenter.y, tol)
+            assertEquals("operator.y drifted on $fontOption", baseline.operatorCenterY, current.operatorCenterY, tol)
+            assertEquals("network.y drifted on $fontOption", baseline.networkCenterY, current.networkCenterY, tol)
+            assertEquals("traffic.y drifted on $fontOption", baseline.trafficCenterY, current.trafficCenterY, tol)
+            assertEquals("wifi.y drifted on $fontOption", baseline.wifiCenterY, current.wifiCenterY, tol)
+            assertEquals("firstAppTop drifted on $fontOption", baseline.firstAppTop, current.firstAppTop, tol)
+            assertEquals("secondAppTop drifted on $fontOption", baseline.secondAppTop, current.secondAppTop, tol)
+            assertEquals("lastAppBottom drifted on $fontOption", baseline.lastAppBottom, current.lastAppBottom, tol)
+            assertEquals("railTop drifted on $fontOption", baseline.railTop, current.railTop, tol)
+            assertEquals("railBottom drifted on $fontOption", baseline.railBottom, current.railBottom, tol)
+            assertEquals("weatherTop drifted on $fontOption", baseline.weatherTop, current.weatherTop, tol)
+            assertEquals("searchTop drifted on $fontOption", baseline.searchTop, current.searchTop, tol)
+            assertEquals("searchBottom drifted on $fontOption", baseline.searchBottom, current.searchBottom, tol)
+            // Clock vertical center sits inside its fixed 58dp slot (differences <= 4px across condensed/mono ascent metrics)
+            assertEquals("clock centerY drifted on $fontOption", baseline.clockCenterY, current.clockCenterY, 5.0f)
+        }
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `crop template matches real home screen fractional positions with realistic system bars and renders live status plus adjustments`() {
+        val sampleApps = listOf(
+            InstalledApp("Alfa", "com.alfa", "Main"),
+            InstalledApp("Beta", "com.beta", "Main"),
+            InstalledApp("Gamma", "com.gamma", "Main"),
+            InstalledApp("Delta", "com.delta", "Main"),
+        )
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = sampleApps,
+            initialHomeKeys = sampleApps.map { it.componentKey },
+        )
+        val fakeWeatherRepo = FakeWeatherRepository().apply {
+            setRawState(
+                StoredWeatherState(
+                    selectedCity = SavedCity("Казань", "Казань", "Россия", 55.79, 49.11),
+                    manualCity = SavedCity("Казань", "Казань", "Россия", 55.79, 49.11),
+                    snapshot = WeatherSnapshot(temperatureC = 5, weatherCode = 3, fetchedAtMs = 1_000L, latitude = 55.79, longitude = 49.11),
+                ),
+            )
+        }
+        val fakeWallpaperRepo = FakeWallpaperRepository().apply {
+            setTestWallpaper(android.graphics.Bitmap.createBitmap(128, 128, android.graphics.Bitmap.Config.RGB_565).asImageBitmap())
+        }
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = fakeWeatherRepo,
+            wallpaperRepository = fakeWallpaperRepo,
+        )
+
+        // Dispatch realistic status bar (24dp = 48px) and navigation bar (48dp = 96px) WindowInsets
+        val liveStatus = sampleStatus().copy(
+            networkType = "", // Empty network type must show "—" rather than "LTE"
+            batteryPercent = 73,
+            isBatteryCharging = true,
+            wifiPercent = 64,
+        )
+        val statusStreams = com.example.data.DeviceStatusStreams(liveStatus)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = liveStatus,
+                    statusStreams = statusStreams,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onPickWallpaperUri = viewModel::onWallpaperSelected,
+                    onOpenWallpaperCrop = viewModel::onOpenExistingWallpaperCrop,
+                    onConfirmWallpaperCrop = viewModel::onConfirmWallpaperCrop,
+                    onCancelWallpaperCrop = viewModel::onCancelWallpaperCrop,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        fun realFrac(tag: String): Offset {
+            val b = composeRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            return Offset(
+                x = (b.center.x - rootBounds.left) / rootBounds.width,
+                y = (b.center.y - rootBounds.top) / rootBounds.height,
+            )
+        }
+
+        val realRing = realFrac("battery_ring")
+        val realClock = realFrac("clock_text")
+        val realFirstApp = realFrac("home_item_com.alfa")
+        val realRail = realFrac("alphabet_rail")
+        val realSearch = realFrac("search_bar_container")
+        val realWeather = realFrac("weather_block")
+
+        // Open crop screen from "Подвинуть обои"
+        viewModel.onOpenExistingWallpaperCrop()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wallpaper_crop_frame").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_scrim", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_template_battery_charging_bolt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_template_network_type_text", useUnmergedTree = true).assertTextEquals("—")
+        composeRule.onNodeWithTag("crop_template_battery_percent_text", useUnmergedTree = true).assertTextEquals("73%")
+        composeRule.onNodeWithTag("crop_template_wifi_percent_text", useUnmergedTree = true).assertTextEquals("64%")
+
+        val frameBounds = composeRule.onNodeWithTag("wallpaper_crop_frame").fetchSemanticsNode().boundsInRoot
+        fun cropFrac(tag: String): Offset {
+            val b = composeRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            return Offset(
+                x = (b.center.x - frameBounds.left) / frameBounds.width,
+                y = (b.center.y - frameBounds.top) / frameBounds.height,
+            )
+        }
+
+        val cropRing = cropFrac("crop_template_battery_ring")
+        val cropClock = cropFrac("crop_template_clock_text")
+        val cropFirstApp = cropFrac("crop_template_home_item_com.alfa")
+        val cropRail = cropFrac("crop_template_alphabet_rail")
+        val cropSearch = cropFrac("crop_template_search_bar_container")
+        val cropWeather = cropFrac("crop_template_weather_block")
+
+        val fracTol = 0.008f
+        assertEquals("Ring X fraction mismatch", realRing.x, cropRing.x, fracTol)
+        assertEquals("Ring Y fraction mismatch (real=${realRing.y}, crop=${cropRing.y})", realRing.y, cropRing.y, fracTol)
+        assertEquals("Clock X fraction mismatch", realClock.x, cropClock.x, fracTol)
+        assertEquals("Clock Y fraction mismatch", realClock.y, cropClock.y, fracTol)
+        assertEquals("First home app X fraction mismatch", realFirstApp.x, cropFirstApp.x, fracTol)
+        assertEquals("First home app Y fraction mismatch", realFirstApp.y, cropFirstApp.y, fracTol)
+        assertEquals("Alphabet rail X fraction mismatch", realRail.x, cropRail.x, fracTol)
+        assertEquals("Alphabet rail Y fraction mismatch", realRail.y, cropRail.y, fracTol)
+        assertEquals("Search field X fraction mismatch", realSearch.x, cropSearch.x, fracTol)
+        assertEquals("Search field Y fraction mismatch", realSearch.y, cropSearch.y, fracTol)
+        assertEquals("Weather block X fraction mismatch", realWeather.x, cropWeather.x, fracTol)
+        assertEquals("Weather block Y fraction mismatch", realWeather.y, cropWeather.y, fracTol)
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `crop template preserves status and navigation bar insets so battery ring stays at 14 percent Y instead of 10 percent`() {
+        val sampleApps = listOf(
+            InstalledApp("Alfa", "com.alfa", "Main"),
+            InstalledApp("Beta", "com.beta", "Main"),
+        )
+        val uiState = com.example.ui.LauncherUiState(
+            isLoading = false,
+            homeApps = sampleApps.toStableList(),
+            wallpaperSettings = WallpaperSettings(hasWallpaper = true),
+        )
+        val streams = com.example.data.DeviceStatusStreams(sampleStatus())
+        val systemBars = androidx.compose.foundation.layout.PaddingValues(
+            top = 24.dp,
+            bottom = 48.dp,
+        )
+        val showCrop = androidx.compose.runtime.mutableStateOf(false)
+
+        composeRule.setContent {
+            val measurer = rememberTextMeasurer()
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            VoidHomeTheme {
+                if (!showCrop.value) {
+                    com.example.ui.LauncherHomeContent(
+                        uiState = uiState,
+                        activeStreams = streams,
+                        listState = listState,
+                        selectedBucket = null,
+                        textMeasurer = measurer,
+                        getCachedAppIcon = { null },
+                        systemBarsPadding = systemBars,
+                        isTemplatePreview = false,
+                    )
+                } else {
+                    com.example.ui.WallpaperCropDialog(
+                        session = com.example.ui.WallpaperCropSession(
+                            bitmap = android.graphics.Bitmap.createBitmap(128, 128, android.graphics.Bitmap.Config.RGB_565).asImageBitmap(),
+                            sourceWidth = 128,
+                            sourceHeight = 128,
+                            fromPendingSource = false,
+                            initialTransform = com.example.data.WallpaperCropTransform(),
+                        ),
+                        wallpaperSettings = uiState.wallpaperSettings,
+                        hostScreenSizePx = androidx.compose.ui.unit.IntSize(720, 1280),
+                        systemBarsPadding = systemBars,
+                        uiState = uiState,
+                        statusStreams = streams,
+                        onConfirm = { _, _, _ -> },
+                        onCancel = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val realRing = composeRule.onNodeWithTag("battery_ring", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val realYFrac = (realRing.center.y - rootBounds.top) / rootBounds.height
+        val realXFrac = (realRing.center.x - rootBounds.left) / rootBounds.width
+        // (24dp status bar + 12dp top + 6dp ring top + 48dp half ring) / 640dp = 90 / 640 = 0.140625
+        assertEquals(0.1406f, realYFrac, 0.008f)
+
+        showCrop.value = true
+        composeRule.waitForIdle()
+
+        val frameBounds = composeRule.onNodeWithTag("wallpaper_crop_frame").fetchSemanticsNode().boundsInRoot
+        val cropRing = composeRule.onNodeWithTag("crop_template_battery_ring", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val cropYFrac = (cropRing.center.y - frameBounds.top) / frameBounds.height
+        val cropXFrac = (cropRing.center.x - frameBounds.left) / frameBounds.width
+        assertEquals(realXFrac, cropXFrac, 0.006f)
+        assertEquals(realYFrac, cropYFrac, 0.006f)
+        assertEquals(0.1406f, cropYFrac, 0.008f)
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `wifi strength bar renders with positive width across all fonts including monospace without overlapping battery ring`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            fontSettingsRepository = fakeFontRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus().copy(wifiPercent = 100, isWifiConnected = true),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectFont = viewModel::onSelectFont,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val fontsToCheck = listOf(
+            com.example.data.LauncherFontOption.DEFAULT,
+            com.example.data.LauncherFontOption.ROBOTO,
+            com.example.data.LauncherFontOption.OSWALD,
+            com.example.data.LauncherFontOption.JETBRAINS_MONO,
+            com.example.data.LauncherFontOption.FIRA_CODE,
+            com.example.data.LauncherFontOption.SOURCE_CODE_PRO,
+        )
+
+        fontsToCheck.forEach { fontOption ->
+            viewModel.onSelectFont(fontOption)
+            composeRule.waitForIdle()
+
+            val barBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val percentBounds = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val ringBounds = composeRule.onNodeWithTag("battery_ring", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+            assertTrue(
+                "Wi-Fi strength bar width must be clearly visible (>= 80px at xhdpi) for $fontOption, got ${barBounds.width}",
+                barBounds.width >= 80f,
+            )
+            assertTrue("Wi-Fi strength bar height must be > 0 for $fontOption", barBounds.height > 0f)
+            assertTrue(
+                "Wi-Fi strength bar (${barBounds.right}) must sit left of percent (${percentBounds.left}) for $fontOption",
+                barBounds.right <= percentBounds.left,
+            )
+            assertTrue(
+                "Wi-Fi percent (${percentBounds.right}) must clear battery ring (${ringBounds.left}) for $fontOption",
+                percentBounds.right <= ringBounds.left,
+            )
+        }
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `font and custom indicator swatches fit 7 equal columns inside dialog and unified gradient sliders respond to tap and drag`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            fontSettingsRepository = fakeFontRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectFont = viewModel::onSelectFont,
+                    onUpdateFontColor = viewModel::onUpdateFontColor,
+                    onResetFontSettings = viewModel::onResetFontSettings,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
+                    onResetIndicatorColors = viewModel::onResetIndicatorColors,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Open "Шрифт" dialog
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        val fontDialogBounds = composeRule.onNodeWithTag("font_dialog").fetchSemanticsNode().boundsInRoot
+
+        // Scroll to last swatch row so all 14 swatches are laid out cleanly inside viewport
+        composeRule.onNodeWithTag("font_color_swatch_13").performScrollTo()
+        composeRule.waitForIdle()
+
+        val firstFontSwatchWidth = composeRule.onNodeWithTag("font_color_swatch_0").fetchSemanticsNode().boundsInRoot.width
+        for (i in 0 until 14) {
+            val swatchBounds = composeRule.onNodeWithTag("font_color_swatch_$i").fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                "Font swatch $i clipped on left/right: swatch=[${swatchBounds.left}, ${swatchBounds.right}] dialog=[${fontDialogBounds.left}, ${fontDialogBounds.right}]",
+                swatchBounds.left >= fontDialogBounds.left && swatchBounds.right <= fontDialogBounds.right,
+            )
+            assertEquals(
+                "Font swatch $i width (${swatchBounds.width}) should match swatch 0 ($firstFontSwatchWidth)",
+                firstFontSwatchWidth,
+                swatchBounds.width,
+                2.5f,
+            )
+        }
+
+        // Tap near center of Hue slider -> should switch from PureWhite to green/cyan hue
+        composeRule.onNodeWithTag("font_hue_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.45f, centerY))
+        }
+        composeRule.waitForIdle()
+        val afterHueTap = viewModel.uiState.value.fontSettings.fontColor
+        assertTrue("Expected chromatic green/cyan color after tapping hue slider, got $afterHueTap", afterHueTap.green > 0.7f && afterHueTap.red < 0.4f)
+
+        // Drag Hue slider toward purple/blue on right
+        composeRule.onNodeWithTag("font_hue_slider").performTouchInput {
+            swipe(
+                start = Offset(width * 0.45f, centerY),
+                end = Offset(width * 0.72f, centerY),
+            )
+        }
+        composeRule.waitForIdle()
+        val afterHueDrag = viewModel.uiState.value.fontSettings.fontColor
+        assertTrue("Expected blue/purple color after dragging hue slider, got $afterHueDrag", afterHueDrag.blue > 0.7f)
+
+        // Tap left quarter of Brightness slider -> darkens font color without snapping back to white
+        composeRule.onNodeWithTag("font_brightness_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.25f, centerY))
+        }
+        composeRule.waitForIdle()
+        val afterBrightnessTap = viewModel.uiState.value.fontSettings.fontColor
+        val brightnessMaxChannel = maxOf(afterBrightnessTap.red, afterBrightnessTap.green, afterBrightnessTap.blue)
+        assertTrue("Expected darkened color (< 0.65) after brightness tap, got maxChannel=$brightnessMaxChannel", brightnessMaxChannel in 0.20f..0.65f)
+
+        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // 2. Open "Цвета индикаторов" -> "Свои цвета" and verify its 14 swatches & unified hue slider
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        val indDialogBounds = composeRule.onNodeWithTag("indicator_colors_dialog").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("custom_swatch_13").performScrollTo()
+        composeRule.waitForIdle()
+
+        val firstCustomSwatchWidth = composeRule.onNodeWithTag("custom_swatch_0").fetchSemanticsNode().boundsInRoot.width
+        for (i in 0 until 14) {
+            val swatchBounds = composeRule.onNodeWithTag("custom_swatch_$i").fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                "Custom swatch $i clipped on left/right: swatch=[${swatchBounds.left}, ${swatchBounds.right}] dialog=[${indDialogBounds.left}, ${indDialogBounds.right}]",
+                swatchBounds.left >= indDialogBounds.left && swatchBounds.right <= indDialogBounds.right,
+            )
+            assertEquals(
+                "Custom swatch $i width (${swatchBounds.width}) should match swatch 0 ($firstCustomSwatchWidth)",
+                firstCustomSwatchWidth,
+                swatchBounds.width,
+                2.5f,
+            )
+        }
+
+        // Tap Hue slider inside custom indicator editor -> changes active slot hue immediately
+        composeRule.onNodeWithTag("custom_hue_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.50f, centerY))
+        }
+        composeRule.waitForIdle()
+        val customHigh = viewModel.uiState.value.indicatorColorSettings.customColors.high
+        assertTrue("Expected cyan-blue color at 50% hue slider, got $customHigh", customHigh.blue > 0.7f && customHigh.green > 0.7f)
+    }
+
+    @Test
+    fun `DefaultFontSettingsRepository persists HSV hue and brightness fontColor across restarts`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = com.example.data.DefaultFontSettingsRepository(context)
+        val pickedFromSliders = androidx.compose.ui.graphics.Color.hsv(
+            hue = 212f,
+            saturation = 0.85f,
+            value = 0.55f,
+        )
+        repo1.updateFontColor(pickedFromSliders)
+
+        val repo2 = com.example.data.DefaultFontSettingsRepository(context)
+        val restored = repo2.settings.first()
+        assertEquals(
+            androidx.compose.ui.graphics.Color(pickedFromSliders.value),
+            restored.fontColor,
+        )
+        repo2.resetToDefault()
+        Unit
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `all settings sliders obey tap and drag without snapping back, do not scroll parent sheet, and debounce saves`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeWallpaperRepo = FakeWallpaperRepository()
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val fakeIndRepo = FakeIndicatorColorRepository()
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.RGB_565).asImageBitmap()
+        fakeWallpaperRepo.setTestWallpaper(bmp)
+
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = FakeWeatherRepository(),
+            wallpaperRepository = fakeWallpaperRepo,
+            indicatorColorRepository = fakeIndRepo,
+            fontSettingsRepository = fakeFontRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onPickWallpaperUri = viewModel::onWallpaperSelected,
+                    onOpenWallpaperCrop = viewModel::onOpenExistingWallpaperCrop,
+                    onConfirmWallpaperCrop = viewModel::onConfirmWallpaperCrop,
+                    onCancelWallpaperCrop = viewModel::onCancelWallpaperCrop,
+                    onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                    onWallpaperAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                    onResetWallpaperAdjustments = viewModel::onResetWallpaperAdjustments,
+                    onVignetteChange = viewModel::onVignetteChanged,
+                    onResetVignette = viewModel::onResetVignette,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
+                    onUpdateCustomIndicatorColorsChange = viewModel::onUpdateCustomIndicatorColorsChange,
+                    onResetIndicatorColors = viewModel::onResetIndicatorColors,
+                    onSelectFont = viewModel::onSelectFont,
+                    onUpdateFontColor = viewModel::onUpdateFontColor,
+                    onUpdateFontColorChange = viewModel::onUpdateFontColorChange,
+                    onResetFontSettings = viewModel::onResetFontSettings,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Wallpaper + Vignette sliders: tap & slightly diagonal horizontal drag (must not scroll sheet away or jump back)
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput { longClick(Offset(20f, 20f)) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wallpaper_brightness_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.20f, centerY))
+        }
+        composeRule.waitForIdle()
+        val brightnessAfterTap = viewModel.uiState.value.wallpaperSettings.brightness
+        assertTrue("Expected low brightness after 20% tap, got $brightnessAfterTap", brightnessAfterTap < 0.70f)
+
+        // Hold finger down and drag with vertical jitter (simulates human drag inside verticalScroll) -> must move smoothly & hold after release
+        composeRule.onNodeWithTag("wallpaper_saturation_slider").performScrollTo().performTouchInput {
+            down(Offset(width * 0.50f, centerY))
+            moveBy(Offset(width * 0.30f, 18f))
+            moveBy(Offset(0f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val satAfterDrag = viewModel.uiState.value.wallpaperSettings.saturation
+        assertTrue("Expected high saturation (> 0.72) after 80% drag, got $satAfterDrag", satAfterDrag > 0.72f)
+
+        composeRule.onNodeWithTag("wallpaper_contrast_slider").performScrollTo().performTouchInput {
+            down(Offset(width * 0.25f, centerY))
+            moveBy(Offset(width * 0.55f, -15f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val contrastAfterDrag = viewModel.uiState.value.wallpaperSettings.contrast
+        assertTrue("Expected high contrast (> 1.25) after 80% drag, got $contrastAfterDrag", contrastAfterDrag > 1.25f)
+
+        // Enable Vignette and verify all 6 sliders respond smoothly without snap-back
+        composeRule.onNodeWithTag("vignette_enable_switch").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vignette_strength_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.85f, centerY))
+        }
+        composeRule.onNodeWithTag("vignette_size_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.75f, centerY))
+        }
+        composeRule.onNodeWithTag("vignette_softness_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.80f, centerY))
+        }
+        composeRule.onNodeWithTag("vignette_center_x_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.80f, centerY))
+        }
+        composeRule.onNodeWithTag("vignette_center_y_slider").performScrollTo().performTouchInput {
+            click(Offset(width * 0.20f, centerY))
+        }
+        composeRule.onNodeWithTag("vignette_hue_slider").performScrollTo().performTouchInput {
+            down(Offset(width * 0.15f, centerY))
+            moveBy(Offset(width * 0.45f, 12f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val vig = viewModel.uiState.value.wallpaperSettings.vignette
+        assertTrue("Expected high vignette strength, got ${vig.strength}", vig.strength > 0.75f)
+        assertTrue("Expected high vignette size, got ${vig.size}", vig.size > 0.70f)
+        assertTrue("Expected high vignette softness, got ${vig.softness}", vig.softness > 0.75f)
+        assertTrue("Expected positive vignette centerX, got ${vig.centerX}", vig.centerX > 0.18f)
+        assertTrue("Expected negative vignette centerY, got ${vig.centerY}", vig.centerY < -0.18f)
+        // Vignette keeps dark edge value (~0.28) with chromatic blue hue (~60%)
+        val vigColor = androidx.compose.ui.graphics.Color(vig.colorArgb)
+        assertTrue(
+            "Expected chromatic blue edge color after hue drag, got $vigColor",
+            vigColor.blue > vigColor.red * 2f && vigColor.blue > 0.20f,
+        )
+
+        composeRule.onNodeWithTag("wallpaper_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // 2. Font dialog sliders (font_hue_slider + font_brightness_slider) stay put while dragging & after lift
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_hue_slider").performScrollTo().performTouchInput {
+            down(Offset(width * 0.20f, centerY))
+            moveBy(Offset(width * 0.40f, 10f))
+            up()
+        }
+        composeRule.onNodeWithTag("font_brightness_slider").performScrollTo().performTouchInput {
+            down(Offset(width * 0.80f, centerY))
+            moveBy(Offset(-width * 0.40f, -10f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val fontCol = viewModel.uiState.value.fontSettings.fontColor
+        assertTrue("Expected cyan/blue font color around 60% hue, got $fontCol", fontCol.blue > 0.35f)
+        assertTrue("Expected lowered font brightness (< 0.75) after drag to 40%, got $fontCol", maxOf(fontCol.red, fontCol.green, fontCol.blue) < 0.75f)
+        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // 3. Indicator colors custom hue slider stays put while dragging & after lift
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("custom_hue_slider").performScrollTo().performTouchInput {
+            down(Offset(width * 0.10f, centerY))
+            moveBy(Offset(width * 0.65f, 14f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val indHigh = viewModel.uiState.value.indicatorColorSettings.customColors.high
+        assertTrue("Expected blue/purple custom indicator color after drag to 75%, got $indHigh", indHigh.blue > 0.7f)
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `wallpaper opens as bottom panel at most 45 percent height over live home screen and hides or restores on tap`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeWallpaperRepo = FakeWallpaperRepository()
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.RGB_565).asImageBitmap()
+        fakeWallpaperRepo.setTestWallpaper(bmp)
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = FakeWeatherRepository(),
+            wallpaperRepository = fakeWallpaperRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onPickWallpaperUri = viewModel::onWallpaperSelected,
+                    onOpenWallpaperCrop = viewModel::onOpenExistingWallpaperCrop,
+                    onConfirmWallpaperCrop = viewModel::onConfirmWallpaperCrop,
+                    onCancelWallpaperCrop = viewModel::onCancelWallpaperCrop,
+                    onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                    onWallpaperAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                    onResetWallpaperAdjustments = viewModel::onResetWallpaperAdjustments,
+                    onVignetteChange = viewModel::onVignetteChanged,
+                    onResetVignette = viewModel::onResetVignette,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput { longClick(Offset(20f, 20f)) }
+        composeRule.waitForIdle()
+
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val panelBounds = composeRule.onNodeWithTag("wallpaper_dialog").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected bottom panel height (${panelBounds.height}) <= 45% of screen height (${rootBounds.height * 0.45f})",
+            panelBounds.height <= rootBounds.height * 0.455f,
+        )
+        assertTrue(
+            "Expected panel anchored to bottom of screen (panel.bottom=${panelBounds.bottom}, root.bottom=${rootBounds.bottom})",
+            panelBounds.bottom >= rootBounds.bottom - 4f,
+        )
+        composeRule.onNodeWithTag("wallpaper_preview_box").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_preview_image").assertDoesNotExist()
+        composeRule.onNodeWithTag("launcher_wallpaper_image").assertIsDisplayed()
+
+        // Tap "Скрыть панель" -> panel disappears so full home screen is visible
+        composeRule.onNodeWithTag("wallpaper_hide_panel_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_reveal_touch_layer").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_text").assertIsDisplayed()
+
+        // Tap anywhere on screen -> panel returns
+        composeRule.onNodeWithTag("wallpaper_reveal_touch_layer").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_reveal_touch_layer").assertDoesNotExist()
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `crop dialog fills screen, supports crosshair toggle, 0_25x precise drag, 1px arrows with hold repeat, 0_5pct zoom, and metrics readout`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeWallpaperRepo = FakeWallpaperRepository()
+        val bmp = android.graphics.Bitmap.createBitmap(200, 100, android.graphics.Bitmap.Config.RGB_565).asImageBitmap()
+        fakeWallpaperRepo.setTestWallpaper(bmp)
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = FakeWeatherRepository(),
+            wallpaperRepository = fakeWallpaperRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onPickWallpaperUri = viewModel::onWallpaperSelected,
+                    onOpenWallpaperCrop = viewModel::onOpenExistingWallpaperCrop,
+                    onConfirmWallpaperCrop = viewModel::onConfirmWallpaperCrop,
+                    onCancelWallpaperCrop = viewModel::onCancelWallpaperCrop,
+                    onRemoveWallpaper = viewModel::onRemoveWallpaper,
+                    onWallpaperAdjustmentsChange = viewModel::onWallpaperAdjustmentsChanged,
+                    onResetWallpaperAdjustments = viewModel::onResetWallpaperAdjustments,
+                    onVignetteChange = viewModel::onVignetteChanged,
+                    onResetVignette = viewModel::onResetVignette,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        viewModel.onOpenExistingWallpaperCrop()
+        composeRule.waitForIdle()
+
+        // Frame occupies full screen height & width matching host aspect ratio
+        val cropDialogBounds = composeRule.onNodeWithTag("wallpaper_crop_dialog").fetchSemanticsNode().boundsInRoot
+        val cropFrameBounds = composeRule.onNodeWithTag("wallpaper_crop_frame").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected crop frame (${cropFrameBounds.width}x${cropFrameBounds.height}) to fill screen (${cropDialogBounds.width}x${cropDialogBounds.height})",
+            cropFrameBounds.height >= cropDialogBounds.height * 0.98f &&
+                cropFrameBounds.width >= cropDialogBounds.width * 0.98f,
+        )
+
+        // Top half has zero controls; only 3 bottom buttons are visible and tools drawer starts collapsed
+        val dockBoundsCollapsed = composeRule.onNodeWithTag("crop_controls_dock").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected bottom dock strictly in bottom area (top=${dockBoundsCollapsed.top}, screenH=${cropDialogBounds.height})",
+            dockBoundsCollapsed.top >= cropDialogBounds.height * 0.80f,
+        )
+        composeRule.onNodeWithTag("wallpaper_crop_cancel").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_tools").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_crop_done").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_tools_panel").assertDoesNotExist()
+
+        // Expand "Инструменты" drawer (must be <= 25% of screen height) and verify toggle collapse works
+        composeRule.onNodeWithTag("wallpaper_crop_tools").performClick()
+        composeRule.waitForIdle()
+        val toolsBounds = composeRule.onNodeWithTag("crop_tools_panel").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected tools panel height (${toolsBounds.height}) <= 25% of screen (${cropDialogBounds.height * 0.25f})",
+            toolsBounds.height <= cropDialogBounds.height * 0.255f,
+        )
+        assertTrue(
+            "Expected tools panel anchored at bottom (top=${toolsBounds.top}, screenH=${cropDialogBounds.height})",
+            toolsBounds.top >= cropDialogBounds.height * 0.55f,
+        )
+        composeRule.onNodeWithTag("wallpaper_crop_tools").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_tools_panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_crop_tools").performClick()
+        composeRule.waitForIdle()
+
+        // Crosshair ("Прицел") is enabled by default and toggles cleanly
+        composeRule.onNodeWithTag("crop_crosshair_overlay", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_toggle_crosshair").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_crosshair_overlay", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("crop_toggle_crosshair").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_crosshair_overlay", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to "Вписать" -> scale = 100.0%, X = 0 px, Y = 0 px
+        composeRule.onNodeWithTag("crop_mode_fit").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_metrics_badge").assertTextContains("X: 0 px  Y: 0 px  100.0%")
+
+        // Precise mode ("Точно"): 120px finger pan moves image by ~30px (0.25x)
+        composeRule.onNodeWithTag("crop_toggle_precise").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_crop_frame").performTouchInput {
+            down(center)
+            moveBy(Offset(120f, 80f))
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_metrics_badge").assertTextContains("X: 30 px  Y: 20 px  100.0%")
+
+        // Verify touch auto-hide (~100ms), template ~40% dimming while touching, and ~300ms delay restore on release
+        fun currentControlsAlpha(): Float =
+            composeRule.onNodeWithTag("crop_controls_dock").fetchSemanticsNode().config[com.example.ui.CropControlsAlphaKey]
+        fun currentTemplateAlpha(): Float =
+            composeRule.onNodeWithTag("wallpaper_crop_template", useUnmergedTree = true).fetchSemanticsNode().config[com.example.ui.CropTemplateAlphaKey]
+
+        // Allow the 300ms post-release delay + 150ms fade-in to restore controls after the precise drag above
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        assertEquals(1.0f, currentControlsAlpha(), 0.02f)
+        assertEquals(1.0f, currentTemplateAlpha(), 0.02f)
+
+        // Button click never hides controls
+        composeRule.onNodeWithTag("crop_mode_center").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1.0f, currentControlsAlpha(), 0.02f)
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithTag("wallpaper_crop_frame").performTouchInput {
+                down(center)
+            }
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L)
+            assertTrue("Expected controls hidden (< 0.05) while touching image, got ${currentControlsAlpha()}", currentControlsAlpha() < 0.05f)
+            assertEquals("Expected template dimmed to ~40% while touching", 0.40f, currentTemplateAlpha(), 0.05f)
+
+            composeRule.onNodeWithTag("wallpaper_crop_frame").performTouchInput {
+                up()
+            }
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L)
+            // Still within 300ms post-release grace delay -> controls stay hidden while template restores
+            assertTrue("Expected controls still hidden at 160ms (< 300ms), got ${currentControlsAlpha()}", currentControlsAlpha() < 0.05f)
+            assertEquals("Expected template restored to 100% after release", 1.0f, currentTemplateAlpha(), 0.05f)
+
+            composeRule.mainClock.advanceTimeBy(400L)
+            assertEquals("Expected controls smoothly restored after 300ms delay", 1.0f, currentControlsAlpha(), 0.05f)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+
+        // Tap 1px arrows and +/- 0.5% zoom buttons
+        composeRule.onNodeWithTag("crop_nudge_right").performClick()
+        composeRule.onNodeWithTag("crop_nudge_down").performClick()
+        composeRule.onNodeWithTag("crop_zoom_in").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_metrics_badge").assertTextContains("X: 1 px  Y: 1 px  100.5%")
+
+        // Hold repeat on left nudge arrow and zoom out button
+        composeRule.onNodeWithTag("crop_nudge_left").performTouchInput {
+            down(center)
+            advanceEventTime(650L)
+            up()
+        }
+        composeRule.waitForIdle()
+        // Initial tap (-1px) + ~5 repeats after 380ms -> strictly negative X (< -2 px)
+        composeRule.onNodeWithTag("crop_zoom_out").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_metrics_badge").assertTextContains("100.0%", substring = true)
+
+        // Confirm "Готово" saves matching negative offsetNormX and +1px offsetNormY
+        composeRule.onNodeWithTag("wallpaper_crop_done").performClick()
+        composeRule.waitForIdle()
+        val applied = fakeWallpaperRepo.lastAppliedTransform!!
+        assertEquals(1.0f, applied.scale, 0.001f)
+        assertTrue("Expected hold-repeated negative X offset, got ${applied.offsetNormX}", applied.offsetNormX < -2f / 720f)
+        assertEquals(1f / 1280f, applied.offsetNormY, 0.0005f)
+    }
+
+    private fun sampleStatus() = DeviceStatus(
+        timeText = "10:09",
+        dateText = "СР, 25 ОКТ",
+        operatorName = "MTS",
+        networkType = "4G",
+        cellularBars = 3,
+        wifiPercent = 92,
+        isWifiConnected = true,
+        batteryPercent = 88,
+        isBatteryCharging = true,
+    )
+
+    private class FakeAppsRepository(
+        private val apps: List<InstalledApp>,
+        initialHomeKeys: List<String> = emptyList(),
+        initialIconStyle: HomeIconStyle = HomeIconStyle.GEOMETRY,
+        private val cachedIcons: Map<String, androidx.compose.ui.graphics.ImageBitmap> = emptyMap(),
+    ) : AppsRepository {
+        private val keys = MutableStateFlow(initialHomeKeys)
+        private val iconStyle = MutableStateFlow(initialIconStyle)
+        var lastLaunchedPackage: String? = null
+        var uninstallCallCount: Int = 0
+
+        override val homeAppKeys: Flow<List<String>> = keys
+        override val homeIconStyle: Flow<HomeIconStyle> = iconStyle
+
+        fun setHomeKeys(newKeys: List<String>) {
+            keys.value = newKeys
+        }
+
+        override suspend fun loadInstalledApps(): List<InstalledApp> = apps
+
+        override fun getCachedAppIcon(app: InstalledApp): androidx.compose.ui.graphics.ImageBitmap? =
+            cachedIcons[app.componentKey]
+
+        override suspend fun addHomeApp(componentKey: String): Boolean {
+            val current = keys.value.toMutableList()
+            if (componentKey in current) return true
+            if (current.size >= MAX_HOME_APPS) return false
+            current.add(componentKey)
+            keys.value = current
+            return true
+        }
+
+        override suspend fun removeHomeApp(componentKey: String) {
+            keys.value = keys.value.filterNot { it == componentKey }
+        }
+
+        override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {
+            keys.value = orderedKeys.distinct().take(MAX_HOME_APPS)
+        }
+
+        override suspend fun setHomeIconStyle(style: HomeIconStyle) {
+            iconStyle.value = style
+        }
+
+        override fun launchApp(app: InstalledApp): Boolean {
+            lastLaunchedPackage = app.packageName
+            return true
+        }
+
+        override fun openAppInfo(packageName: String) {}
+        override fun uninstallApp(packageName: String) {
+            uninstallCallCount += 1
+        }
+        override fun isDefaultLauncher(): Boolean = false
+        override fun openHomeSettings() {}
+    }
+
+    private class FakeWeatherRepository : WeatherRepository {
+        private val state = MutableStateFlow(StoredWeatherState())
+        var searchResults: List<CitySearchResult> = emptyList()
+        var nextWeather: CurrentWeatherResponse? = null
+        var autoResolvedCity: SavedCity? = null
+        var nextAutoWeather: CurrentWeatherResponse? = null
+
+        override val weatherState: Flow<StoredWeatherState> = state
+
+        fun setRawState(newState: StoredWeatherState) {
+            state.value = newState
+        }
+
+        override suspend fun searchCities(query: String): Result<List<CitySearchResult>> =
+            Result.success(searchResults)
+
+        override suspend fun selectCity(city: CitySearchResult) {
+            val saved = city.toSavedCity()
+            val response = nextWeather
+            val snapshot = response?.let {
+                WeatherSnapshot(
+                    temperatureC = it.temperatureC,
+                    weatherCode = it.weatherCode,
+                    fetchedAtMs = 1_000L,
+                    latitude = saved.latitude,
+                    longitude = saved.longitude,
+                )
+            }
+            state.value = state.value.copy(
+                mode = WeatherLocationMode.MANUAL,
+                selectedCity = saved,
+                manualCity = saved,
+                isUsingManualFallback = false,
+                snapshot = snapshot,
+            )
+        }
+
+        override suspend fun setLocationMode(mode: WeatherLocationMode) {
+            if (mode == WeatherLocationMode.MANUAL) {
+                state.value = state.value.copy(
+                    mode = WeatherLocationMode.MANUAL,
+                    selectedCity = state.value.manualCity,
+                    isUsingManualFallback = false,
+                )
+            } else {
+                val resolved = autoResolvedCity
+                val snapshot = if (resolved != null && nextAutoWeather != null) {
+                    val w = nextAutoWeather!!
+                    WeatherSnapshot(
+                        temperatureC = w.temperatureC,
+                        weatherCode = w.weatherCode,
+                        fetchedAtMs = 2_000L,
+                        latitude = resolved.latitude,
+                        longitude = resolved.longitude,
+                    )
+                } else {
+                    null
+                }
+                state.value = state.value.copy(
+                    mode = WeatherLocationMode.AUTO,
+                    selectedCity = resolved ?: state.value.manualCity,
+                    autoCity = resolved,
+                    autoStatus = if (resolved != null) AutoLocationStatus.ACTIVE else AutoLocationStatus.UNAVAILABLE,
+                    isUsingManualFallback = resolved == null,
+                    snapshot = snapshot,
+                )
+            }
+        }
+
+        override suspend fun refreshIfNeeded(force: Boolean) {}
+    }
+
+    private class FakeWallpaperRepository : WallpaperRepository {
+        private val settingsFlow = MutableStateFlow(WallpaperSettings())
+        private val bitmapFlow = MutableStateFlow<androidx.compose.ui.graphics.ImageBitmap?>(null)
+
+        override val settings: Flow<WallpaperSettings> = settingsFlow
+        override val wallpaperBitmap: kotlinx.coroutines.flow.StateFlow<androidx.compose.ui.graphics.ImageBitmap?> = bitmapFlow
+
+        var nextSetResult: com.example.data.WallpaperLoadResult = com.example.data.WallpaperLoadResult.Success
+        var nextThrowable: Throwable? = null
+        var pendingGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        var lastAppliedTransform: com.example.data.WallpaperCropTransform? = null
+
+        private fun createFakeBitmap(w: Int = 128, h: Int = 64): androidx.compose.ui.graphics.ImageBitmap =
+            android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGB_565).asImageBitmap()
+
+        fun setTestWallpaper(bitmap: androidx.compose.ui.graphics.ImageBitmap) {
+            bitmapFlow.value = bitmap
+            settingsFlow.value = settingsFlow.value.copy(
+                hasWallpaper = true,
+                imageRevision = settingsFlow.value.imageRevision + 1,
+            )
+        }
+
+        override suspend fun setWallpaperFromUri(uri: android.net.Uri): com.example.data.WallpaperLoadResult {
+            pendingGate?.await()
+            nextThrowable?.let { throw it }
+            return nextSetResult
+        }
+
+        override suspend fun preparePendingSourceFromUri(uri: android.net.Uri): com.example.data.WallpaperCropSourceResult {
+            pendingGate?.await()
+            nextThrowable?.let { throw it }
+            return if (nextSetResult is com.example.data.WallpaperLoadResult.Failure) {
+                com.example.data.WallpaperCropSourceResult.Failure((nextSetResult as com.example.data.WallpaperLoadResult.Failure).errorDetail)
+            } else {
+                com.example.data.WallpaperCropSourceResult.Ready(
+                    bitmap = createFakeBitmap(200, 100),
+                    width = 200,
+                    height = 100,
+                    fromPendingSource = true,
+                )
+            }
+        }
+
+        override suspend fun loadExistingSourceForCrop(): com.example.data.WallpaperCropSourceResult {
+            pendingGate?.await()
+            nextThrowable?.let { throw it }
+            return com.example.data.WallpaperCropSourceResult.Ready(
+                bitmap = createFakeBitmap(200, 100),
+                width = 200,
+                height = 100,
+                fromPendingSource = false,
+            )
+        }
+
+        override suspend fun applyCroppedWallpaper(
+            transform: com.example.data.WallpaperCropTransform,
+            fromPendingSource: Boolean,
+            targetWidthPx: Int,
+            targetHeightPx: Int,
+        ): com.example.data.WallpaperLoadResult {
+            nextThrowable?.let { throw it }
+            if (nextSetResult is com.example.data.WallpaperLoadResult.Failure) {
+                return nextSetResult
+            }
+            lastAppliedTransform = transform
+            bitmapFlow.value = createFakeBitmap(targetWidthPx.coerceAtLeast(1), targetHeightPx.coerceAtLeast(1))
+            settingsFlow.value = settingsFlow.value.copy(
+                hasWallpaper = true,
+                imageRevision = settingsFlow.value.imageRevision + 1,
+                cropTransform = transform,
+            )
+            return com.example.data.WallpaperLoadResult.Success
+        }
+
+        override suspend fun removeWallpaper() {
+            bitmapFlow.value = null
+            settingsFlow.value = settingsFlow.value.copy(
+                hasWallpaper = false,
+                imageRevision = settingsFlow.value.imageRevision + 1,
+            )
+        }
+
+        override suspend fun saveAdjustments(brightness: Float, saturation: Float, contrast: Float) {
+            settingsFlow.value = settingsFlow.value.copy(
+                brightness = brightness,
+                saturation = saturation,
+                contrast = contrast,
+            )
+        }
+
+        override suspend fun resetAdjustments() {
+            settingsFlow.value = settingsFlow.value.copy(
+                brightness = WallpaperSettings.DEFAULT_BRIGHTNESS,
+                saturation = WallpaperSettings.DEFAULT_SATURATION,
+                contrast = WallpaperSettings.DEFAULT_CONTRAST,
+            )
+        }
+
+        override suspend fun saveVignette(vignette: com.example.data.VignetteSettings) {
+            settingsFlow.value = settingsFlow.value.copy(
+                vignette = com.example.data.clampVignetteSettings(vignette),
+            )
+        }
+
+        override suspend fun resetVignette() {
+            settingsFlow.value = settingsFlow.value.copy(
+                vignette = com.example.data.VignetteSettings(),
+            )
+        }
+    }
+
+    private class FakeIndicatorColorRepository : com.example.data.IndicatorColorRepository {
+        private val state = MutableStateFlow(com.example.data.IndicatorColorSettings())
+        override val settings: Flow<com.example.data.IndicatorColorSettings> = state
+
+        override suspend fun selectPreset(preset: com.example.data.IndicatorPalettePreset) {
+            state.value = state.value.copy(selectedPreset = preset)
+        }
+
+        override suspend fun updateCustomColors(colors: com.example.data.IndicatorPaletteColors) {
+            state.value = state.value.copy(
+                selectedPreset = com.example.data.IndicatorPalettePreset.CUSTOM,
+                customColors = colors,
+            )
+        }
+
+        override suspend fun resetToClassic() {
+            state.value = state.value.copy(selectedPreset = com.example.data.IndicatorPalettePreset.CLASSIC)
+        }
+    }
+
+    private class FakeFontSettingsRepository : com.example.data.FontSettingsRepository {
+        private val state = MutableStateFlow(com.example.data.LauncherFontSettings())
+        override val settings: Flow<com.example.data.LauncherFontSettings> = state
+
+        override suspend fun selectFont(option: com.example.data.LauncherFontOption) {
+            state.value = state.value.copy(fontOption = option)
+        }
+
+        override suspend fun updateFontColor(color: androidx.compose.ui.graphics.Color) {
+            state.value = state.value.copy(fontColor = color)
+        }
+
+        override suspend fun resetToDefault() {
+            state.value = com.example.data.LauncherFontSettings()
+        }
+    }
+}

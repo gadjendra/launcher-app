@@ -1,0 +1,931 @@
+package com.example.ui
+
+import android.net.Uri
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.AppsRepository
+import com.example.data.CitySearchResult
+import com.example.data.FontSettingsRepository
+import com.example.data.IndicatorColorRepository
+import com.example.data.IndicatorColorSettings
+import com.example.data.IndicatorPaletteColors
+import com.example.data.IndicatorPalettePreset
+import com.example.data.LauncherFontOption
+import com.example.data.LauncherFontSettings
+import com.example.data.MAX_HOME_APPS
+import com.example.data.NoOpFontSettingsRepository
+import com.example.data.NoOpIndicatorColorRepository
+import com.example.data.NoOpWallpaperRepository
+import com.example.data.NoOpWeatherRepository
+import com.example.data.StoredWeatherState
+import com.example.data.VignetteSettings
+import com.example.data.WallpaperCropSourceResult
+import com.example.data.WallpaperCropTransform
+import com.example.data.WallpaperLoadResult
+import com.example.data.WallpaperRepository
+import com.example.data.WallpaperSettings
+import com.example.data.WeatherLocationMode
+import com.example.data.WeatherRepository
+import com.example.data.clampVignetteSettings
+import com.example.data.formatThrowableDiagnostic
+import android.os.SystemClock
+import com.example.model.HomeIconStyle
+import com.example.model.InstalledApp
+import com.example.model.StableList
+import com.example.model.StableMap
+import com.example.model.toStableList
+import com.example.model.toStableMap
+import com.example.ui.theme.PureWhite
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+@Immutable
+data class NiagaraIndexData(
+    val railSymbols: StableList<Char> = StableList.empty(),
+    val buckets: StableMap<Char, StableList<InstalledApp>> = StableMap.empty(),
+)
+
+@Immutable
+data class CityPickerUiState(
+    val isOpen: Boolean = false,
+    val query: String = "",
+    val results: StableList<CitySearchResult> = StableList.empty(),
+    val isSearching: Boolean = false,
+    val hasSearched: Boolean = false,
+    val searchError: Boolean = false,
+    val isResolvingAutoLocation: Boolean = false,
+)
+
+@Immutable
+data class LauncherUiState(
+    val isLoading: Boolean = true,
+    val searchQuery: String = "",
+    val allApps: StableList<InstalledApp> = StableList.empty(),
+    val homeApps: StableList<InstalledApp> = StableList.empty(),
+    val filteredApps: StableList<InstalledApp> = StableList.empty(),
+    val indexData: NiagaraIndexData = NiagaraIndexData(),
+    val iconsReadyRevision: Int = 0,
+    val selectedAppForMenu: InstalledApp? = null,
+    val launchErrorAppLabel: String? = null,
+    val weatherState: StoredWeatherState = StoredWeatherState(),
+    val cityPickerState: CityPickerUiState = CityPickerUiState(),
+    val homeIconStyle: HomeIconStyle = HomeIconStyle.GEOMETRY,
+    val wallpaperSettings: WallpaperSettings = WallpaperSettings(),
+    val wallpaperBitmap: ImageBitmap? = null,
+    val wallpaperErrorMessage: String? = null,
+    val isWallpaperLoading: Boolean = false,
+    val wallpaperCropSession: WallpaperCropSession? = null,
+    val indicatorColorSettings: IndicatorColorSettings = IndicatorColorSettings(),
+    val fontSettings: LauncherFontSettings = LauncherFontSettings(),
+) {
+    val canAddMoreHomeApps: Boolean
+        get() = homeApps.size < MAX_HOME_APPS
+}
+
+class LauncherViewModel(
+    private val repository: AppsRepository,
+    private val weatherRepository: WeatherRepository = NoOpWeatherRepository,
+    private val wallpaperRepository: WallpaperRepository = NoOpWallpaperRepository,
+    private val indicatorColorRepository: IndicatorColorRepository = NoOpIndicatorColorRepository,
+    private val fontSettingsRepository: FontSettingsRepository = NoOpFontSettingsRepository,
+) : ViewModel() {
+
+    private val rawApps = MutableStateFlow<List<InstalledApp>>(emptyList())
+    private val isLoading = MutableStateFlow(true)
+    private val searchQuery = MutableStateFlow("")
+    private val selectedAppForMenu = MutableStateFlow<InstalledApp?>(null)
+    private val launchErrorAppLabel = MutableStateFlow<String?>(null)
+    private val iconsReadyRevision = MutableStateFlow(0)
+    private val cityPickerState = MutableStateFlow(CityPickerUiState())
+    private val liveWallpaperAdjustments = MutableStateFlow<Triple<Float, Float, Float>?>(null)
+    private val liveVignetteSettings = MutableStateFlow<VignetteSettings?>(null)
+    private val liveFontColor = MutableStateFlow<Color?>(null)
+    private val liveCustomIndicatorColors = MutableStateFlow<IndicatorPaletteColors?>(null)
+    private val wallpaperErrorMessage = MutableStateFlow<String?>(null)
+    private val isWallpaperLoading = MutableStateFlow(false)
+    private val wallpaperCropSession = MutableStateFlow<WallpaperCropSession?>(null)
+    private var citySearchJob: Job? = null
+    private var wallpaperSaveJob: Job? = null
+    private var vignetteSaveJob: Job? = null
+    private var fontColorSaveJob: Job? = null
+    private var customIndicatorSaveJob: Job? = null
+    private var wallpaperLoadJob: Job? = null
+    private var lastRefreshElapsedMs: Long = 0L
+
+    // Chosen home apps (preserving saved order, max 8, ignoring uninstalled) and index buckets
+    private val baseAppsState = combine(
+        isLoading,
+        rawApps,
+        repository.homeAppKeys,
+    ) { loading, apps, savedHomeKeys ->
+        val installedByKey = apps.associateBy { it.componentKey }
+        // Preserve saved order, ignore uninstalled apps, cap at MAX_HOME_APPS
+        val homeApps = savedHomeKeys
+            .asSequence()
+            .mapNotNull { installedByKey[it] }
+            .distinctBy { it.componentKey }
+            .take(MAX_HOME_APPS)
+            .map { it.copy(isPinned = true) }
+            .toList()
+            .toStableList()
+        val chosenSet = homeApps.mapTo(HashSet(homeApps.size)) { it.componentKey }
+        val updatedApps = apps.map { app ->
+            if (app.componentKey in chosenSet) app.copy(isPinned = true) else app
+        }.toStableList()
+        val indexData = buildNiagaraIndexData(updatedApps, homeApps)
+        BaseAppsSnapshot(
+            loading = loading,
+            allApps = updatedApps,
+            homeApps = homeApps,
+            indexData = indexData,
+        )
+    }
+
+    private val filteredAppsState = combine(
+        baseAppsState,
+        searchQuery,
+    ) { base, query ->
+        val trimmedQuery = query.trim()
+        val filtered = if (trimmedQuery.isEmpty()) {
+            StableList.empty()
+        } else {
+            base.allApps
+                .filter { app ->
+                    app.label.contains(trimmedQuery, ignoreCase = true) ||
+                        app.packageName.contains(trimmedQuery, ignoreCase = true)
+                }
+                .sortedWith(
+                    compareBy<InstalledApp>(
+                        { !it.label.startsWith(trimmedQuery, ignoreCase = true) },
+                        { !it.label.contains(trimmedQuery, ignoreCase = true) },
+                    ),
+                )
+                .toStableList()
+        }
+        Pair(base, filtered)
+    }
+
+    private val weatherUiBundle = combine(
+        weatherRepository.weatherState,
+        cityPickerState,
+    ) { stored, picker ->
+        Pair(stored, picker)
+    }
+
+    private val wallpaperStatusBundle = combine(
+        liveWallpaperAdjustments,
+        liveVignetteSettings,
+        wallpaperErrorMessage,
+        isWallpaperLoading,
+        wallpaperCropSession,
+    ) { live, liveVignette, errorMsg, loadingWallpaper, cropSession ->
+        WallpaperStatusBundle(
+            liveAdjustments = live,
+            liveVignette = liveVignette,
+            errorMessage = errorMsg,
+            isLoading = loadingWallpaper,
+            cropSession = cropSession,
+        )
+    }
+
+    private val wallpaperUiBundle = combine(
+        wallpaperRepository.settings,
+        wallpaperRepository.wallpaperBitmap,
+        wallpaperStatusBundle,
+    ) { storedSettings, bitmap, status ->
+        val live = status.liveAdjustments
+        val liveVignette = status.liveVignette
+        val effectiveSettings = storedSettings.copy(
+            brightness = live?.first ?: storedSettings.brightness,
+            saturation = live?.second ?: storedSettings.saturation,
+            contrast = live?.third ?: storedSettings.contrast,
+            vignette = liveVignette ?: storedSettings.vignette,
+        )
+        WallpaperUiBundle(
+            settings = effectiveSettings,
+            bitmap = bitmap,
+            errorMessage = status.errorMessage,
+            isLoading = status.isLoading,
+            cropSession = status.cropSession,
+        )
+    }
+
+    private val metaUiState = combine(
+        iconsReadyRevision,
+        selectedAppForMenu,
+        launchErrorAppLabel,
+        weatherUiBundle,
+        repository.homeIconStyle,
+    ) { iconRev, menuApp, errorLabel, (weather, picker), iconStyle ->
+        MetaUiBundle(
+            iconsReadyRevision = iconRev,
+            selectedAppForMenu = menuApp,
+            launchErrorAppLabel = errorLabel,
+            weatherState = weather,
+            cityPickerState = picker,
+            homeIconStyle = iconStyle,
+        )
+    }
+
+    private val appearanceUiBundle = combine(
+        indicatorColorRepository.settings,
+        fontSettingsRepository.settings,
+        liveCustomIndicatorColors,
+        liveFontColor,
+    ) { indicatorColors, fontSettings, liveCustom, liveFont ->
+        val effectiveIndicator = if (liveCustom != null) {
+            indicatorColors.copy(
+                selectedPreset = IndicatorPalettePreset.CUSTOM,
+                customColors = liveCustom,
+            )
+        } else {
+            indicatorColors
+        }
+        val effectiveFont = if (liveFont != null) {
+            fontSettings.copy(fontColor = liveFont)
+        } else {
+            fontSettings
+        }
+        Pair(effectiveIndicator, effectiveFont)
+    }
+
+    val uiState: StateFlow<LauncherUiState> = combine(
+        filteredAppsState,
+        searchQuery,
+        metaUiState,
+        wallpaperUiBundle,
+        appearanceUiBundle,
+    ) { (base, filtered), query, meta, wallpaper, (indicatorColors, fontSettings) ->
+        LauncherUiState(
+            isLoading = base.loading,
+            searchQuery = query,
+            allApps = base.allApps,
+            homeApps = base.homeApps,
+            filteredApps = filtered,
+            indexData = base.indexData,
+            iconsReadyRevision = meta.iconsReadyRevision,
+            selectedAppForMenu = meta.selectedAppForMenu,
+            launchErrorAppLabel = meta.launchErrorAppLabel,
+            weatherState = meta.weatherState,
+            cityPickerState = meta.cityPickerState,
+            homeIconStyle = meta.homeIconStyle,
+            wallpaperSettings = wallpaper.settings,
+            wallpaperBitmap = wallpaper.bitmap,
+            wallpaperErrorMessage = wallpaper.errorMessage,
+            isWallpaperLoading = wallpaper.isLoading,
+            wallpaperCropSession = wallpaper.cropSession,
+            indicatorColorSettings = indicatorColors,
+            fontSettings = fontSettings,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = LauncherUiState(),
+    )
+
+    init {
+        refreshAll()
+        refreshWeatherIfStale()
+    }
+
+    fun refreshAll() {
+        lastRefreshElapsedMs = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
+        viewModelScope.launch {
+            if (rawApps.value.isEmpty()) {
+                isLoading.value = true
+            }
+            val apps = repository.loadInstalledApps()
+            if (apps != rawApps.value) {
+                rawApps.value = apps
+            }
+            isLoading.value = false
+            val homeKeys = uiState.value.homeApps.mapTo(HashSet()) { it.componentKey }
+            val prioritizedApps = if (homeKeys.isNotEmpty()) {
+                val homeFirst = ArrayList<InstalledApp>(apps.size)
+                val rest = ArrayList<InstalledApp>(apps.size)
+                for (app in apps) {
+                    if (app.componentKey in homeKeys) homeFirst.add(app) else rest.add(app)
+                }
+                homeFirst.addAll(rest)
+                homeFirst
+            } else {
+                apps
+            }
+            if (repository.preloadAppIconsChanged(prioritizedApps)) {
+                iconsReadyRevision.value += 1
+            }
+        }
+    }
+
+    fun refreshOnResume() {
+        if (isWallpaperLoading.value) return
+        val now = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
+        if (rawApps.value.isEmpty() || now - lastRefreshElapsedMs >= 120_000L) {
+            refreshAll()
+        }
+    }
+
+    fun getCachedAppIcon(app: InstalledApp): ImageBitmap? {
+        return repository.getCachedAppIcon(app)
+    }
+
+    fun onSearchQueryChange(query: String) {
+        searchQuery.value = query
+    }
+
+    fun clearSearch() {
+        searchQuery.value = ""
+    }
+
+    fun launchApp(app: InstalledApp) {
+        val launched = repository.launchApp(app)
+        if (launched) {
+            searchQuery.value = ""
+            selectedAppForMenu.value = null
+        } else {
+            launchErrorAppLabel.value = app.label
+        }
+    }
+
+    fun launchTopMatch() {
+        val topMatch = uiState.value.filteredApps.firstOrNull() ?: return
+        launchApp(topMatch)
+    }
+
+    fun addToHomeScreen(app: InstalledApp) {
+        viewModelScope.launch {
+            repository.addHomeApp(app.componentKey)
+            selectedAppForMenu.value = null
+        }
+    }
+
+    fun removeFromHomeScreen(app: InstalledApp) {
+        viewModelScope.launch {
+            repository.removeHomeApp(app.componentKey)
+            selectedAppForMenu.value = null
+        }
+    }
+
+    fun moveHomeAppUp(app: InstalledApp) {
+        val current = uiState.value.homeApps.map { it.componentKey }.toMutableList()
+        val index = current.indexOf(app.componentKey)
+        if (index <= 0) return
+        val previous = current[index - 1]
+        current[index - 1] = current[index]
+        current[index] = previous
+        persistHomeOrder(current)
+    }
+
+    fun moveHomeAppDown(app: InstalledApp) {
+        val current = uiState.value.homeApps.map { it.componentKey }.toMutableList()
+        val index = current.indexOf(app.componentKey)
+        if (index < 0 || index >= current.lastIndex) return
+        val next = current[index + 1]
+        current[index + 1] = current[index]
+        current[index] = next
+        persistHomeOrder(current)
+    }
+
+    fun moveHomeAppToTop(app: InstalledApp) {
+        val current = uiState.value.homeApps.map { it.componentKey }.toMutableList()
+        val index = current.indexOf(app.componentKey)
+        if (index <= 0) return
+        val target = current.removeAt(index)
+        current.add(0, target)
+        persistHomeOrder(current)
+    }
+
+    fun moveHomeAppToEnd(app: InstalledApp) {
+        val current = uiState.value.homeApps.map { it.componentKey }.toMutableList()
+        val index = current.indexOf(app.componentKey)
+        if (index < 0 || index >= current.lastIndex) return
+        val target = current.removeAt(index)
+        current.add(target)
+        persistHomeOrder(current)
+    }
+
+    private fun persistHomeOrder(orderedKeys: List<String>) {
+        selectedAppForMenu.value = null
+        viewModelScope.launch {
+            repository.saveHomeAppOrder(orderedKeys)
+        }
+    }
+
+    fun openAppInfo(app: InstalledApp) {
+        selectedAppForMenu.value = null
+        repository.openAppInfo(app.packageName)
+    }
+
+    fun uninstallApp(app: InstalledApp) {
+        selectedAppForMenu.value = null
+        repository.uninstallApp(app.packageName)
+    }
+
+    fun selectAppForMenu(app: InstalledApp?) {
+        selectedAppForMenu.value = app
+    }
+
+    fun setHomeIconStyle(style: HomeIconStyle) {
+        viewModelScope.launch {
+            repository.setHomeIconStyle(style)
+        }
+    }
+
+    fun onWallpaperSelected(uri: Uri) {
+        wallpaperErrorMessage.value = null
+        isWallpaperLoading.value = true
+        wallpaperLoadJob?.cancel()
+        wallpaperLoadJob = viewModelScope.launch {
+            try {
+                val result = try {
+                    wallpaperRepository.preparePendingSourceFromUri(uri)
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    WallpaperCropSourceResult.Failure(formatThrowableDiagnostic(t))
+                }
+                when (result) {
+                    is WallpaperCropSourceResult.Ready -> {
+                        wallpaperCropSession.value = WallpaperCropSession(
+                            bitmap = result.bitmap,
+                            sourceWidth = result.width,
+                            sourceHeight = result.height,
+                            fromPendingSource = result.fromPendingSource,
+                            initialTransform = WallpaperCropTransform(),
+                        )
+                    }
+                    is WallpaperCropSourceResult.Failure -> {
+                        wallpaperErrorMessage.value = result.errorDetail
+                    }
+                }
+            } finally {
+                isWallpaperLoading.value = false
+            }
+        }
+    }
+
+    fun onOpenExistingWallpaperCrop() {
+        if (!uiState.value.wallpaperSettings.hasWallpaper) return
+        wallpaperErrorMessage.value = null
+        isWallpaperLoading.value = true
+        wallpaperLoadJob?.cancel()
+        wallpaperLoadJob = viewModelScope.launch {
+            try {
+                val result = try {
+                    wallpaperRepository.loadExistingSourceForCrop()
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    WallpaperCropSourceResult.Failure(formatThrowableDiagnostic(t))
+                }
+                when (result) {
+                    is WallpaperCropSourceResult.Ready -> {
+                        wallpaperCropSession.value = WallpaperCropSession(
+                            bitmap = result.bitmap,
+                            sourceWidth = result.width,
+                            sourceHeight = result.height,
+                            fromPendingSource = false,
+                            initialTransform = uiState.value.wallpaperSettings.cropTransform,
+                        )
+                    }
+                    is WallpaperCropSourceResult.Failure -> {
+                        wallpaperErrorMessage.value = result.errorDetail
+                    }
+                }
+            } finally {
+                isWallpaperLoading.value = false
+            }
+        }
+    }
+
+    fun onConfirmWallpaperCrop(
+        transform: WallpaperCropTransform,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+    ) {
+        val session = wallpaperCropSession.value ?: return
+        wallpaperErrorMessage.value = null
+        isWallpaperLoading.value = true
+        wallpaperLoadJob?.cancel()
+        wallpaperLoadJob = viewModelScope.launch {
+            try {
+                val result = try {
+                    wallpaperRepository.applyCroppedWallpaper(
+                        transform = transform,
+                        fromPendingSource = session.fromPendingSource,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                    )
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    WallpaperLoadResult.Failure(formatThrowableDiagnostic(t))
+                }
+                wallpaperCropSession.value = null
+                if (result is WallpaperLoadResult.Failure) {
+                    wallpaperErrorMessage.value = result.errorDetail
+                }
+            } finally {
+                isWallpaperLoading.value = false
+            }
+        }
+    }
+
+    fun onCancelWallpaperCrop() {
+        val session = wallpaperCropSession.value ?: return
+        wallpaperCropSession.value = null
+        if (session.fromPendingSource) {
+            viewModelScope.launch {
+                wallpaperRepository.discardPendingWallpaperSource()
+            }
+        }
+    }
+
+    fun onWallpaperPickFailed(errorDetail: String) {
+        wallpaperErrorMessage.value = errorDetail
+    }
+
+    fun clearWallpaperError() {
+        wallpaperErrorMessage.value = null
+    }
+
+    fun onRemoveWallpaper() {
+        wallpaperSaveJob?.cancel()
+        liveWallpaperAdjustments.value = null
+        wallpaperCropSession.value = null
+        wallpaperErrorMessage.value = null
+        viewModelScope.launch {
+            wallpaperRepository.removeWallpaper()
+        }
+    }
+
+    fun onWallpaperAdjustmentsChanged(
+        brightness: Float? = null,
+        saturation: Float? = null,
+        contrast: Float? = null,
+        persistNow: Boolean,
+    ) {
+        val currentLive = liveWallpaperAdjustments.value
+        val currentStored = uiState.value.wallpaperSettings
+        val baseB = currentLive?.first ?: currentStored.brightness
+        val baseS = currentLive?.second ?: currentStored.saturation
+        val baseC = currentLive?.third ?: currentStored.contrast
+        val clampedB = (brightness ?: baseB).coerceIn(WallpaperSettings.MIN_BRIGHTNESS, WallpaperSettings.MAX_BRIGHTNESS)
+        val clampedS = (saturation ?: baseS).coerceIn(WallpaperSettings.MIN_SATURATION, WallpaperSettings.MAX_SATURATION)
+        val clampedC = (contrast ?: baseC).coerceIn(WallpaperSettings.MIN_CONTRAST, WallpaperSettings.MAX_CONTRAST)
+        val target = Triple(clampedB, clampedS, clampedC)
+        liveWallpaperAdjustments.value = target
+        wallpaperSaveJob?.cancel()
+        wallpaperSaveJob = viewModelScope.launch {
+            if (!persistNow) {
+                delay(200)
+            }
+            wallpaperRepository.saveAdjustments(clampedB, clampedS, clampedC)
+            if (liveWallpaperAdjustments.value == target) {
+                liveWallpaperAdjustments.value = null
+            }
+        }
+    }
+
+    fun onResetWallpaperAdjustments() {
+        wallpaperSaveJob?.cancel()
+        liveWallpaperAdjustments.value = Triple(
+            WallpaperSettings.DEFAULT_BRIGHTNESS,
+            WallpaperSettings.DEFAULT_SATURATION,
+            WallpaperSettings.DEFAULT_CONTRAST,
+        )
+        viewModelScope.launch {
+            wallpaperRepository.resetAdjustments()
+            liveWallpaperAdjustments.value = null
+        }
+    }
+
+    fun onVignetteChanged(vignette: VignetteSettings, persistNow: Boolean) {
+        val clamped = clampVignetteSettings(vignette)
+        liveVignetteSettings.value = clamped
+        vignetteSaveJob?.cancel()
+        vignetteSaveJob = viewModelScope.launch {
+            if (!persistNow) {
+                delay(200)
+            }
+            wallpaperRepository.saveVignette(clamped)
+            if (liveVignetteSettings.value == clamped) {
+                liveVignetteSettings.value = null
+            }
+        }
+    }
+
+    fun onResetVignette() {
+        vignetteSaveJob?.cancel()
+        liveVignetteSettings.value = VignetteSettings()
+        viewModelScope.launch {
+            wallpaperRepository.resetVignette()
+            liveVignetteSettings.value = null
+        }
+    }
+
+    fun onSelectIndicatorPreset(preset: IndicatorPalettePreset) {
+        customIndicatorSaveJob?.cancel()
+        liveCustomIndicatorColors.value = null
+        viewModelScope.launch {
+            indicatorColorRepository.selectPreset(preset)
+        }
+    }
+
+    fun onUpdateCustomIndicatorColors(colors: IndicatorPaletteColors) {
+        onUpdateCustomIndicatorColorsChange(colors, persistNow = true)
+    }
+
+    fun onUpdateCustomIndicatorColorsChange(colors: IndicatorPaletteColors, persistNow: Boolean) {
+        liveCustomIndicatorColors.value = colors
+        customIndicatorSaveJob?.cancel()
+        customIndicatorSaveJob = viewModelScope.launch {
+            if (!persistNow) {
+                delay(200)
+            }
+            indicatorColorRepository.updateCustomColors(colors)
+            if (liveCustomIndicatorColors.value == colors) {
+                liveCustomIndicatorColors.value = null
+            }
+        }
+    }
+
+    fun onResetIndicatorColors() {
+        customIndicatorSaveJob?.cancel()
+        liveCustomIndicatorColors.value = null
+        viewModelScope.launch {
+            indicatorColorRepository.resetToClassic()
+        }
+    }
+
+    fun onSelectFont(option: LauncherFontOption) {
+        viewModelScope.launch {
+            fontSettingsRepository.selectFont(option)
+        }
+    }
+
+    fun onUpdateFontColor(color: Color) {
+        onUpdateFontColorChange(color, persistNow = true)
+    }
+
+    fun onUpdateFontColorChange(color: Color, persistNow: Boolean) {
+        liveFontColor.value = color
+        fontColorSaveJob?.cancel()
+        fontColorSaveJob = viewModelScope.launch {
+            if (!persistNow) {
+                delay(200)
+            }
+            fontSettingsRepository.updateFontColor(color)
+            if (liveFontColor.value == color) {
+                liveFontColor.value = null
+            }
+        }
+    }
+
+    fun onResetFontSettings() {
+        fontColorSaveJob?.cancel()
+        liveFontColor.value = PureWhite
+        viewModelScope.launch {
+            fontSettingsRepository.resetToDefault()
+            liveFontColor.value = null
+        }
+    }
+
+    fun dismissError() {
+        launchErrorAppLabel.value = null
+    }
+
+    fun refreshWeatherIfStale() {
+        viewModelScope.launch {
+            weatherRepository.refreshIfNeeded(force = false)
+        }
+    }
+
+    fun openCityPicker() {
+        citySearchJob?.cancel()
+        val shouldRetryAuto = uiState.value.weatherState.let {
+            it.mode == WeatherLocationMode.AUTO && it.isUsingManualFallback
+        }
+        cityPickerState.value = CityPickerUiState(
+            isOpen = true,
+            isResolvingAutoLocation = shouldRetryAuto,
+        )
+        if (shouldRetryAuto) {
+            viewModelScope.launch {
+                weatherRepository.refreshIfNeeded(force = true)
+                cityPickerState.update { it.copy(isResolvingAutoLocation = false) }
+            }
+        }
+    }
+
+    fun closeCityPicker() {
+        citySearchJob?.cancel()
+        cityPickerState.update {
+            it.copy(
+                isOpen = false,
+                isSearching = false,
+                isResolvingAutoLocation = false,
+            )
+        }
+    }
+
+    fun selectLocationMode(mode: WeatherLocationMode) {
+        citySearchJob?.cancel()
+        cityPickerState.update {
+            it.copy(
+                isSearching = false,
+                isResolvingAutoLocation = mode == WeatherLocationMode.AUTO,
+            )
+        }
+        viewModelScope.launch {
+            weatherRepository.setLocationMode(mode)
+            cityPickerState.update { it.copy(isResolvingAutoLocation = false) }
+        }
+    }
+
+    fun onLocationPermissionResult(granted: Boolean) {
+        if (!granted && uiState.value.weatherState.mode != WeatherLocationMode.AUTO) return
+        cityPickerState.update { it.copy(isResolvingAutoLocation = true) }
+        viewModelScope.launch {
+            weatherRepository.refreshIfNeeded(force = true)
+            cityPickerState.update { it.copy(isResolvingAutoLocation = false) }
+        }
+    }
+
+    fun onCitySearchQueryChange(query: String) {
+        citySearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            cityPickerState.update {
+                it.copy(
+                    query = query,
+                    results = StableList.empty(),
+                    isSearching = false,
+                    hasSearched = false,
+                    searchError = false,
+                )
+            }
+            return
+        }
+        cityPickerState.update {
+            it.copy(
+                query = query,
+                isSearching = true,
+                searchError = false,
+            )
+        }
+        citySearchJob = viewModelScope.launch {
+            delay(350)
+            executeCitySearch(trimmed)
+        }
+    }
+
+    fun submitCitySearch() {
+        val trimmed = cityPickerState.value.query.trim()
+        if (trimmed.length < 2) return
+        citySearchJob?.cancel()
+        cityPickerState.update { it.copy(isSearching = true, searchError = false) }
+        citySearchJob = viewModelScope.launch {
+            executeCitySearch(trimmed)
+        }
+    }
+
+    private suspend fun executeCitySearch(query: String) {
+        val result = weatherRepository.searchCities(query)
+        cityPickerState.update { current ->
+            if (!current.isOpen || current.query.trim() != query) {
+                current
+            } else {
+                result.fold(
+                    onSuccess = { cities ->
+                        current.copy(
+                            results = cities.toStableList(),
+                            isSearching = false,
+                            hasSearched = true,
+                            searchError = false,
+                        )
+                    },
+                    onFailure = {
+                        current.copy(
+                            results = StableList.empty(),
+                            isSearching = false,
+                            hasSearched = true,
+                            searchError = true,
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun selectCity(city: CitySearchResult) {
+        citySearchJob?.cancel()
+        cityPickerState.update { it.copy(isOpen = false, isSearching = false) }
+        viewModelScope.launch {
+            weatherRepository.selectCity(city)
+        }
+    }
+
+    private fun buildNiagaraIndexData(
+        allApps: StableList<InstalledApp>,
+        homeApps: StableList<InstalledApp>,
+    ): NiagaraIndexData {
+        val buckets = LinkedHashMap<Char, MutableList<InstalledApp>>()
+        if (homeApps.isNotEmpty()) {
+            buckets[InstalledApp.FAVORITES_BUCKET] = homeApps.toMutableList()
+        }
+        for (app in allApps) {
+            buckets.getOrPut(app.indexBucket) { ArrayList() }.add(app)
+        }
+
+        val symbols = ArrayList<Char>(48)
+        if (buckets.containsKey(InstalledApp.FAVORITES_BUCKET)) {
+            symbols.add(InstalledApp.FAVORITES_BUCKET)
+        }
+        if (buckets.containsKey(InstalledApp.SYMBOL_BUCKET)) {
+            symbols.add(InstalledApp.SYMBOL_BUCKET)
+        }
+        for (ch in InstalledApp.CYRILLIC_ALPHABET) {
+            if (buckets.containsKey(ch)) {
+                symbols.add(ch)
+            }
+        }
+        for (ch in 'A'..'Z') {
+            if (buckets.containsKey(ch)) {
+                symbols.add(ch)
+            }
+        }
+        if (buckets.containsKey(InstalledApp.OTHER_BUCKET)) {
+            symbols.add(InstalledApp.OTHER_BUCKET)
+        }
+
+        val stableBuckets = LinkedHashMap<Char, StableList<InstalledApp>>(buckets.size)
+        for ((k, v) in buckets) {
+            stableBuckets[k] = v.toStableList()
+        }
+
+        return NiagaraIndexData(
+            railSymbols = symbols.toStableList(),
+            buckets = stableBuckets.toStableMap(),
+        )
+    }
+
+    private data class BaseAppsSnapshot(
+        val loading: Boolean,
+        val allApps: StableList<InstalledApp>,
+        val homeApps: StableList<InstalledApp>,
+        val indexData: NiagaraIndexData,
+    )
+
+    private data class MetaUiBundle(
+        val iconsReadyRevision: Int,
+        val selectedAppForMenu: InstalledApp?,
+        val launchErrorAppLabel: String?,
+        val weatherState: StoredWeatherState,
+        val cityPickerState: CityPickerUiState,
+        val homeIconStyle: HomeIconStyle,
+    )
+
+    private data class WallpaperStatusBundle(
+        val liveAdjustments: Triple<Float, Float, Float>?,
+        val liveVignette: VignetteSettings?,
+        val errorMessage: String?,
+        val isLoading: Boolean,
+        val cropSession: WallpaperCropSession?,
+    )
+
+    private data class WallpaperUiBundle(
+        val settings: WallpaperSettings,
+        val bitmap: ImageBitmap?,
+        val errorMessage: String?,
+        val isLoading: Boolean,
+        val cropSession: WallpaperCropSession?,
+    )
+
+    class Factory(
+        private val repository: AppsRepository,
+        private val weatherRepository: WeatherRepository = NoOpWeatherRepository,
+        private val wallpaperRepository: WallpaperRepository = NoOpWallpaperRepository,
+        private val indicatorColorRepository: IndicatorColorRepository = NoOpIndicatorColorRepository,
+        private val fontSettingsRepository: FontSettingsRepository = NoOpFontSettingsRepository,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return LauncherViewModel(
+                repository = repository,
+                weatherRepository = weatherRepository,
+                wallpaperRepository = wallpaperRepository,
+                indicatorColorRepository = indicatorColorRepository,
+                fontSettingsRepository = fontSettingsRepository,
+            ) as T
+        }
+    }
+}

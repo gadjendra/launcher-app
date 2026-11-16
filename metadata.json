@@ -1,0 +1,6 @@
+{
+  "name": "Лаунчер",
+  "description": "Минималистичный чёрный лаунчер для Android с русским интерфейсом, системными индикаторами и быстрым поиском.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
