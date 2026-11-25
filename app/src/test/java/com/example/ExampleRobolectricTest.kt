@@ -3559,6 +3559,335 @@ class ExampleRobolectricTest {
         assertTrue(Manifest.permission.ACCESS_FINE_LOCATION !in permissions)
     }
 
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `favorites star stays topmost in rail, 8 home apps remain unclipped without star heading, and tapping star returns to home favorites`() {
+        val favoriteApps = listOf(
+            InstalledApp("MultiTimer", "com.timer", "Main"),
+            InstalledApp("monobank", "com.mono", "Main"),
+            InstalledApp("Music Player", "com.music", "Main"),
+            InstalledApp("ReadEra", "com.readera", "Main"),
+            InstalledApp("Viber", "com.viber", "Main"),
+            InstalledApp("WhatsApp", "com.whatsapp", "Main"),
+            InstalledApp("Настройки", "com.settings", "Main"),
+            InstalledApp("Камера", "com.camera", "Main"),
+        )
+        val extraLetterApps = (1..7).map { idx ->
+            InstalledApp("Zebra $idx", "com.zebra$idx", "Main")
+        }
+        val allApps = favoriteApps + extraLetterApps
+        val fakeRepo = FakeAppsRepository(
+            apps = allApps,
+            initialHomeKeys = favoriteApps.map { it.componentKey },
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme(fontOption = com.example.data.LauncherFontOption.JETBRAINS_MONO) {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val symbols = viewModel.uiState.value.indexData.railSymbols
+        assertEquals(InstalledApp.FAVORITES_BUCKET, symbols.first())
+
+        composeRule.onNodeWithTag("niagara_popup_heading").assertDoesNotExist()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+
+        val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
+        val listBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        for (app in favoriteApps) {
+            val rowBounds = composeRule.onNodeWithTag("home_item_${app.packageName}").fetchSemanticsNode().boundsInRoot
+            assertTrue("${app.label} top clipped", rowBounds.top >= listBounds.top - 0.5f)
+            assertTrue("${app.label} bottom clipped", rowBounds.bottom <= listBounds.bottom + 0.5f)
+            assertEquals(48f * density, rowBounds.height, 2f * density)
+        }
+
+        // Tapping top of alphabet rail (☆) must keep 8 home favorites without opening a ☆ heading popup
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            click(Offset(centerX, top + 4f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_popup_heading").assertDoesNotExist()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+
+        // Opening 'Z' bucket shows all 7 Zebra apps without 320dp clipping, then tapping ☆ returns to home favorites
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            click(Offset(centerX, bottom - 4f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("popup_app_com.zebra1").assertIsDisplayed()
+        composeRule.onNodeWithTag("popup_app_com.zebra7").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            click(Offset(centerX, top + 4f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+        composeRule.onNodeWithTag("niagara_popup_heading").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+    }
+
+    @Test
+    fun `DefaultFontSettingsRepository persists alphabet text size and touch width across restarts and resets independently`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = com.example.data.DefaultFontSettingsRepository(context)
+        repo1.selectFont(com.example.data.LauncherFontOption.JETBRAINS_MONO)
+        repo1.updateAlphabetSettings(textSizeSp = 19f, touchWidthDp = 68f)
+
+        val repo2 = com.example.data.DefaultFontSettingsRepository(context)
+        val restored = repo2.settings.first()
+        assertEquals(19f, restored.alphabetTextSizeSp, 0.05f)
+        assertEquals(68f, restored.alphabetTouchWidthDp, 0.05f)
+        assertEquals(com.example.data.LauncherFontOption.JETBRAINS_MONO, restored.fontOption)
+
+        repo2.updateAlphabetSettings(textSizeSp = 50f, touchWidthDp = 4f)
+        val clamped = repo2.settings.first()
+        assertEquals(com.example.data.MAX_ALPHABET_TEXT_SIZE_SP, clamped.alphabetTextSizeSp, 0.01f)
+        assertEquals(com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP, clamped.alphabetTouchWidthDp, 0.01f)
+
+        repo2.resetAlphabetSettings()
+        val afterReset = repo2.settings.first()
+        assertEquals(com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP, afterReset.alphabetTextSizeSp, 0.01f)
+        assertEquals(com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP, afterReset.alphabetTouchWidthDp, 0.01f)
+        assertEquals(com.example.data.LauncherFontOption.JETBRAINS_MONO, afterReset.fontOption)
+
+        repo2.resetToDefault()
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `font dialog alphabet section updates letter size and touch width live without bounce and resets defaults`() {
+        val sampleApps = listOf(
+            InstalledApp("Alpha", "com.alpha", "Main"),
+            InstalledApp("Beta", "com.beta", "Main"),
+            InstalledApp("Gamma", "com.gamma", "Main"),
+            InstalledApp("Zebra", "com.zebra", "Main"),
+        )
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = sampleApps,
+            initialHomeKeys = listOf(sampleApps.first().componentKey),
+        )
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            fontSettingsRepository = fakeFontRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectFont = viewModel::onSelectFont,
+                    onUpdateFontColor = viewModel::onUpdateFontColor,
+                    onUpdateFontColorChange = viewModel::onUpdateFontColorChange,
+                    onResetFontSettings = viewModel::onResetFontSettings,
+                    onUpdateAlphabetSettingsChange = viewModel::onUpdateAlphabetSettingsChange,
+                    onResetAlphabetSettings = viewModel::onResetAlphabetSettings,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
+        val defaultRailBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP * density,
+            defaultRailBounds.width,
+            1.5f * density,
+        )
+
+        // Open Font Settings dialog and check Alphabet section defaults
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("alphabet_settings_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("alphabet_letter_size_value").assertTextEquals("13 sp")
+        composeRule.onNodeWithTag("alphabet_touch_width_value").assertTextEquals("38 dp")
+        composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().assertIsNotEnabled()
+
+        // Drag sliders smoothly (with slight vertical drift inside verticalScroll)
+        composeRule.onNodeWithTag("alphabet_letter_size_slider").performScrollTo().performTouchInput {
+            down(Offset(width * 0.25f, centerY))
+            moveBy(Offset(width * 0.55f, 12f))
+            up()
+        }
+        composeRule.onNodeWithTag("alphabet_touch_width_slider").performScrollTo().performTouchInput {
+            down(Offset(width * 0.0f + 4f, centerY))
+            moveBy(Offset(width * 0.85f, -10f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val editedSettings = viewModel.uiState.value.fontSettings
+        assertTrue("Expected letter size > 17sp, got ${editedSettings.alphabetTextSizeSp}", editedSettings.alphabetTextSizeSp > 17f)
+        assertTrue("Expected touch width > 65dp, got ${editedSettings.alphabetTouchWidthDp}", editedSettings.alphabetTouchWidthDp > 65f)
+        composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().assertIsEnabled()
+
+        // Close dialog and confirm live rail expanded strictly leftward (right edge unchanged)
+        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+        val wideRailBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        assertEquals(defaultRailBounds.right, wideRailBounds.right, 1.5f * density)
+        assertTrue("Expected rail left edge to expand leftward", wideRailBounds.left < defaultRailBounds.left - 25f * density)
+
+        // Re-open dialog and Reset Alphabet -> restores 13 sp / 38 dp
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP, viewModel.uiState.value.fontSettings.alphabetTextSizeSp, 0.05f)
+        assertEquals(com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP, viewModel.uiState.value.fontSettings.alphabetTouchWidthDp, 0.05f)
+        composeRule.onNodeWithTag("alphabet_letter_size_value").assertTextEquals("13 sp")
+        composeRule.onNodeWithTag("alphabet_touch_width_value").assertTextEquals("38 dp")
+        composeRule.onNodeWithTag("alphabet_reset_button").assertIsNotEnabled()
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `extended 80dp alphabet touch zone triggers on empty space, yields to overlapping home apps, and fits dense 22sp rail safely`() {
+        val longHomeApp = InstalledApp(
+            label = "VeryLongAppName_" + "W".repeat(520),
+            packageName = "com.long.home.app",
+            activityName = "Main",
+        )
+        val denseApps = listOf(longHomeApp) + ('A'..'Z').map { letter ->
+            InstalledApp("${letter}pp", "com.dense.${letter.lowercaseChar()}", "Main")
+        }
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = denseApps,
+            initialHomeKeys = listOf(longHomeApp.componentKey),
+        )
+        val fakeFontRepo = FakeFontSettingsRepository().apply {
+            runBlocking { selectFont(com.example.data.LauncherFontOption.ROBOTO) }
+        }
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            fontSettingsRepository = fakeFontRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme(fontOption = com.example.data.LauncherFontOption.ROBOTO) {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onUpdateAlphabetSettingsChange = viewModel::onUpdateAlphabetSettingsChange,
+                    onResetAlphabetSettings = viewModel::onResetAlphabetSettings,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        viewModel.onUpdateAlphabetSettingsChange(
+            textSizeSp = com.example.data.MAX_ALPHABET_TEXT_SIZE_SP,
+            touchWidthDp = com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP,
+            persistNow = true,
+        )
+        composeRule.waitForIdle()
+
+        val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
+        val symbols = viewModel.uiState.value.indexData.railSymbols
+        assertEquals(InstalledApp.FAVORITES_BUCKET, symbols.first())
+
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val ringBounds = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
+        val searchBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
+        val homeItemBounds = composeRule.onNodeWithTag("home_item_${longHomeApp.packageName}").fetchSemanticsNode().boundsInRoot
+
+        assertEquals(80f * density, railBounds.width, 2f * density)
+        assertTrue("Dense 22sp rail must not overflow above top cluster", railBounds.top >= ringBounds.bottom - 1f)
+        assertTrue("Dense 22sp rail must not overlap bottom bar", railBounds.bottom <= searchBounds.top + 1f)
+
+        // Tap OUTSIDE the 80dp touch zone (left of railBounds.left, in empty space) -> does not open bucket popup
+        val emptySpaceBounds = composeRule.onNodeWithTag("home_empty_space").fetchSemanticsNode().boundsInRoot
+        val outsideXInEmptySpace = (railBounds.left - 24f * density) - emptySpaceBounds.left
+        val topEmptyYInEmptySpace = (railBounds.top + 16f * density) - emptySpaceBounds.top
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            click(Offset(outsideXInEmptySpace, topEmptyYInEmptySpace))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+
+        // Tap INSIDE left extended edge of 80dp touch zone on empty space (above single bottom home app) -> opens bucket popup
+        val extendedLeftX = 6f * density
+        val safeExtendedY = (homeItemBounds.top - railBounds.top) * 0.5f
+        assertTrue("Expected empty area above home row for test coordinate", safeExtendedY > 12f * density)
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            click(Offset(extendedLeftX, safeExtendedY))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
+
+        // Return to home favorites via top star
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            click(Offset(extendedLeftX, 4f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+
+        // Tapping the home row near its right edge (which falls inside the 80dp extended zone!) launches the app, not alphabet rail
+        assertTrue(
+            "Expected home item right edge (${homeItemBounds.right / density}dp, left=${homeItemBounds.left / density}dp) to overlap 80dp extended zone (${railBounds.left / density}dp..${railBounds.right / density}dp)",
+            homeItemBounds.right > railBounds.left,
+        )
+        val overlapLocalX = ((maxOf(homeItemBounds.left, railBounds.left) + homeItemBounds.right) * 0.5f) - homeItemBounds.left
+        composeRule.onNodeWithTag("home_item_${longHomeApp.packageName}").performTouchInput {
+            click(Offset(overlapLocalX, centerY))
+        }
+        composeRule.waitForIdle()
+        assertEquals(longHomeApp.packageName, fakeAppsRepo.lastLaunchedPackage)
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+
+        // Long-pressing overlapping portion of home row opens app actions menu instead of scrubbing alphabet
+        composeRule.onNodeWithTag("home_item_${longHomeApp.packageName}").performTouchInput {
+            longClick(Offset(overlapLocalX, centerY))
+        }
+        composeRule.waitForIdle()
+        assertEquals(longHomeApp.componentKey, viewModel.uiState.value.selectedAppForMenu?.componentKey)
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+    }
+
     private fun sampleStatus() = DeviceStatus(
         timeText = "10:09",
         dateText = "СР, 25 ОКТ",
@@ -3845,7 +4174,30 @@ class ExampleRobolectricTest {
         }
 
         override suspend fun resetToDefault() {
-            state.value = com.example.data.LauncherFontSettings()
+            state.value = state.value.copy(
+                fontOption = com.example.data.LauncherFontOption.DEFAULT,
+                fontColor = PureWhite,
+            )
+        }
+
+        override suspend fun updateAlphabetSettings(textSizeSp: Float, touchWidthDp: Float) {
+            state.value = state.value.copy(
+                alphabetTextSizeSp = textSizeSp.coerceIn(
+                    com.example.data.MIN_ALPHABET_TEXT_SIZE_SP,
+                    com.example.data.MAX_ALPHABET_TEXT_SIZE_SP,
+                ),
+                alphabetTouchWidthDp = touchWidthDp.coerceIn(
+                    com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP,
+                    com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP,
+                ),
+            )
+        }
+
+        override suspend fun resetAlphabetSettings() {
+            state.value = state.value.copy(
+                alphabetTextSizeSp = com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP,
+                alphabetTouchWidthDp = com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP,
+            )
         }
     }
 }

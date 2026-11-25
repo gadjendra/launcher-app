@@ -125,4 +125,8 @@
     <string name="font_preview_time">14:25</string>
     <string name="font_preview_date_weather">пятница, 14 нояб. · 12°C, ясно</string>
     <string name="font_preview_apps">Камера · Telegram</string>
+    <string name="alphabet_section_title">Алфавит</string>
+    <string name="alphabet_letter_size_label">Размер букв алфавита</string>
+    <string name="alphabet_touch_width_label">Ширина зоны касания алфавита</string>
+    <string name="alphabet_reset">Сбросить</string>
 </resources>

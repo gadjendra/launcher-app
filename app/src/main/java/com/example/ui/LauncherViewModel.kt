@@ -9,6 +9,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppsRepository
 import com.example.data.CitySearchResult
+import com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP
+import com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.FontSettingsRepository
 import com.example.data.IndicatorColorRepository
 import com.example.data.IndicatorColorSettings
@@ -16,7 +18,11 @@ import com.example.data.IndicatorPaletteColors
 import com.example.data.IndicatorPalettePreset
 import com.example.data.LauncherFontOption
 import com.example.data.LauncherFontSettings
+import com.example.data.MAX_ALPHABET_TEXT_SIZE_SP
+import com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.MAX_HOME_APPS
+import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
+import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.NoOpFontSettingsRepository
 import com.example.data.NoOpIndicatorColorRepository
 import com.example.data.NoOpWallpaperRepository
@@ -112,6 +118,7 @@ class LauncherViewModel(
     private val liveWallpaperAdjustments = MutableStateFlow<Triple<Float, Float, Float>?>(null)
     private val liveVignetteSettings = MutableStateFlow<VignetteSettings?>(null)
     private val liveFontColor = MutableStateFlow<Color?>(null)
+    private val liveAlphabetSettings = MutableStateFlow<Pair<Float, Float>?>(null)
     private val liveCustomIndicatorColors = MutableStateFlow<IndicatorPaletteColors?>(null)
     private val wallpaperErrorMessage = MutableStateFlow<String?>(null)
     private val isWallpaperLoading = MutableStateFlow(false)
@@ -120,6 +127,7 @@ class LauncherViewModel(
     private var wallpaperSaveJob: Job? = null
     private var vignetteSaveJob: Job? = null
     private var fontColorSaveJob: Job? = null
+    private var alphabetSaveJob: Job? = null
     private var customIndicatorSaveJob: Job? = null
     private var wallpaperLoadJob: Job? = null
     private var lastRefreshElapsedMs: Long = 0L
@@ -244,7 +252,8 @@ class LauncherViewModel(
         fontSettingsRepository.settings,
         liveCustomIndicatorColors,
         liveFontColor,
-    ) { indicatorColors, fontSettings, liveCustom, liveFont ->
+        liveAlphabetSettings,
+    ) { indicatorColors, fontSettings, liveCustom, liveFont, liveAlphabet ->
         val effectiveIndicator = if (liveCustom != null) {
             indicatorColors.copy(
                 selectedPreset = IndicatorPalettePreset.CUSTOM,
@@ -253,11 +262,11 @@ class LauncherViewModel(
         } else {
             indicatorColors
         }
-        val effectiveFont = if (liveFont != null) {
-            fontSettings.copy(fontColor = liveFont)
-        } else {
-            fontSettings
-        }
+        val effectiveFont = fontSettings.copy(
+            fontColor = liveFont ?: fontSettings.fontColor,
+            alphabetTextSizeSp = liveAlphabet?.first ?: fontSettings.alphabetTextSizeSp,
+            alphabetTouchWidthDp = liveAlphabet?.second ?: fontSettings.alphabetTouchWidthDp,
+        )
         Pair(effectiveIndicator, effectiveFont)
     }
 
@@ -703,6 +712,40 @@ class LauncherViewModel(
         viewModelScope.launch {
             fontSettingsRepository.resetToDefault()
             liveFontColor.value = null
+        }
+    }
+
+    fun onUpdateAlphabetSettingsChange(
+        textSizeSp: Float? = null,
+        touchWidthDp: Float? = null,
+        persistNow: Boolean,
+    ) {
+        val currentLive = liveAlphabetSettings.value
+        val currentStored = uiState.value.fontSettings
+        val baseSize = currentLive?.first ?: currentStored.alphabetTextSizeSp
+        val baseWidth = currentLive?.second ?: currentStored.alphabetTouchWidthDp
+        val clampedSize = (textSizeSp ?: baseSize).coerceIn(MIN_ALPHABET_TEXT_SIZE_SP, MAX_ALPHABET_TEXT_SIZE_SP)
+        val clampedWidth = (touchWidthDp ?: baseWidth).coerceIn(MIN_ALPHABET_TOUCH_WIDTH_DP, MAX_ALPHABET_TOUCH_WIDTH_DP)
+        val target = clampedSize to clampedWidth
+        liveAlphabetSettings.value = target
+        alphabetSaveJob?.cancel()
+        alphabetSaveJob = viewModelScope.launch {
+            if (!persistNow) {
+                delay(200)
+            }
+            fontSettingsRepository.updateAlphabetSettings(clampedSize, clampedWidth)
+            if (liveAlphabetSettings.value == target) {
+                liveAlphabetSettings.value = null
+            }
+        }
+    }
+
+    fun onResetAlphabetSettings() {
+        alphabetSaveJob?.cancel()
+        liveAlphabetSettings.value = DEFAULT_ALPHABET_TEXT_SIZE_SP to DEFAULT_ALPHABET_TOUCH_WIDTH_DP
+        viewModelScope.launch {
+            fontSettingsRepository.resetAlphabetSettings()
+            liveAlphabetSettings.value = null
         }
     }
 

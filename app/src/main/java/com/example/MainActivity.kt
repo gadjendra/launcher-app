@@ -146,6 +146,8 @@ class MainActivity : ComponentActivity() {
                     onUpdateFontColor = viewModel::onUpdateFontColor,
                     onUpdateFontColorChange = viewModel::onUpdateFontColorChange,
                     onResetFontSettings = viewModel::onResetFontSettings,
+                    onUpdateAlphabetSettingsChange = viewModel::onUpdateAlphabetSettingsChange,
+                    onResetAlphabetSettings = viewModel::onResetAlphabetSettings,
                 )
             }
         }

@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.R
@@ -17,6 +18,15 @@ import com.example.ui.theme.PureWhite
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlin.math.abs
+
+const val MIN_ALPHABET_TEXT_SIZE_SP = 10f
+const val MAX_ALPHABET_TEXT_SIZE_SP = 22f
+const val DEFAULT_ALPHABET_TEXT_SIZE_SP = 13f
+
+const val MIN_ALPHABET_TOUCH_WIDTH_DP = 38f
+const val MAX_ALPHABET_TOUCH_WIDTH_DP = 80f
+const val DEFAULT_ALPHABET_TOUCH_WIDTH_DP = 38f
 
 enum class LauncherFontCategory {
     DEFAULT,
@@ -137,10 +147,16 @@ enum class LauncherFontOption(
 data class LauncherFontSettings(
     val fontOption: LauncherFontOption = LauncherFontOption.DEFAULT,
     val fontColor: Color = PureWhite,
+    val alphabetTextSizeSp: Float = DEFAULT_ALPHABET_TEXT_SIZE_SP,
+    val alphabetTouchWidthDp: Float = DEFAULT_ALPHABET_TOUCH_WIDTH_DP,
 ) {
     val isDefault: Boolean
         get() = fontOption == LauncherFontOption.DEFAULT &&
             fontColor.toArgb() == PureWhite.toArgb()
+
+    val isAlphabetDefault: Boolean
+        get() = abs(alphabetTextSizeSp - DEFAULT_ALPHABET_TEXT_SIZE_SP) < 0.05f &&
+            abs(alphabetTouchWidthDp - DEFAULT_ALPHABET_TOUCH_WIDTH_DP) < 0.05f
 }
 
 interface FontSettingsRepository {
@@ -148,6 +164,8 @@ interface FontSettingsRepository {
     suspend fun selectFont(option: LauncherFontOption)
     suspend fun updateFontColor(color: Color)
     suspend fun resetToDefault()
+    suspend fun updateAlphabetSettings(textSizeSp: Float, touchWidthDp: Float) {}
+    suspend fun resetAlphabetSettings() {}
 }
 
 object NoOpFontSettingsRepository : FontSettingsRepository {
@@ -163,12 +181,18 @@ class DefaultFontSettingsRepository(
 
     private val fontIdKey = stringPreferencesKey("launcher_font_id")
     private val fontColorKey = intPreferencesKey("launcher_font_color_argb")
+    private val alphabetTextSizeKey = floatPreferencesKey("launcher_alphabet_text_size_sp")
+    private val alphabetTouchWidthKey = floatPreferencesKey("launcher_alphabet_touch_width_dp")
 
     override val settings: Flow<LauncherFontSettings> =
         context.launcherDataStore.data.map { prefs ->
             LauncherFontSettings(
                 fontOption = LauncherFontOption.fromId(prefs[fontIdKey]),
                 fontColor = prefs[fontColorKey]?.let(::Color) ?: PureWhite,
+                alphabetTextSizeSp = (prefs[alphabetTextSizeKey] ?: DEFAULT_ALPHABET_TEXT_SIZE_SP)
+                    .coerceIn(MIN_ALPHABET_TEXT_SIZE_SP, MAX_ALPHABET_TEXT_SIZE_SP),
+                alphabetTouchWidthDp = (prefs[alphabetTouchWidthKey] ?: DEFAULT_ALPHABET_TOUCH_WIDTH_DP)
+                    .coerceIn(MIN_ALPHABET_TOUCH_WIDTH_DP, MAX_ALPHABET_TOUCH_WIDTH_DP),
             )
         }
 
@@ -188,6 +212,22 @@ class DefaultFontSettingsRepository(
         context.launcherDataStore.edit { prefs ->
             prefs[fontIdKey] = LauncherFontOption.DEFAULT.id
             prefs[fontColorKey] = PureWhite.toArgb()
+        }
+    }
+
+    override suspend fun updateAlphabetSettings(textSizeSp: Float, touchWidthDp: Float) {
+        val clampedSize = textSizeSp.coerceIn(MIN_ALPHABET_TEXT_SIZE_SP, MAX_ALPHABET_TEXT_SIZE_SP)
+        val clampedWidth = touchWidthDp.coerceIn(MIN_ALPHABET_TOUCH_WIDTH_DP, MAX_ALPHABET_TOUCH_WIDTH_DP)
+        context.launcherDataStore.edit { prefs ->
+            prefs[alphabetTextSizeKey] = clampedSize
+            prefs[alphabetTouchWidthKey] = clampedWidth
+        }
+    }
+
+    override suspend fun resetAlphabetSettings() {
+        context.launcherDataStore.edit { prefs ->
+            prefs[alphabetTextSizeKey] = DEFAULT_ALPHABET_TEXT_SIZE_SP
+            prefs[alphabetTouchWidthKey] = DEFAULT_ALPHABET_TOUCH_WIDTH_DP
         }
     }
 }

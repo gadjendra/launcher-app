@@ -82,6 +82,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -99,6 +100,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -113,7 +115,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -147,11 +152,17 @@ import com.example.data.AutoLocationStatus
 import com.example.data.BatteryIndicatorStatus
 import com.example.data.CellularIndicatorStatus
 import com.example.data.CitySearchResult
+import com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP
+import com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.DeviceStatus
 import com.example.data.DeviceStatusStreams
 import com.example.data.IndicatorPaletteColors
 import com.example.data.IndicatorPalettePreset
 import com.example.data.LauncherFontOption
+import com.example.data.MAX_ALPHABET_TEXT_SIZE_SP
+import com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP
+import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
+import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.StoredWeatherState
 import com.example.data.VignetteSettings
 import com.example.data.WallpaperCropTransform
@@ -227,6 +238,8 @@ fun LauncherScreen(
     onUpdateFontColor: (Color) -> Unit = {},
     onUpdateFontColorChange: ((Color, Boolean) -> Unit)? = null,
     onResetFontSettings: () -> Unit = {},
+    onUpdateAlphabetSettingsChange: (Float?, Float?, Boolean) -> Unit = { _, _, _ -> },
+    onResetAlphabetSettings: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -299,8 +312,9 @@ fun LauncherScreen(
 
     val onBucketSelected = remember {
         { symbol: Char ->
-            if (selectedBucket != symbol) {
-                selectedBucket = symbol
+            val targetBucket = if (symbol == InstalledApp.FAVORITES_BUCKET) null else symbol
+            if (selectedBucket != targetBucket) {
+                selectedBucket = targetBucket
             }
         }
     }
@@ -525,6 +539,8 @@ fun LauncherScreen(
                     ?: onUpdateFontColor(color)
             },
             onReset = onResetFontSettings,
+            onUpdateAlphabetSettings = onUpdateAlphabetSettingsChange,
+            onResetAlphabet = onResetAlphabetSettings,
             onDismiss = { isFontDialogOpen = false },
         )
     }
@@ -684,6 +700,18 @@ internal fun LauncherHomeContent(
         val allowEmptySpaceGestures by rememberUpdatedState(!isPopupVisible && !isSearching)
         val currentTapHomeEmptySpace by rememberUpdatedState(onTapHomeEmptySpace)
         val currentLongPressHomeEmptySpace by rememberUpdatedState(onLongPressHomeEmptySpace)
+        val viewForScrubber = LocalView.current
+        val scrubberState = remember { AlphabetScrubberState() }
+        val homeRowBoundsInRoot = remember { HashMap<String, Rect>() }
+        val popupRowBoundsInRoot = remember { HashMap<String, Rect>() }
+        var middleBoxOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+        var railBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
+        var coreRailLeftInRoot by remember { mutableFloatStateOf(0f) }
+        val currentSymbols by rememberUpdatedState(uiState.indexData.railSymbols)
+        val currentShowAlphabetRail by rememberUpdatedState(showAlphabetRail)
+        val currentIsPopupVisible by rememberUpdatedState(isPopupVisible)
+        val currentIsSearching by rememberUpdatedState(isSearching)
+        val currentOnBucketSelected by rememberUpdatedState(onBucketSelected)
 
         // Pre-warm popup label measurements off the critical touch frame so first alphabet press is lag-free
         val popupWarmupBaseStyle = MaterialTheme.typography.titleMedium
@@ -719,19 +747,92 @@ internal fun LauncherHomeContent(
                         homeZoneWidthPx = size.width
                     }
                 }
+                .then(
+                    if (interactive) {
+                        Modifier.onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                middleBoxOriginInRoot = coords.positionInRoot()
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .testTag("${tagPrefix}home_empty_space")
                 .then(
                     if (interactive) {
-                        Modifier.pointerInput(interactive) {
-                            detectTapGestures(
-                                onTap = {
-                                    if (allowEmptySpaceGestures) currentTapHomeEmptySpace()
-                                },
-                                onLongPress = {
-                                    if (allowEmptySpaceGestures) currentLongPressHomeEmptySpace()
-                                },
-                            )
-                        }
+                        Modifier
+                            .pointerInput(interactive) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(
+                                        requireUnconsumed = false,
+                                        pass = PointerEventPass.Initial,
+                                    )
+                                    val syms = currentSymbols
+                                    if (!currentShowAlphabetRail || syms.isEmpty() || railBoundsInRoot == Rect.Zero) {
+                                        return@awaitEachGesture
+                                    }
+                                    val rootPos = Offset(
+                                        x = middleBoxOriginInRoot.x + down.position.x,
+                                        y = middleBoxOriginInRoot.y + down.position.y,
+                                    )
+                                    val inRail = rootPos.x in railBoundsInRoot.left..railBoundsInRoot.right &&
+                                        rootPos.y in railBoundsInRoot.top..railBoundsInRoot.bottom
+                                    if (!inRail) {
+                                        return@awaitEachGesture
+                                    }
+                                    if (rootPos.x < coreRailLeftInRoot) {
+                                        val touchesAppRow = if (currentIsPopupVisible) {
+                                            popupRowBoundsInRoot.values.any { it.contains(rootPos) }
+                                        } else if (!currentIsSearching) {
+                                            homeRowBoundsInRoot.values.any { it.contains(rootPos) }
+                                        } else {
+                                            false
+                                        }
+                                        if (touchesAppRow) {
+                                            return@awaitEachGesture
+                                        }
+                                    }
+                                    down.consume()
+                                    try {
+                                        scrubberState.applyPointerY(
+                                            rawY = rootPos.y - railBoundsInRoot.top,
+                                            symbols = syms,
+                                            view = viewForScrubber,
+                                            onSymbolSelected = currentOnBucketSelected,
+                                        )
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+                                            if (!change.pressed || change.changedToUpIgnoreConsumed()) {
+                                                change.consume()
+                                                break
+                                            }
+                                            change.consume()
+                                            scrubberState.applyPointerY(
+                                                rawY = (middleBoxOriginInRoot.y + change.position.y) - railBoundsInRoot.top,
+                                                symbols = currentSymbols,
+                                                view = viewForScrubber,
+                                                onSymbolSelected = currentOnBucketSelected,
+                                            )
+                                        }
+                                    } finally {
+                                        scrubberState.endTouch()
+                                    }
+                                }
+                            }
+                            .pointerInput(interactive) {
+                                detectTapGestures(
+                                    onTap = {
+                                        if (allowEmptySpaceGestures) currentTapHomeEmptySpace()
+                                    },
+                                    onLongPress = {
+                                        if (allowEmptySpaceGestures) currentLongPressHomeEmptySpace()
+                                    },
+                                )
+                            }
                     } else {
                         Modifier
                     },
@@ -888,6 +989,7 @@ internal fun LauncherHomeContent(
                                             textMeasurer = textMeasurer,
                                             interactive = interactive,
                                             tagPrefix = tagPrefix,
+                                            rowBoundsMap = if (interactive) homeRowBoundsInRoot else null,
                                             onLaunch = onAppClick,
                                             onLongClick = onAppLongClick,
                                         )
@@ -924,6 +1026,7 @@ internal fun LauncherHomeContent(
                     fontColor = fontColor,
                     textMeasurer = textMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
+                    rowBoundsMap = if (interactive) popupRowBoundsInRoot else null,
                     onLaunchApp = onAppClick,
                     onLongClickApp = onAppLongClick,
                     modifier = Modifier
@@ -945,8 +1048,18 @@ internal fun LauncherHomeContent(
                     fontFamily = fontFamily,
                     fontColor = fontColor,
                     secondaryFontColor = secondaryFontColor,
+                    requestedTextSizeSp = uiState.fontSettings.alphabetTextSizeSp,
+                    touchWidthDp = uiState.fontSettings.alphabetTouchWidthDp,
+                    scrubberState = scrubberState,
                     interactive = interactive,
-                    onSymbolSelected = onBucketSelected,
+                    onRailBoundsChanged = { bounds, coreLeft ->
+                        if (railBoundsInRoot != bounds) {
+                            railBoundsInRoot = bounds
+                        }
+                        if (coreRailLeftInRoot != coreLeft) {
+                            coreRailLeftInRoot = coreLeft
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()
@@ -1009,28 +1122,96 @@ private class RailLayoutMetrics {
     var slotHeightPx: Float = 1f
 }
 
+private class AlphabetScrubberState {
+    val isTouchingState = mutableStateOf(false)
+    val fingerYState = mutableFloatStateOf(0f)
+    val activeIndexState = mutableIntStateOf(-1)
+    val metrics = RailLayoutMetrics()
+
+    fun applyPointerY(
+        rawY: Float,
+        symbols: StableList<Char>,
+        view: android.view.View,
+        onSymbolSelected: (Char) -> Unit,
+    ) {
+        if (symbols.isEmpty()) return
+        val maxH = metrics.maxHeightPx.coerceAtLeast(1f)
+        val y = rawY.coerceIn(0f, maxH)
+        if (fingerYState.floatValue != y) {
+            fingerYState.floatValue = y
+        }
+        if (!isTouchingState.value) {
+            isTouchingState.value = true
+        }
+        val relY = (y - metrics.railTopOffsetPx)
+            .coerceIn(0f, (metrics.railHeightPx - 0.01f).coerceAtLeast(0f))
+        val newIndex = ((relY / metrics.railHeightPx.coerceAtLeast(1f)) * symbols.size)
+            .toInt()
+            .coerceIn(0, symbols.lastIndex)
+        if (newIndex != activeIndexState.intValue) {
+            activeIndexState.intValue = newIndex
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onSymbolSelected(symbols[newIndex])
+        }
+    }
+
+    fun endTouch() {
+        isTouchingState.value = false
+        activeIndexState.intValue = -1
+    }
+}
+
 @Composable
 private fun NiagaraAlphabetScroller(
     symbols: StableList<Char>,
     fontFamily: FontFamily,
     fontColor: Color,
     secondaryFontColor: Color,
-    onSymbolSelected: (Char) -> Unit,
+    requestedTextSizeSp: Float,
+    touchWidthDp: Float,
+    scrubberState: AlphabetScrubberState,
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
+    onRailBoundsChanged: (Rect, Float) -> Unit = { _, _ -> },
 ) {
-    val view = LocalView.current
     val density = LocalDensity.current
     val description = stringResource(R.string.alphabet_index_description)
 
-    val currentSymbols by rememberUpdatedState(symbols)
-    val currentOnSymbolSelected by rememberUpdatedState(onSymbolSelected)
-    val isTouchingState = remember { mutableStateOf(false) }
-    val fingerYState = remember { mutableFloatStateOf(0f) }
-    val activeIndexState = remember { mutableIntStateOf(-1) }
-    var railHeightDp by remember { mutableStateOf(0.dp) }
-    var slotHeightDp by remember { mutableStateOf(21.dp) }
-    val metrics = remember { RailLayoutMetrics() }
+    val isTouchingState = scrubberState.isTouchingState
+    val fingerYState = scrubberState.fingerYState
+    val activeIndexState = scrubberState.activeIndexState
+    val metrics = scrubberState.metrics
+
+    var boxHeightPx by remember { mutableFloatStateOf(0f) }
+
+    val clampedRequestedSp = requestedTextSizeSp.coerceIn(MIN_ALPHABET_TEXT_SIZE_SP, MAX_ALPHABET_TEXT_SIZE_SP)
+    val effectiveTouchWidthDp = touchWidthDp.coerceIn(MIN_ALPHABET_TOUCH_WIDTH_DP, MAX_ALPHABET_TOUCH_WIDTH_DP).dp
+    val desiredMaxSlotDp = maxOf(24f, clampedRequestedSp * 1.45f)
+    val maxSlotPx = with(density) { desiredMaxSlotDp.dp.toPx() }
+    val safeCount = symbols.size.coerceAtLeast(1)
+    val computedSlotPx = if (boxHeightPx > 0f) {
+        (boxHeightPx / safeCount).coerceAtMost(maxSlotPx)
+    } else {
+        0f
+    }
+    val computedRailPx = computedSlotPx * safeCount
+    val railTopOffsetPx = ((boxHeightPx - computedRailPx) / 2f).coerceAtLeast(0f)
+    val maxSlotTextSp = if (computedSlotPx > 0f) {
+        with(density) { (computedSlotPx * 0.82f).toSp().value }
+    } else {
+        clampedRequestedSp
+    }
+    val effectiveTextSizeSp = clampedRequestedSp.coerceAtMost(maxSlotTextSp).coerceAtLeast(6f)
+    val slotHeightDp = with(density) { computedSlotPx.toDp() }
+    val railHeightDp = with(density) { computedRailPx.toDp() }
+    val letterColumnWidthDp = maxOf(DEFAULT_ALPHABET_TOUCH_WIDTH_DP, effectiveTextSizeSp * 1.45f).dp
+
+    if (boxHeightPx > 0f) {
+        metrics.maxHeightPx = boxHeightPx
+        metrics.slotHeightPx = computedSlotPx
+        metrics.railHeightPx = computedRailPx.coerceAtLeast(1f)
+        metrics.railTopOffsetPx = railTopOffsetPx
+    }
 
     val bendProgressState: State<Float> = animateFloatAsState(
         targetValue = if (isTouchingState.value) 1f else 0f,
@@ -1041,105 +1222,36 @@ private fun NiagaraAlphabetScroller(
     val arcRadiusPx = remember(density) { with(density) { 128.dp.toPx() } }
     val maxLeftShiftPx = remember(density) { with(density) { 78.dp.toPx() } }
     val badgeLeftShiftPx = remember(density) { with(density) { 118.dp.toPx() } }
-    val touchColumnWidthPx = remember(density) { with(density) { 38.dp.toPx() } }
+    val coreTouchWidthPx = remember(density) { with(density) { DEFAULT_ALPHABET_TOUCH_WIDTH_DP.dp.toPx() } }
+    val dotOffsetFromRightPx = remember(density) { with(density) { (DEFAULT_ALPHABET_TOUCH_WIDTH_DP * 0.45f).dp.toPx() } }
     val dotRadiusPx = remember(density) { with(density) { 6.5.dp.toPx() } }
     val dotHaloRadiusPx = remember(density) { with(density) { 12.dp.toPx() } }
     val badgeSizePx = remember(density) { with(density) { 42.dp.toPx() } }
-    val maxSlotPx = remember(density) { with(density) { 24.dp.toPx() } }
     val dotHaloColor = remember { PureWhite.copy(alpha = 0.24f) }
     val inactiveSymbolColor = remember(secondaryFontColor) { secondaryFontColor.copy(alpha = 0.85f) }
 
-    val syncRailMetrics = remember(density, maxSlotPx) {
-        { maxH: Float, count: Int ->
-            val safeH = maxH.coerceAtLeast(1f)
-            val safeCount = count.coerceAtLeast(1)
-            val computedSlotPx = (safeH / safeCount).coerceAtMost(maxSlotPx)
-            val computedRailPx = computedSlotPx * safeCount
-            metrics.maxHeightPx = safeH
-            metrics.slotHeightPx = computedSlotPx
-            metrics.railHeightPx = computedRailPx.coerceAtLeast(1f)
-            metrics.railTopOffsetPx = ((safeH - computedRailPx) / 2f).coerceAtLeast(0f)
-            with(density) {
-                slotHeightDp = computedSlotPx.toDp()
-                railHeightDp = computedRailPx.toDp()
-            }
-        }
-    }
-
     Box(
         modifier = modifier
-            .width(38.dp)
+            .width(effectiveTouchWidthDp)
             .semantics { contentDescription = description }
-            .onSizeChanged { size ->
-                if (size.height > 0) {
-                    syncRailMetrics(size.height.toFloat(), currentSymbols.size)
-                }
-            }
-            .then(
-                if (interactive) {
-                    Modifier.pointerInput(interactive) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val syms = currentSymbols
-                            if (syms.isEmpty()) return@awaitEachGesture
-                            if (metrics.maxHeightPx <= 1f && size.height > 0) {
-                                syncRailMetrics(size.height.toFloat(), syms.size)
-                            }
-                            down.consume()
-
-                            fun applyPointerY(rawY: Float) {
-                                val symsNow = currentSymbols
-                                if (symsNow.isEmpty()) return
-                                val maxH = maxOf(metrics.maxHeightPx, size.height.toFloat(), 1f)
-                                val y = rawY.coerceIn(0f, maxH)
-                                if (fingerYState.floatValue != y) {
-                                    fingerYState.floatValue = y
-                                }
-                                if (!isTouchingState.value) {
-                                    isTouchingState.value = true
-                                }
-                                val relY = (y - metrics.railTopOffsetPx)
-                                    .coerceIn(0f, (metrics.railHeightPx - 0.01f).coerceAtLeast(0f))
-                                val newIndex = ((relY / metrics.railHeightPx.coerceAtLeast(1f)) * symsNow.size)
-                                    .toInt()
-                                    .coerceIn(0, symsNow.lastIndex)
-                                if (newIndex != activeIndexState.intValue) {
-                                    activeIndexState.intValue = newIndex
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    currentOnSymbolSelected(symsNow[newIndex])
-                                }
-                            }
-
-                            try {
-                                applyPointerY(down.position.y)
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                        ?: event.changes.firstOrNull()
-                                        ?: break
-                                    if (!change.pressed || change.changedToUpIgnoreConsumed()) {
-                                        change.consume()
-                                        break
-                                    }
-                                    change.consume()
-                                    applyPointerY(change.position.y)
-                                }
-                            } finally {
-                                isTouchingState.value = false
-                                activeIndexState.intValue = -1
-                            }
-                        }
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    val h = coords.size.height.toFloat()
+                    if (h > 0f && boxHeightPx != h) {
+                        boxHeightPx = h
                     }
-                } else {
-                    Modifier
-                },
-            ),
+                    if (interactive) {
+                        val bounds = coords.boundsInRoot()
+                        onRailBoundsChanged(bounds, bounds.right - coreTouchWidthPx)
+                    }
+                }
+            },
         contentAlignment = Alignment.CenterEnd,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (isTouchingState.value) {
                 val dotCenter = Offset(
-                    x = touchColumnWidthPx * 0.55f,
+                    x = (size.width - dotOffsetFromRightPx).coerceAtLeast(0f),
                     y = fingerYState.floatValue,
                 )
                 drawCircle(
@@ -1174,7 +1286,7 @@ private fun NiagaraAlphabetScroller(
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .width(26.dp)
+                    .width(letterColumnWidthDp)
                     .height(railHeightDp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -1186,6 +1298,7 @@ private fun NiagaraAlphabetScroller(
                         symbol = symbol,
                         index = index,
                         slotHeightDp = slotHeightDp,
+                        fontSizeSp = effectiveTextSizeSp,
                         isActive = isActive,
                         fontFamily = fontFamily,
                         activeColor = fontColor,
@@ -1254,6 +1367,7 @@ private fun RailSymbolSlot(
     symbol: Char,
     index: Int,
     slotHeightDp: Dp,
+    fontSizeSp: Float,
     isActive: Boolean,
     fontFamily: FontFamily,
     activeColor: Color,
@@ -1290,11 +1404,13 @@ private fun RailSymbolSlot(
         Text(
             text = symbol.toString(),
             fontFamily = fontFamily,
-            fontSize = 13.sp,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.05f).sp,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
             color = if (isActive) activeColor else inactiveColor,
             textAlign = TextAlign.Center,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -1308,6 +1424,7 @@ private fun NiagaraBucketPopupList(
     fontColor: Color,
     textMeasurer: TextMeasurer,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    rowBoundsMap: MutableMap<String, Rect>? = null,
     onLaunchApp: (InstalledApp) -> Unit,
     onLongClickApp: (InstalledApp) -> Unit,
     modifier: Modifier = Modifier,
@@ -1335,7 +1452,7 @@ private fun NiagaraBucketPopupList(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp),
+                    .weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(
@@ -1350,6 +1467,7 @@ private fun NiagaraBucketPopupList(
                         maxTextWidthPx = maxTextWidthPx,
                         textMeasurer = textMeasurer,
                         getCachedAppIcon = getCachedAppIcon,
+                        rowBoundsMap = rowBoundsMap,
                         onLaunch = onLaunchApp,
                         onLongClick = onLongClickApp,
                     )
@@ -1368,9 +1486,15 @@ private fun NiagaraPopupAppRow(
     maxTextWidthPx: Int,
     textMeasurer: TextMeasurer,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    rowBoundsMap: MutableMap<String, Rect>? = null,
     onLaunch: (InstalledApp) -> Unit,
     onLongClick: (InstalledApp) -> Unit,
 ) {
+    if (rowBoundsMap != null) {
+        DisposableEffect(app.componentKey, rowBoundsMap) {
+            onDispose { rowBoundsMap.remove(app.componentKey) }
+        }
+    }
     val cachedIcon = remember(app.packageName, iconsReadyRevision) {
         getCachedAppIcon(app)
     }
@@ -1391,6 +1515,17 @@ private fun NiagaraPopupAppRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .then(
+                if (rowBoundsMap != null) {
+                    Modifier.onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            rowBoundsMap[app.componentKey] = coords.boundsInRoot()
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .clip(RoundedCornerShape(10.dp))
             .combinedClickable(
                 onClick = clickHandler,
@@ -2219,9 +2354,15 @@ private fun HomeAppRow(
     textMeasurer: TextMeasurer,
     interactive: Boolean,
     tagPrefix: String,
+    rowBoundsMap: MutableMap<String, Rect>? = null,
     onLaunch: (InstalledApp) -> Unit,
     onLongClick: (InstalledApp) -> Unit,
 ) {
+    if (rowBoundsMap != null) {
+        DisposableEffect(app.componentKey, rowBoundsMap) {
+            onDispose { rowBoundsMap.remove(app.componentKey) }
+        }
+    }
     val clickHandler = remember(app, onLaunch) { { onLaunch(app) } }
     val longClickHandler = remember(app, onLongClick) { { onLongClick(app) } }
     val cachedSystemIcon = remember(app.packageName, iconsReadyRevision, homeIconStyle) {
@@ -2242,6 +2383,17 @@ private fun HomeAppRow(
     Row(
         modifier = Modifier
             .height(48.dp)
+            .then(
+                if (rowBoundsMap != null) {
+                    Modifier.onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            rowBoundsMap[app.componentKey] = coords.boundsInRoot()
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .clip(RoundedCornerShape(10.dp))
             .then(
                 if (interactive) {
