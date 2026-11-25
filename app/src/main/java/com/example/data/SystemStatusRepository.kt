@@ -105,7 +105,59 @@ class DeviceStatusStreams(
     private val _isScreenOn = MutableStateFlow(initialIsScreenOn)
     val isScreenOn: StateFlow<Boolean> = _isScreenOn.asStateFlow()
 
+    private val _isScrubbing = MutableStateFlow(false)
+    val isScrubbing: StateFlow<Boolean> = _isScrubbing.asStateFlow()
+
+    private val pendingLock = Any()
+    private var pendingStatus: DeviceStatus? = null
+    private var pendingScreenOn: Boolean? = null
+
+    @Volatile
+    internal var onScrubbingEnded: (() -> Unit)? = null
+
     fun update(status: DeviceStatus) {
+        synchronized(pendingLock) {
+            if (_isScrubbing.value) {
+                pendingStatus = status
+                return
+            }
+        }
+        applyStatus(status)
+    }
+
+    fun updateScreenOn(screenOn: Boolean) {
+        synchronized(pendingLock) {
+            if (_isScrubbing.value) {
+                pendingScreenOn = screenOn
+                return
+            }
+        }
+        applyScreenOn(screenOn)
+    }
+
+    fun setScrubbing(scrubbing: Boolean) {
+        var flushedStatus: DeviceStatus? = null
+        var flushedScreenOn: Boolean? = null
+        var ended = false
+        synchronized(pendingLock) {
+            if (_isScrubbing.value == scrubbing) return
+            _isScrubbing.value = scrubbing
+            if (!scrubbing) {
+                flushedScreenOn = pendingScreenOn
+                pendingScreenOn = null
+                flushedStatus = pendingStatus
+                pendingStatus = null
+                ended = true
+            }
+        }
+        if (ended) {
+            flushedScreenOn?.let(::applyScreenOn)
+            flushedStatus?.let(::applyStatus)
+            onScrubbingEnded?.invoke()
+        }
+    }
+
+    private fun applyStatus(status: DeviceStatus) {
         if (_clockText.value != status.timeText) _clockText.value = status.timeText
         if (_dateText.value != status.dateText) _dateText.value = status.dateText
         if (_operatorName.value != status.operatorName) _operatorName.value = status.operatorName
@@ -120,7 +172,7 @@ class DeviceStatusStreams(
         if (_battery.value != nextBattery) _battery.value = nextBattery
     }
 
-    fun updateScreenOn(screenOn: Boolean) {
+    private fun applyScreenOn(screenOn: Boolean) {
         if (_isScreenOn.value != screenOn) {
             _isScreenOn.value = screenOn
         }
@@ -162,11 +214,14 @@ class SystemStatusMonitor(
     val streams: DeviceStatusStreams = DeviceStatusStreams(
         initial = _status.value,
         initialIsScreenOn = isScreenInteractive(),
-    )
+    ).apply {
+        onScrubbingEnded = { handleScrubbingEnded() }
+    }
 
     private var isStarted = false
     private var isPollingRequested = false
     private var isPollingLoopRunning = false
+    private var pollTickCount = 0
 
     @Volatile
     private var latestCellularBars = 0
@@ -179,6 +234,11 @@ class SystemStatusMonitor(
 
     @Volatile
     private var pendingWifiRssiHint: Int? = null
+
+    @Volatile
+    private var isWifiForceDisconnected = false
+
+    private val activeWifiNetworks = java.util.Collections.synchronizedSet(HashSet<Network>())
 
     private var lastMobileRxBytes: Long? = null
     private var lastMobileTxBytes: Long? = null
@@ -202,7 +262,13 @@ class SystemStatusMonitor(
                 pausePollingLoop()
                 return
             }
-            sampleMobileTrafficOnce()
+            if (streams.isScrubbing.value) {
+                return
+            }
+            pollTickCount += 1
+            if (pollTickCount % 2 == 0) {
+                sampleMobileTrafficOnce()
+            }
             updateConnectivity()
             mainHandler.postDelayed(this, ACTIVE_POLL_INTERVAL_MS)
         }
@@ -235,14 +301,53 @@ class SystemStatusMonitor(
                 WifiManager.RSSI_CHANGED_ACTION -> {
                     val newRssi = intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, Int.MIN_VALUE)
                     val validRssi = newRssi.takeIf { it != Int.MIN_VALUE && it > -127 && it <= 0 }
+                    if (validRssi != null) {
+                        isWifiForceDisconnected = false
+                    }
                     pendingWifiRssiHint = null
                     updateConnectivity(rssiOverride = validRssi)
                 }
 
-                WifiManager.WIFI_STATE_CHANGED_ACTION,
+                WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                    val wifiState = intent.getIntExtra(
+                        WifiManager.EXTRA_WIFI_STATE,
+                        WifiManager.WIFI_STATE_UNKNOWN,
+                    )
+                    if (
+                        wifiState == WifiManager.WIFI_STATE_DISABLED ||
+                        wifiState == WifiManager.WIFI_STATE_DISABLING
+                    ) {
+                        activeWifiNetworks.clear()
+                        forceWifiDisconnected()
+                    } else {
+                        if (wifiState == WifiManager.WIFI_STATE_ENABLED) {
+                            isWifiForceDisconnected = false
+                        }
+                        pendingWifiRssiHint = null
+                        updateConnectivity()
+                    }
+                }
+
                 WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
-                    pendingWifiRssiHint = null
-                    updateConnectivity()
+                    val networkInfo = readNetworkInfoExtra(intent)
+                    @Suppress("DEPRECATION")
+                    val disconnected = networkInfo != null && (
+                        networkInfo.state == android.net.NetworkInfo.State.DISCONNECTED ||
+                            networkInfo.detailedState == android.net.NetworkInfo.DetailedState.DISCONNECTED ||
+                            networkInfo.detailedState == android.net.NetworkInfo.DetailedState.DISCONNECTING ||
+                            !networkInfo.isConnectedOrConnecting
+                        )
+                    if (disconnected) {
+                        activeWifiNetworks.clear()
+                        forceWifiDisconnected()
+                    } else {
+                        @Suppress("DEPRECATION")
+                        if (networkInfo?.isConnected == true) {
+                            isWifiForceDisconnected = false
+                        }
+                        pendingWifiRssiHint = null
+                        updateConnectivity()
+                    }
                 }
 
                 @Suppress("DEPRECATION")
@@ -355,9 +460,32 @@ class SystemStatusMonitor(
         pausePollingLoop()
     }
 
+    private fun handleScrubbingEnded() {
+        if (!isStarted) return
+        val runOnMain = Runnable {
+            if (!isStarted || streams.isScrubbing.value) return@Runnable
+            if (isPollingRequested && isScreenInteractive()) {
+                isPollingLoopRunning = true
+                pollTickCount = 0
+                sampleMobileTrafficOnce()
+                updateConnectivity()
+                mainHandler.removeCallbacks(pollRunnable)
+                mainHandler.postDelayed(pollRunnable, ACTIVE_POLL_INTERVAL_MS)
+            } else {
+                updateConnectivity()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runOnMain.run()
+        } else {
+            mainHandler.post(runOnMain)
+        }
+    }
+
     private fun resumePollingLoop() {
         if (isPollingLoopRunning) return
         isPollingLoopRunning = true
+        pollTickCount = 0
         lastMobileRxBytes = null
         lastMobileTxBytes = null
         sampleMobileTrafficOnce()
@@ -365,11 +493,14 @@ class SystemStatusMonitor(
             updateConnectivity()
         }
         mainHandler.removeCallbacks(pollRunnable)
-        mainHandler.postDelayed(pollRunnable, ACTIVE_POLL_INTERVAL_MS)
+        if (!streams.isScrubbing.value) {
+            mainHandler.postDelayed(pollRunnable, ACTIVE_POLL_INTERVAL_MS)
+        }
     }
 
     private fun pausePollingLoop() {
         isPollingLoopRunning = false
+        pollTickCount = 0
         mainHandler.removeCallbacks(pollRunnable)
         lastMobileRxBytes = null
         lastMobileTxBytes = null
@@ -430,7 +561,7 @@ class SystemStatusMonitor(
                 .build()
         }.getOrNull()
         if (wifiRequest != null) {
-            val wifiCb = createConnectivityCallback()
+            val wifiCb = createWifiNetworkCallback()
             val registered = runCatching {
                 cm.registerNetworkCallback(wifiRequest, wifiCb)
             }.isSuccess
@@ -456,6 +587,8 @@ class SystemStatusMonitor(
     }
 
     private fun unregisterConnectivityCallbacks() {
+        activeWifiNetworks.clear()
+        isWifiForceDisconnected = false
         val cm = connectivityManager ?: return
         registeredDefaultNetworkCallback?.let { cb ->
             runCatching { cm.unregisterNetworkCallback(cb) }
@@ -482,6 +615,7 @@ class SystemStatusMonitor(
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 var rssiHint: Int? = null
                 if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    isWifiForceDisconnected = false
                     rssiHint = extractWifiRssiFromCapabilities(networkCapabilities)
                 }
                 scheduleConnectivityRefresh(wifiRssiHint = rssiHint)
@@ -495,6 +629,38 @@ class SystemStatusMonitor(
             override fun onUnavailable() {
                 pendingWifiRssiHint = null
                 scheduleConnectivityRefresh()
+            }
+        }
+    }
+
+    private fun createWifiNetworkCallback(): ConnectivityManager.NetworkCallback {
+        return object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                activeWifiNetworks.add(network)
+                isWifiForceDisconnected = false
+                scheduleConnectivityRefresh()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                activeWifiNetworks.add(network)
+                isWifiForceDisconnected = false
+                val rssiHint = extractWifiRssiFromCapabilities(networkCapabilities)
+                scheduleConnectivityRefresh(wifiRssiHint = rssiHint)
+            }
+
+            override fun onLost(network: Network) {
+                activeWifiNetworks.remove(network)
+                if (activeWifiNetworks.isEmpty()) {
+                    forceWifiDisconnected()
+                } else {
+                    pendingWifiRssiHint = null
+                    scheduleConnectivityRefresh()
+                }
+            }
+
+            override fun onUnavailable() {
+                activeWifiNetworks.clear()
+                forceWifiDisconnected()
             }
         }
     }
@@ -604,11 +770,48 @@ class SystemStatusMonitor(
 
     private fun scheduleConnectivityRefresh(wifiRssiHint: Int? = null) {
         if (!isStarted) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            val effectiveHint = wifiRssiHint ?: pendingWifiRssiHint
+            pendingWifiRssiHint = null
+            mainHandler.removeCallbacks(connectivityRefreshRunnable)
+            updateConnectivity(rssiOverride = effectiveHint)
+            return
+        }
         if (wifiRssiHint != null) {
             pendingWifiRssiHint = wifiRssiHint
         }
         mainHandler.removeCallbacks(connectivityRefreshRunnable)
         mainHandler.post(connectivityRefreshRunnable)
+    }
+
+    private fun forceWifiDisconnected() {
+        isWifiForceDisconnected = true
+        pendingWifiRssiHint = null
+        val apply = {
+            if (isStarted) {
+                updateStatus { current ->
+                    if (!current.isWifiConnected && current.wifiPercent == 0) {
+                        current
+                    } else {
+                        current.copy(isWifiConnected = false, wifiPercent = 0)
+                    }
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply()
+        } else {
+            mainHandler.postAtFrontOfQueue(apply)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readNetworkInfoExtra(intent: Intent): android.net.NetworkInfo? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(WifiManager.EXTRA_NETWORK_INFO, android.net.NetworkInfo::class.java)
+        } else {
+            intent.getParcelableExtra(WifiManager.EXTRA_NETWORK_INFO)
+        }
     }
 
     private inline fun updateStatus(transform: (DeviceStatus) -> DeviceStatus) {
@@ -847,6 +1050,13 @@ class SystemStatusMonitor(
             false
         }
 
+        if (isWifiForceDisconnected && !isConnectedOnWifi && rssiOverride == null) {
+            return false to 0
+        }
+        if (isConnectedOnWifi) {
+            isWifiForceDisconnected = false
+        }
+
         @Suppress("DEPRECATION")
         val wifiInfo = if (hasWifiState) {
             runCatching { wm.connectionInfo }.getOrNull()
@@ -860,20 +1070,11 @@ class SystemStatusMonitor(
             ?: Int.MIN_VALUE
 
         @Suppress("DEPRECATION")
-        val hasNetwork = isConnectedOnWifi || (wifiInfo != null && wifiInfo.networkId != -1)
+        val hasNetwork = isConnectedOnWifi ||
+            (!isWifiForceDisconnected && wifiInfo != null && wifiInfo.networkId != -1)
         if (!hasNetwork || rssi <= -127) return false to 0
 
-        val percent = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val maxLevel = wm.maxSignalLevel.coerceAtLeast(1)
-                val level = wm.calculateSignalLevel(rssi).coerceIn(0, maxLevel)
-                ((level * 100f) / maxLevel).roundToInt().coerceIn(0, 100)
-            } else {
-                @Suppress("DEPRECATION")
-                WifiManager.calculateSignalLevel(rssi, 101).coerceIn(0, 100)
-            }
-        }.getOrDefault(0)
-        return true to percent
+        return true to wifiPercentFromRssi(rssi)
     }
 
     private fun hasReadPhoneStateOrBasic(): Boolean {
@@ -954,6 +1155,16 @@ class SystemStatusMonitor(
     }
 
     private companion object {
-        const val ACTIVE_POLL_INTERVAL_MS = 1_000L
+        const val ACTIVE_POLL_INTERVAL_MS = 500L
     }
+}
+
+internal const val WIFI_MIN_RSSI_DBM = -100
+internal const val WIFI_MAX_RSSI_DBM = -50
+
+internal fun wifiPercentFromRssi(rssi: Int): Int {
+    if (rssi <= -127) return 0
+    return (((rssi - WIFI_MIN_RSSI_DBM) * 100f) / (WIFI_MAX_RSSI_DBM - WIFI_MIN_RSSI_DBM))
+        .roundToInt()
+        .coerceIn(0, 100)
 }

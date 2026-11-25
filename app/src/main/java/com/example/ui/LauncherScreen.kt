@@ -109,6 +109,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.graphics.graphicsLayer
@@ -128,8 +129,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -251,7 +254,8 @@ fun LauncherScreen(
         onDismissError()
     }
 
-    var selectedBucket by remember { mutableStateOf<Char?>(null) }
+    val selectedBucketState = remember { mutableStateOf<Char?>(null) }
+    val hasSelectedBucket by remember { derivedStateOf { selectedBucketState.value != null } }
     var isIconStyleDialogOpen by remember { mutableStateOf(false) }
     var isWallpaperDialogOpen by remember { mutableStateOf(false) }
     var isIndicatorColorsDialogOpen by remember { mutableStateOf(false) }
@@ -259,7 +263,7 @@ fun LauncherScreen(
 
     LaunchedEffect(resetOverlaySignal) {
         if (resetOverlaySignal > 0) {
-            selectedBucket = null
+            selectedBucketState.value = null
             isIconStyleDialogOpen = false
             isIndicatorColorsDialogOpen = false
             isFontDialogOpen = false
@@ -272,8 +276,8 @@ fun LauncherScreen(
     }
 
     LaunchedEffect(uiState.searchQuery) {
-        if (uiState.searchQuery.isNotEmpty() && selectedBucket != null) {
-            selectedBucket = null
+        if (uiState.searchQuery.isNotEmpty() && selectedBucketState.value != null) {
+            selectedBucketState.value = null
         }
     }
 
@@ -283,7 +287,7 @@ fun LauncherScreen(
             isWallpaperDialogOpen ||
             isIconStyleDialogOpen ||
             uiState.selectedAppForMenu != null ||
-            selectedBucket != null ||
+            hasSelectedBucket ||
             uiState.searchQuery.isNotEmpty(),
     ) {
         when {
@@ -295,7 +299,7 @@ fun LauncherScreen(
             }
             isIconStyleDialogOpen -> isIconStyleDialogOpen = false
             uiState.selectedAppForMenu != null -> onSelectAppForMenu(null)
-            selectedBucket != null -> selectedBucket = null
+            selectedBucketState.value != null -> selectedBucketState.value = null
             uiState.searchQuery.isNotEmpty() -> {
                 onClearSearch()
                 focusManager.clearFocus()
@@ -307,23 +311,20 @@ fun LauncherScreen(
         SideEffect { it.update(deviceStatus) }
     }
 
-    val isSearching = uiState.searchQuery.isNotBlank()
-    val showAlphabetRail = !uiState.isLoading && !isSearching && uiState.indexData.railSymbols.isNotEmpty()
-
-    val onBucketSelected = remember {
+    val onBucketSelected = remember(selectedBucketState) {
         { symbol: Char ->
             val targetBucket = if (symbol == InstalledApp.FAVORITES_BUCKET) null else symbol
-            if (selectedBucket != targetBucket) {
-                selectedBucket = targetBucket
+            if (selectedBucketState.value != targetBucket) {
+                selectedBucketState.value = targetBucket
             }
         }
     }
-    val onDismissPopup = remember {
-        { selectedBucket = null }
+    val onDismissPopup = remember(selectedBucketState) {
+        { selectedBucketState.value = null }
     }
-    val onAppClick = remember(onLaunchApp, focusManager) {
+    val onAppClick = remember(onLaunchApp, focusManager, selectedBucketState) {
         { app: InstalledApp ->
-            selectedBucket = null
+            selectedBucketState.value = null
             focusManager.clearFocus()
             onLaunchApp(app)
         }
@@ -338,6 +339,41 @@ fun LauncherScreen(
         {
             focusManager.clearFocus()
             isFontDialogOpen = true
+        }
+    }
+    val onBatteryLongPress = remember(focusManager) {
+        {
+            focusManager.clearFocus()
+            isIndicatorColorsDialogOpen = true
+        }
+    }
+    val onEmptySpaceTap = remember(focusManager) {
+        { focusManager.clearFocus() }
+    }
+    val onEmptySpaceLongPress = remember(focusManager) {
+        {
+            focusManager.clearFocus()
+            isWallpaperDialogOpen = true
+        }
+    }
+    val onWeatherLongPress = remember(focusManager, onOpenCityPicker) {
+        {
+            focusManager.clearFocus()
+            onOpenCityPicker()
+        }
+    }
+    val onHomeSearchQueryChange = remember(onSearchQueryChange, selectedBucketState) {
+        { newQuery: String ->
+            if (selectedBucketState.value != null) {
+                selectedBucketState.value = null
+            }
+            onSearchQueryChange(newQuery)
+        }
+    }
+    val onHomeSearchAction = remember(focusManager, onLaunchTopMatch) {
+        {
+            focusManager.clearFocus()
+            onLaunchTopMatch()
         }
     }
 
@@ -391,7 +427,7 @@ fun LauncherScreen(
                     uiState = uiState,
                     activeStreams = activeStreams,
                     listState = listState,
-                    selectedBucket = selectedBucket,
+                    selectedBucketState = selectedBucketState,
                     textMeasurer = sharedTextMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
                     systemBarsPadding = capturedSystemBarsPadding,
@@ -401,28 +437,13 @@ fun LauncherScreen(
                     onBucketSelected = onBucketSelected,
                     onDismissPopup = onDismissPopup,
                     onLongClickClock = onClockLongPress,
-                    onLongClickBatteryRing = {
-                        focusManager.clearFocus()
-                        isIndicatorColorsDialogOpen = true
-                    },
-                    onTapHomeEmptySpace = { focusManager.clearFocus() },
-                    onLongPressHomeEmptySpace = {
-                        focusManager.clearFocus()
-                        isWallpaperDialogOpen = true
-                    },
-                    onLongClickWeather = {
-                        focusManager.clearFocus()
-                        onOpenCityPicker()
-                    },
-                    onSearchQueryChange = { newQuery ->
-                        selectedBucket = null
-                        onSearchQueryChange(newQuery)
-                    },
+                    onLongClickBatteryRing = onBatteryLongPress,
+                    onTapHomeEmptySpace = onEmptySpaceTap,
+                    onLongPressHomeEmptySpace = onEmptySpaceLongPress,
+                    onLongClickWeather = onWeatherLongPress,
+                    onSearchQueryChange = onHomeSearchQueryChange,
                     onClearSearch = onClearSearch,
-                    onSearchAction = {
-                        focusManager.clearFocus()
-                        onLaunchTopMatch()
-                    },
+                    onSearchAction = onHomeSearchAction,
                 )
             } // closes Scaffold
 
@@ -471,7 +492,7 @@ fun LauncherScreen(
                 isFirstHomeApp = isFirstHomeApp,
                 isLastHomeApp = isLastHomeApp,
                 onOpen = {
-                    selectedBucket = null
+                    selectedBucketState.value = null
                     onLaunchApp(menuApp)
                 },
                 onAddToHome = { onAddToHomeScreen(menuApp) },
@@ -564,7 +585,7 @@ internal fun LauncherHomeContent(
     uiState: LauncherUiState,
     activeStreams: DeviceStatusStreams,
     listState: LazyListState,
-    selectedBucket: Char?,
+    selectedBucketState: State<Char?>,
     textMeasurer: TextMeasurer,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
     systemBarsPadding: PaddingValues,
@@ -641,6 +662,7 @@ internal fun LauncherHomeContent(
             BatteryRingSlot(
                 batteryFlow = activeStreams.battery,
                 screenOnFlow = activeStreams.isScreenOn,
+                isScrubbingFlow = activeStreams.isScrubbing,
                 paletteColors = indicatorColors,
                 fontFamily = fontFamily,
                 isMonospace = fontOption.isMonospace,
@@ -664,44 +686,35 @@ internal fun LauncherHomeContent(
             )
         }
 
-        // Middle & Bottom-Right app zone
-        val activeBucket = if (interactive) selectedBucket else null
-        val isPopupVisible = activeBucket != null && !isSearching
-        var retainedBucket by remember { mutableStateOf<Char?>(null) }
-        if (activeBucket != null && retainedBucket != activeBucket) {
-            retainedBucket = activeBucket
+        // Middle & Bottom-Right app zone: isolate selectedBucketState reads inside sub-composables
+        val isPopupVisibleState = remember(selectedBucketState, interactive, isSearching) {
+            derivedStateOf { interactive && selectedBucketState.value != null && !isSearching }
         }
         val popupProgressState = if (interactive && !isSearching) {
             animateFloatAsState(
-                targetValue = if (isPopupVisible) 1f else 0f,
+                targetValue = if (isPopupVisibleState.value) 1f else 0f,
                 animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                 label = "niagara_popup_visibility",
             )
         } else {
             rememberUpdatedState(0f)
         }
-        val isPopupAnimatingOut by remember {
-            derivedStateOf { popupProgressState.value > 0.001f }
-        }
-        val isHomeFullyHidden by remember {
-            derivedStateOf { popupProgressState.value >= 0.999f }
-        }
-        LaunchedEffect(isPopupVisible, isPopupAnimatingOut) {
-            if (!isPopupVisible && !isPopupAnimatingOut) {
-                retainedBucket = null
-            }
-        }
-        val displayBucket = activeBucket ?: retainedBucket
-        val showPopupLayer = interactive && !isSearching && displayBucket != null &&
-            (isPopupVisible || isPopupAnimatingOut)
-        val showHomeLayer = !interactive || isSearching || !isPopupVisible || !isHomeFullyHidden
 
         var homeZoneWidthPx by remember { mutableIntStateOf(0) }
-        val allowEmptySpaceGestures by rememberUpdatedState(!isPopupVisible && !isSearching)
         val currentTapHomeEmptySpace by rememberUpdatedState(onTapHomeEmptySpace)
         val currentLongPressHomeEmptySpace by rememberUpdatedState(onLongPressHomeEmptySpace)
         val viewForScrubber = LocalView.current
         val scrubberState = remember { AlphabetScrubberState() }
+        SideEffect {
+            scrubberState.onScrubbingChanged = if (interactive) {
+                { active -> activeStreams.setScrubbing(active) }
+            } else {
+                null
+            }
+        }
+        DisposableEffect(activeStreams) {
+            onDispose { activeStreams.setScrubbing(false) }
+        }
         val homeRowBoundsInRoot = remember { HashMap<String, Rect>() }
         val popupRowBoundsInRoot = remember { HashMap<String, Rect>() }
         var middleBoxOriginInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -709,7 +722,6 @@ internal fun LauncherHomeContent(
         var coreRailLeftInRoot by remember { mutableFloatStateOf(0f) }
         val currentSymbols by rememberUpdatedState(uiState.indexData.railSymbols)
         val currentShowAlphabetRail by rememberUpdatedState(showAlphabetRail)
-        val currentIsPopupVisible by rememberUpdatedState(isPopupVisible)
         val currentIsSearching by rememberUpdatedState(isSearching)
         val currentOnBucketSelected by rememberUpdatedState(onBucketSelected)
 
@@ -782,7 +794,7 @@ internal fun LauncherHomeContent(
                                         return@awaitEachGesture
                                     }
                                     if (rootPos.x < coreRailLeftInRoot) {
-                                        val touchesAppRow = if (currentIsPopupVisible) {
+                                        val touchesAppRow = if (isPopupVisibleState.value) {
                                             popupRowBoundsInRoot.values.any { it.contains(rootPos) }
                                         } else if (!currentIsSearching) {
                                             homeRowBoundsInRoot.values.any { it.contains(rootPos) }
@@ -826,10 +838,10 @@ internal fun LauncherHomeContent(
                             .pointerInput(interactive) {
                                 detectTapGestures(
                                     onTap = {
-                                        if (allowEmptySpaceGestures) currentTapHomeEmptySpace()
+                                        if (!isPopupVisibleState.value && !currentIsSearching) currentTapHomeEmptySpace()
                                     },
                                     onLongPress = {
-                                        if (allowEmptySpaceGestures) currentLongPressHomeEmptySpace()
+                                        if (!isPopupVisibleState.value && !currentIsSearching) currentLongPressHomeEmptySpace()
                                     },
                                 )
                             }
@@ -838,6 +850,11 @@ internal fun LauncherHomeContent(
                     },
                 ),
         ) {
+            val isHomeFullyHidden by remember(popupProgressState) {
+                derivedStateOf { popupProgressState.value >= 0.999f }
+            }
+            val showHomeLayer = !interactive || isSearching || !isPopupVisibleState.value || !isHomeFullyHidden
+
             if (showHomeLayer) {
                 val listEndPadding = if (showAlphabetRail) 70.dp else 24.dp
 
@@ -1001,44 +1018,29 @@ internal fun LauncherHomeContent(
                 }
             }
 
-            if (displayBucket != null && showPopupLayer) {
-                val dismissInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            enabled = isPopupVisible,
-                            interactionSource = dismissInteraction,
-                            indication = null,
-                            onClick = onDismissPopup,
-                        )
-                        .testTag("popup_dismiss_scrim"),
-                )
-
-                val bucketApps = remember(displayBucket, uiState.indexData) {
-                    uiState.indexData.buckets[displayBucket] ?: StableList.empty()
+            if (interactive && !isSearching) {
+                val popupMaxTextWidthPx = remember(homeZoneWidthPx, popupHorizontalPaddingPx) {
+                    if (homeZoneWidthPx > 0) {
+                        ((homeZoneWidthPx * 0.75f).toInt() - popupHorizontalPaddingPx).coerceAtLeast(1)
+                    } else {
+                        0
+                    }
                 }
-                NiagaraBucketPopupList(
-                    heading = displayBucket,
-                    apps = bucketApps,
+                NiagaraPopupOverlay(
+                    selectedBucketState = selectedBucketState,
+                    isPopupVisibleState = isPopupVisibleState,
+                    popupProgressState = popupProgressState,
+                    indexData = uiState.indexData,
                     iconsReadyRevision = uiState.iconsReadyRevision,
                     fontFamily = fontFamily,
                     fontColor = fontColor,
+                    maxTextWidthPx = popupMaxTextWidthPx,
                     textMeasurer = textMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
-                    rowBoundsMap = if (interactive) popupRowBoundsInRoot else null,
+                    rowBoundsMap = popupRowBoundsInRoot,
+                    onDismissPopup = onDismissPopup,
                     onLaunchApp = onAppClick,
                     onLongClickApp = onAppLongClick,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxWidth(0.75f)
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
-                        .graphicsLayer {
-                            val p = popupProgressState.value
-                            alpha = p.coerceIn(0f, 1f)
-                            translationY = 12.dp.toPx() * (1f - p)
-                        }
-                        .testTag("niagara_bucket_popup"),
                 )
             }
 
@@ -1050,6 +1052,7 @@ internal fun LauncherHomeContent(
                     secondaryFontColor = secondaryFontColor,
                     requestedTextSizeSp = uiState.fontSettings.alphabetTextSizeSp,
                     touchWidthDp = uiState.fontSettings.alphabetTouchWidthDp,
+                    textMeasurer = textMeasurer,
                     scrubberState = scrubberState,
                     interactive = interactive,
                     onRailBoundsChanged = { bounds, coreLeft ->
@@ -1127,6 +1130,7 @@ private class AlphabetScrubberState {
     val fingerYState = mutableFloatStateOf(0f)
     val activeIndexState = mutableIntStateOf(-1)
     val metrics = RailLayoutMetrics()
+    var onScrubbingChanged: ((Boolean) -> Unit)? = null
 
     fun applyPointerY(
         rawY: Float,
@@ -1142,6 +1146,7 @@ private class AlphabetScrubberState {
         }
         if (!isTouchingState.value) {
             isTouchingState.value = true
+            onScrubbingChanged?.invoke(true)
         }
         val relY = (y - metrics.railTopOffsetPx)
             .coerceIn(0f, (metrics.railHeightPx - 0.01f).coerceAtLeast(0f))
@@ -1156,10 +1161,29 @@ private class AlphabetScrubberState {
     }
 
     fun endTouch() {
+        val wasTouching = isTouchingState.value
         isTouchingState.value = false
         activeIndexState.intValue = -1
+        if (wasTouching) {
+            onScrubbingChanged?.invoke(false)
+        }
     }
 }
+
+private class RailGlyphLayoutsCache(
+    val normalLayouts: Array<TextLayoutResult>,
+    val activeLayouts: Array<TextLayoutResult>,
+    val badgeLayouts: Array<TextLayoutResult>,
+    val badgeTopLefts: Array<Offset>,
+)
+
+private class RailSlotGeometryCache(
+    val slotHeightPx: Float,
+    val railHeightPx: Float,
+    val railTopOffsetPx: Float,
+    val letterColumnWidthPx: Float,
+    val slotCenterYs: FloatArray,
+)
 
 @Composable
 private fun NiagaraAlphabetScroller(
@@ -1169,6 +1193,7 @@ private fun NiagaraAlphabetScroller(
     secondaryFontColor: Color,
     requestedTextSizeSp: Float,
     touchWidthDp: Float,
+    textMeasurer: TextMeasurer,
     scrubberState: AlphabetScrubberState,
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
@@ -1202,9 +1227,9 @@ private fun NiagaraAlphabetScroller(
         clampedRequestedSp
     }
     val effectiveTextSizeSp = clampedRequestedSp.coerceAtMost(maxSlotTextSp).coerceAtLeast(6f)
-    val slotHeightDp = with(density) { computedSlotPx.toDp() }
-    val railHeightDp = with(density) { computedRailPx.toDp() }
-    val letterColumnWidthDp = maxOf(DEFAULT_ALPHABET_TOUCH_WIDTH_DP, effectiveTextSizeSp * 1.45f).dp
+    val letterColumnWidthPx = with(density) {
+        maxOf(DEFAULT_ALPHABET_TOUCH_WIDTH_DP, effectiveTextSizeSp * 1.45f).dp.toPx()
+    }
 
     if (boxHeightPx > 0f) {
         metrics.maxHeightPx = boxHeightPx
@@ -1230,6 +1255,98 @@ private fun NiagaraAlphabetScroller(
     val dotHaloColor = remember { PureWhite.copy(alpha = 0.24f) }
     val inactiveSymbolColor = remember(secondaryFontColor) { secondaryFontColor.copy(alpha = 0.85f) }
 
+    val glyphCache = remember(
+        symbols,
+        effectiveTextSizeSp,
+        fontFamily,
+        fontColor,
+        inactiveSymbolColor,
+        density,
+        badgeSizePx,
+    ) {
+        val normalStyle = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = effectiveTextSizeSp.sp,
+            lineHeight = (effectiveTextSizeSp * 1.05f).sp,
+            fontWeight = FontWeight.Normal,
+            color = inactiveSymbolColor,
+        )
+        val activeStyle = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = effectiveTextSizeSp.sp,
+            lineHeight = (effectiveTextSizeSp * 1.05f).sp,
+            fontWeight = FontWeight.Bold,
+            color = fontColor,
+        )
+        val badgeStyle = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Normal,
+            color = fontColor,
+        )
+        val normalLayouts = Array(symbols.size) { index ->
+            textMeasurer.measure(
+                text = symbols[index].toString(),
+                style = normalStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        val activeLayouts = Array(symbols.size) { index ->
+            textMeasurer.measure(
+                text = symbols[index].toString(),
+                style = activeStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        val badgeLayouts = Array(symbols.size) { index ->
+            textMeasurer.measure(
+                text = symbols[index].toString(),
+                style = badgeStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        val badgeTopLefts = Array(symbols.size) { index ->
+            val layout = badgeLayouts[index]
+            Offset(
+                x = (badgeSizePx - layout.size.width) * 0.5f,
+                y = (badgeSizePx - layout.size.height) * 0.5f,
+            )
+        }
+        RailGlyphLayoutsCache(
+            normalLayouts = normalLayouts,
+            activeLayouts = activeLayouts,
+            badgeLayouts = badgeLayouts,
+            badgeTopLefts = badgeTopLefts,
+        )
+    }
+
+    val geometryCache = remember(
+        symbols.size,
+        boxHeightPx,
+        computedSlotPx,
+        computedRailPx,
+        railTopOffsetPx,
+        letterColumnWidthPx,
+    ) {
+        if (boxHeightPx <= 0f || computedSlotPx <= 0f || symbols.isEmpty()) {
+            null
+        } else {
+            val centers = FloatArray(symbols.size) { index ->
+                railTopOffsetPx + (index + 0.5f) * computedSlotPx
+            }
+            RailSlotGeometryCache(
+                slotHeightPx = computedSlotPx,
+                railHeightPx = computedRailPx,
+                railTopOffsetPx = railTopOffsetPx,
+                letterColumnWidthPx = letterColumnWidthPx,
+                slotCenterYs = centers,
+            )
+        }
+    }
+
     Box(
         modifier = modifier
             .width(effectiveTouchWidthDp)
@@ -1249,10 +1366,15 @@ private fun NiagaraAlphabetScroller(
         contentAlignment = Alignment.CenterEnd,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            if (isTouchingState.value) {
+            val touching = isTouchingState.value
+            val fingerY = fingerYState.floatValue
+            val activeIdx = activeIndexState.intValue
+            val bend = bendProgressState.value
+
+            if (touching) {
                 val dotCenter = Offset(
                     x = (size.width - dotOffsetFromRightPx).coerceAtLeast(0f),
-                    y = fingerYState.floatValue,
+                    y = fingerY,
                 )
                 drawCircle(
                     color = dotHaloColor,
@@ -1265,80 +1387,80 @@ private fun NiagaraAlphabetScroller(
                     center = dotCenter,
                 )
             }
+
+            val geom = geometryCache ?: return@Canvas
+            val columnLeft = size.width - geom.letterColumnWidthPx
+            val columnCenterX = columnLeft + geom.letterColumnWidthPx * 0.5f
+            val normalLayouts = glyphCache.normalLayouts
+            val activeLayouts = glyphCache.activeLayouts
+            val centers = geom.slotCenterYs
+
+            for (i in 0 until centers.size) {
+                val isActive = touching && activeIdx == i
+                val layout = if (isActive) activeLayouts[i] else normalLayouts[i]
+                val centerY = centers[i]
+                val drawX = columnLeft + (geom.letterColumnWidthPx - layout.size.width) * 0.5f
+                val drawY = centerY - layout.size.height * 0.5f
+                if (bend <= 0.001f) {
+                    drawText(
+                        textLayoutResult = layout,
+                        topLeft = Offset(drawX, drawY),
+                    )
+                } else {
+                    val dy = abs(centerY - fingerY)
+                    val t = (dy / arcRadiusPx).coerceIn(0f, 1f)
+                    val curve = 0.5f * (1f + cos(PI.toFloat() * t)) * bend
+                    val tx = -maxLeftShiftPx * curve
+                    val scale = 1f + 0.5f * curve
+                    withTransform({
+                        translate(left = tx, top = 0f)
+                        scale(
+                            scaleX = scale,
+                            scaleY = scale,
+                            pivot = Offset(columnCenterX, centerY),
+                        )
+                    }) {
+                        drawText(
+                            textLayoutResult = layout,
+                            topLeft = Offset(drawX, drawY),
+                        )
+                    }
+                }
+            }
         }
 
         if (interactive && symbols.isNotEmpty()) {
             ScrubberActiveBadge(
-                symbols = symbols,
+                glyphCache = glyphCache,
+                symbolCount = symbols.size,
                 isTouchingState = isTouchingState,
                 activeIndexState = activeIndexState,
                 fingerYState = fingerYState,
                 metrics = metrics,
                 badgeLeftShiftPx = badgeLeftShiftPx,
                 badgeSizePx = badgeSizePx,
-                fontFamily = fontFamily,
-                fontColor = fontColor,
                 modifier = Modifier.align(Alignment.TopEnd),
             )
-        }
-
-        if (railHeightDp > 0.dp) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(letterColumnWidthDp)
-                    .height(railHeightDp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                symbols.forEachIndexed { index, symbol ->
-                    val isActive by remember(index) {
-                        derivedStateOf { isTouchingState.value && activeIndexState.intValue == index }
-                    }
-                    RailSymbolSlot(
-                        symbol = symbol,
-                        index = index,
-                        slotHeightDp = slotHeightDp,
-                        fontSizeSp = effectiveTextSizeSp,
-                        isActive = isActive,
-                        fontFamily = fontFamily,
-                        activeColor = fontColor,
-                        inactiveColor = inactiveSymbolColor,
-                        fingerYState = fingerYState,
-                        bendProgressState = bendProgressState,
-                        metrics = metrics,
-                        arcRadiusPx = arcRadiusPx,
-                        maxLeftShiftPx = maxLeftShiftPx,
-                    )
-                }
-            }
         }
     }
 }
 
 @Composable
 private fun ScrubberActiveBadge(
-    symbols: StableList<Char>,
+    glyphCache: RailGlyphLayoutsCache,
+    symbolCount: Int,
     isTouchingState: State<Boolean>,
     activeIndexState: State<Int>,
     fingerYState: State<Float>,
     metrics: RailLayoutMetrics,
     badgeLeftShiftPx: Float,
     badgeSizePx: Float,
-    fontFamily: FontFamily,
-    fontColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val activeIdx = activeIndexState.value
-    val activeCharText = if (isTouchingState.value && activeIdx in symbols.indices) {
-        symbols[activeIdx].toString()
-    } else {
-        ""
-    }
-
     Box(
         modifier = modifier
             .graphicsLayer {
-                val visible = isTouchingState.value && activeIndexState.value in symbols.indices
+                val visible = isTouchingState.value && activeIndexState.value in 0 until symbolCount
                 alpha = if (visible) 1f else 0f
                 translationX = -badgeLeftShiftPx
                 translationY = (fingerYState.value - badgeSizePx / 2f)
@@ -1351,66 +1473,93 @@ private fun ScrubberActiveBadge(
             .testTag("niagara_active_badge"),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = activeCharText,
-            fontFamily = fontFamily,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Normal,
-            color = fontColor,
-            maxLines = 1,
-        )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (!isTouchingState.value) return@Canvas
+            val activeIdx = activeIndexState.value
+            if (activeIdx in 0 until symbolCount) {
+                drawText(
+                    textLayoutResult = glyphCache.badgeLayouts[activeIdx],
+                    topLeft = glyphCache.badgeTopLefts[activeIdx],
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun RailSymbolSlot(
-    symbol: Char,
-    index: Int,
-    slotHeightDp: Dp,
-    fontSizeSp: Float,
-    isActive: Boolean,
+private fun NiagaraPopupOverlay(
+    selectedBucketState: State<Char?>,
+    isPopupVisibleState: State<Boolean>,
+    popupProgressState: State<Float>,
+    indexData: NiagaraIndexData,
+    iconsReadyRevision: Int,
     fontFamily: FontFamily,
-    activeColor: Color,
-    inactiveColor: Color,
-    fingerYState: State<Float>,
-    bendProgressState: State<Float>,
-    metrics: RailLayoutMetrics,
-    arcRadiusPx: Float,
-    maxLeftShiftPx: Float,
+    fontColor: Color,
+    maxTextWidthPx: Int,
+    textMeasurer: TextMeasurer,
+    getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    rowBoundsMap: MutableMap<String, Rect>,
+    onDismissPopup: () -> Unit,
+    onLaunchApp: (InstalledApp) -> Unit,
+    onLongClickApp: (InstalledApp) -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(slotHeightDp)
-            .graphicsLayer {
-                val bend = bendProgressState.value
-                if (bend <= 0.001f) {
-                    translationX = 0f
-                    scaleX = 1f
-                    scaleY = 1f
-                } else {
-                    val itemCenterY = metrics.railTopOffsetPx + (index + 0.5f) * metrics.slotHeightPx
-                    val dy = abs(itemCenterY - fingerYState.value)
-                    val t = (dy / arcRadiusPx).coerceIn(0f, 1f)
-                    val curve = 0.5f * (1f + cos(PI.toFloat() * t)) * bend
-                    translationX = -maxLeftShiftPx * curve
-                    val scale = 1f + 0.5f * curve
-                    scaleX = scale
-                    scaleY = scale
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = symbol.toString(),
+    val activeBucket = selectedBucketState.value
+    val isPopupVisible = isPopupVisibleState.value
+    var retainedBucket by remember { mutableStateOf<Char?>(null) }
+    if (activeBucket != null && retainedBucket != activeBucket) {
+        retainedBucket = activeBucket
+    }
+    val isPopupAnimatingOut by remember(popupProgressState) {
+        derivedStateOf { popupProgressState.value > 0.001f }
+    }
+    LaunchedEffect(isPopupVisible, isPopupAnimatingOut) {
+        if (!isPopupVisible && !isPopupAnimatingOut) {
+            retainedBucket = null
+        }
+    }
+    val displayBucket = activeBucket ?: retainedBucket
+    val showPopupLayer = displayBucket != null && (isPopupVisible || isPopupAnimatingOut)
+    if (!showPopupLayer) return
+
+    val dismissInteraction = remember { MutableInteractionSource() }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    enabled = isPopupVisible,
+                    interactionSource = dismissInteraction,
+                    indication = null,
+                    onClick = onDismissPopup,
+                )
+                .testTag("popup_dismiss_scrim"),
+        )
+
+        val bucketApps = remember(displayBucket, indexData) {
+            indexData.buckets[displayBucket] ?: StableList.empty()
+        }
+        NiagaraBucketPopupList(
+            heading = displayBucket,
+            apps = bucketApps,
+            iconsReadyRevision = iconsReadyRevision,
             fontFamily = fontFamily,
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.05f).sp,
-            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-            color = if (isActive) activeColor else inactiveColor,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            softWrap = false,
+            fontColor = fontColor,
+            maxTextWidthPx = maxTextWidthPx,
+            textMeasurer = textMeasurer,
+            getCachedAppIcon = getCachedAppIcon,
+            rowBoundsMap = rowBoundsMap,
+            onLaunchApp = onLaunchApp,
+            onLongClickApp = onLongClickApp,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(0.75f)
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
+                .graphicsLayer {
+                    val p = popupProgressState.value
+                    alpha = p.coerceIn(0f, 1f)
+                    translationY = 12.dp.toPx() * (1f - p)
+                }
+                .testTag("niagara_bucket_popup"),
         )
     }
 }
@@ -1422,6 +1571,7 @@ private fun NiagaraBucketPopupList(
     iconsReadyRevision: Int,
     fontFamily: FontFamily,
     fontColor: Color,
+    maxTextWidthPx: Int,
     textMeasurer: TextMeasurer,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
     rowBoundsMap: MutableMap<String, Rect>? = null,
@@ -1429,49 +1579,51 @@ private fun NiagaraBucketPopupList(
     onLongClickApp: (InstalledApp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current
-    val rowChromePx = remember(density) { with(density) { 46.dp.roundToPx() } }
+    val popupListState = rememberLazyListState()
+    LaunchedEffect(heading) {
+        if (popupListState.firstVisibleItemIndex != 0 || popupListState.firstVisibleItemScrollOffset != 0) {
+            popupListState.scrollToItem(0)
+        }
+    }
 
-    BoxWithConstraints(modifier = modifier) {
-        val maxTextWidthPx = (constraints.maxWidth - rowChromePx).coerceAtLeast(1)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.Start,
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.Start,
+    ) {
+        Text(
+            text = heading.toString(),
+            fontFamily = fontFamily,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Normal,
+            color = fontColor,
+            modifier = Modifier
+                .padding(bottom = 10.dp)
+                .testTag("niagara_popup_heading"),
+        )
+
+        LazyColumn(
+            state = popupListState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = heading.toString(),
-                fontFamily = fontFamily,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Normal,
-                color = fontColor,
-                modifier = Modifier
-                    .padding(bottom = 10.dp)
-                    .testTag("niagara_popup_heading"),
-            )
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(
-                    items = apps,
-                    key = { it.componentKey },
-                    contentType = { "popup_app_row" },
-                ) { app ->
-                    NiagaraPopupAppRow(
-                        app = app,
-                        iconsReadyRevision = iconsReadyRevision,
-                        fontColor = fontColor,
-                        maxTextWidthPx = maxTextWidthPx,
-                        textMeasurer = textMeasurer,
-                        getCachedAppIcon = getCachedAppIcon,
-                        rowBoundsMap = rowBoundsMap,
-                        onLaunch = onLaunchApp,
-                        onLongClick = onLongClickApp,
-                    )
-                }
+            items(
+                items = apps,
+                key = { it.componentKey },
+                contentType = { "popup_app_row" },
+            ) { app ->
+                NiagaraPopupAppRow(
+                    app = app,
+                    iconsReadyRevision = iconsReadyRevision,
+                    fontColor = fontColor,
+                    maxTextWidthPx = maxTextWidthPx,
+                    textMeasurer = textMeasurer,
+                    getCachedAppIcon = getCachedAppIcon,
+                    rowBoundsMap = rowBoundsMap,
+                    onLaunch = onLaunchApp,
+                    onLongClick = onLongClickApp,
+                )
             }
         }
     }
@@ -1606,6 +1758,7 @@ private fun TopLeftStatusCluster(
             cellularFlow = streams.cellular,
             isMobileDataActiveFlow = streams.isMobileDataActive,
             screenOnFlow = streams.isScreenOn,
+            isScrubbingFlow = streams.isScrubbing,
             paletteColors = paletteColors,
             fontOption = fontOption,
             fontColor = fontColor,
@@ -1689,6 +1842,7 @@ private fun CellularAndTrafficRow(
     cellularFlow: StateFlow<CellularIndicatorStatus>,
     isMobileDataActiveFlow: StateFlow<Boolean>,
     screenOnFlow: StateFlow<Boolean>,
+    isScrubbingFlow: StateFlow<Boolean>,
     paletteColors: IndicatorPaletteColors,
     fontOption: LauncherFontOption,
     fontColor: Color,
@@ -1718,6 +1872,7 @@ private fun CellularAndTrafficRow(
         MobileDataTrafficSlot(
             isActiveFlow = isMobileDataActiveFlow,
             screenOnFlow = screenOnFlow,
+            isScrubbingFlow = isScrubbingFlow,
             activeColor = paletteColors.high,
             disableAnimations = disableAnimations,
             tagPrefix = tagPrefix,
@@ -1738,14 +1893,16 @@ private fun CellularStatusPart(
 ) {
     val cellular by cellularFlow.collectAsStateWithLifecycle()
     val targetPercent = (cellular.bars.coerceIn(0, 4) * 25f)
-    val signalPercentState = if (disableAnimations) {
-        rememberUpdatedState(targetPercent)
-    } else {
-        animateFloatAsState(
-            targetValue = targetPercent,
-            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-            label = "cellular_signal_percent",
-        )
+    val signalAnim = remember { Animatable(targetPercent) }
+    LaunchedEffect(targetPercent, cellular.bars, disableAnimations) {
+        if (disableAnimations || cellular.bars <= 0) {
+            signalAnim.snapTo(targetPercent)
+        } else {
+            signalAnim.animateTo(
+                targetValue = targetPercent,
+                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+            )
+        }
     }
     val networkDisplay = cellular.networkType.ifEmpty { "—" }
     val baseTitle = MaterialTheme.typography.titleMedium
@@ -1763,7 +1920,7 @@ private fun CellularStatusPart(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CellularSignalBars(
-            signalPercentState = signalPercentState,
+            signalPercentState = signalAnim.asState(),
             paletteColors = paletteColors,
         )
         Spacer(modifier = Modifier.width(8.dp))
@@ -1786,6 +1943,7 @@ private fun CellularStatusPart(
 private fun MobileDataTrafficSlot(
     isActiveFlow: StateFlow<Boolean>,
     screenOnFlow: StateFlow<Boolean>,
+    isScrubbingFlow: StateFlow<Boolean>,
     activeColor: Color,
     disableAnimations: Boolean,
     tagPrefix: String,
@@ -1795,6 +1953,7 @@ private fun MobileDataTrafficSlot(
         isActive = isActive,
         activeColor = activeColor,
         screenOnFlow = screenOnFlow,
+        isScrubbingFlow = isScrubbingFlow,
         disableAnimations = disableAnimations,
         testTagName = "${tagPrefix}mobile_data_indicator",
     )
@@ -1810,15 +1969,18 @@ private fun WifiStatusRow(
     tagPrefix: String,
 ) {
     val wifi by wifiFlow.collectAsStateWithLifecycle()
-    val displayedWifiPercent = wifi.percent.coerceIn(0, 100)
-    val wifiPercentState = if (disableAnimations) {
-        rememberUpdatedState(displayedWifiPercent.toFloat())
-    } else {
-        animateFloatAsState(
-            targetValue = displayedWifiPercent.toFloat(),
-            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-            label = "wifi_strength_percent",
-        )
+    val displayedWifiPercent = if (wifi.isConnected) wifi.percent.coerceIn(0, 100) else 0
+    val wifiAnim = remember { Animatable(displayedWifiPercent.toFloat()) }
+    LaunchedEffect(displayedWifiPercent, wifi.isConnected, disableAnimations) {
+        val target = displayedWifiPercent.toFloat()
+        if (disableAnimations || !wifi.isConnected) {
+            wifiAnim.snapTo(target)
+        } else {
+            wifiAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+            )
+        }
     }
     val wifiDescription = stringResource(R.string.wifi_strength_description, displayedWifiPercent)
 
@@ -1837,7 +1999,7 @@ private fun WifiStatusRow(
         )
         Spacer(modifier = Modifier.width(8.dp))
         WifiStrengthBar(
-            percentState = wifiPercentState,
+            percentState = wifiAnim.asState(),
             paletteColors = paletteColors,
             modifier = Modifier
                 .weight(1f, fill = false)
@@ -1922,6 +2084,7 @@ internal fun MobileDataTrafficIndicator(
     activeColor: Color,
     modifier: Modifier = Modifier,
     screenOnFlow: StateFlow<Boolean>? = null,
+    isScrubbingFlow: StateFlow<Boolean>? = null,
     disableAnimations: Boolean = false,
     testTagName: String = "mobile_data_indicator",
 ) {
@@ -1932,7 +2095,13 @@ internal fun MobileDataTrafficIndicator(
     } else {
         remember { mutableStateOf(true) }
     }
+    val isScrubbing by if (isScrubbingFlow != null) {
+        isScrubbingFlow.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(false) }
+    }
     val shouldPulse = !disableAnimations &&
+        !isScrubbing &&
         isActive &&
         isScreenOn &&
         lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
@@ -2074,6 +2243,7 @@ internal fun WifiStrengthBar(
 private fun BatteryRingSlot(
     batteryFlow: StateFlow<BatteryIndicatorStatus>,
     screenOnFlow: StateFlow<Boolean>,
+    isScrubbingFlow: StateFlow<Boolean>,
     paletteColors: IndicatorPaletteColors,
     fontFamily: FontFamily,
     isMonospace: Boolean,
@@ -2091,6 +2261,7 @@ private fun BatteryRingSlot(
         isMonospace = isMonospace,
         fontColor = fontColor,
         screenOnFlow = screenOnFlow,
+        isScrubbingFlow = isScrubbingFlow,
         disableAnimations = disableAnimations,
         tagPrefix = tagPrefix,
         modifier = modifier,
@@ -2107,6 +2278,7 @@ internal fun BatteryRingIndicator(
     fontColor: Color,
     modifier: Modifier = Modifier,
     screenOnFlow: StateFlow<Boolean>? = null,
+    isScrubbingFlow: StateFlow<Boolean>? = null,
     disableAnimations: Boolean = false,
     tagPrefix: String = "",
 ) {
@@ -2123,7 +2295,7 @@ internal fun BatteryRingIndicator(
         )
     }
 
-    // Independent sine-eased alpha pulses while charging and screen is on; stop completely otherwise
+    // Independent sine-eased alpha pulses while charging and screen is on; stop completely otherwise or while scrubbing
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     val isScreenOn by if (screenOnFlow != null) {
@@ -2131,7 +2303,13 @@ internal fun BatteryRingIndicator(
     } else {
         remember { mutableStateOf(true) }
     }
+    val isScrubbing by if (isScrubbingFlow != null) {
+        isScrubbingFlow.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(false) }
+    }
     val shouldPulse = !disableAnimations &&
+        !isScrubbing &&
         isCharging &&
         isScreenOn &&
         lifecycleState.isAtLeast(Lifecycle.State.RESUMED)

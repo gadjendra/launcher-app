@@ -924,7 +924,7 @@ private fun LauncherHomeTemplateOverlay(
                     uiState = uiState,
                     activeStreams = effectiveStreams,
                     listState = listState,
-                    selectedBucket = null,
+                    selectedBucketState = remember { androidx.compose.runtime.mutableStateOf<Char?>(null) },
                     textMeasurer = textMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
                     systemBarsPadding = systemBarsPadding,

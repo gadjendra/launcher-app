@@ -2756,7 +2756,7 @@ class ExampleRobolectricTest {
                         uiState = uiState,
                         activeStreams = streams,
                         listState = listState,
-                        selectedBucket = null,
+                        selectedBucketState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Char?>(null) },
                         textMeasurer = measurer,
                         getCachedAppIcon = { null },
                         systemBarsPadding = systemBars,
@@ -3886,6 +3886,224 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(longHomeApp.componentKey, viewModel.uiState.value.selectedAppForMenu?.componentKey)
         composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
+    }
+
+    @Test
+    fun `wifiPercentFromRssi maps RSSI linearly between -100 and -50 dBm without 25 percent steps`() {
+        assertEquals(0, com.example.data.wifiPercentFromRssi(-127))
+        assertEquals(0, com.example.data.wifiPercentFromRssi(-105))
+        assertEquals(0, com.example.data.wifiPercentFromRssi(-100))
+        assertEquals(20, com.example.data.wifiPercentFromRssi(-90))
+        assertEquals(50, com.example.data.wifiPercentFromRssi(-75))
+        assertEquals(74, com.example.data.wifiPercentFromRssi(-63))
+        assertEquals(90, com.example.data.wifiPercentFromRssi(-55))
+        assertEquals(100, com.example.data.wifiPercentFromRssi(-50))
+        assertEquals(100, com.example.data.wifiPercentFromRssi(-35))
+    }
+
+    @Test
+    fun `DeviceStatusStreams pauses emissions while scrubbing and flushes latest updates on release`() {
+        val initial = sampleStatus().copy(wifiPercent = 40, batteryPercent = 50)
+        val streams = com.example.data.DeviceStatusStreams(initial = initial, initialIsScreenOn = true)
+        var endedCount = 0
+        streams.onScrubbingEnded = { endedCount += 1 }
+
+        streams.setScrubbing(true)
+        assertTrue(streams.isScrubbing.value)
+
+        // Updates during scrubbing are buffered rather than emitted immediately
+        streams.update(initial.copy(wifiPercent = 66, batteryPercent = 51))
+        streams.update(initial.copy(wifiPercent = 78, batteryPercent = 52))
+        streams.updateScreenOn(false)
+        assertEquals(40, streams.wifi.value.percent)
+        assertEquals(50, streams.battery.value.percent)
+        assertEquals(true, streams.isScreenOn.value)
+        assertEquals(0, endedCount)
+
+        // Release flushes latest buffered status & screenOn immediately and invokes callback
+        streams.setScrubbing(false)
+        assertEquals(false, streams.isScrubbing.value)
+        assertEquals(78, streams.wifi.value.percent)
+        assertEquals(52, streams.battery.value.percent)
+        assertEquals(false, streams.isScreenOn.value)
+        assertEquals(1, endedCount)
+    }
+
+    @Test
+    fun `SystemStatusMonitor polls every 500ms, handles instant Wi-Fi disconnect, and pauses during scrubbing`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.ACCESS_WIFI_STATE,
+            Manifest.permission.ACCESS_NETWORK_STATE,
+            Manifest.permission.CHANGE_WIFI_STATE,
+        )
+        val context: Context = app
+        val wifiManager = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        @Suppress("DEPRECATION")
+        wifiManager.setWifiEnabled(true)
+        assertTrue("Expected ShadowWifiManager.isWifiEnabled == true", wifiManager.isWifiEnabled)
+
+        @Suppress("DEPRECATION")
+        val wifiInfo = wifiManager.connectionInfo
+        val shadowWifiInfo = Shadows.shadowOf(wifiInfo)
+        shadowWifiInfo.setNetworkId(7)
+        shadowWifiInfo.setRssi(-75) // 50%
+
+        var rxBytes = 1_000L
+        var txBytes = 500L
+        var readCalls = 0
+        val monitor = SystemStatusMonitor(
+            context = context,
+            readMobileBytes = {
+                readCalls += 1
+                rxBytes to txBytes
+            },
+        )
+
+        monitor.start()
+        monitor.startTrafficPolling()
+        assertEquals(true, monitor.status.value.isWifiConnected)
+        assertEquals(50, monitor.status.value.wifiPercent)
+        assertEquals(50, monitor.streams.wifi.value.percent)
+        assertEquals(1, readCalls)
+
+        // RSSI change updates continuously on 500ms poll tick (every second tick samples mobile bytes)
+        shadowWifiInfo.setRssi(-63) // 74%
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(500L, TimeUnit.MILLISECONDS)
+        assertEquals(74, monitor.status.value.wifiPercent)
+        assertEquals(74, monitor.streams.wifi.value.percent)
+        assertEquals(1, readCalls)
+
+        // Next 500ms tick (1000ms total) samples mobile bytes too
+        rxBytes += 200L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(500L, TimeUnit.MILLISECONDS)
+        assertEquals(2, readCalls)
+        assertEquals(true, monitor.status.value.isMobileDataActive)
+
+        // While scrubbing is active, polling skips and stream emissions stay paused
+        monitor.streams.setScrubbing(true)
+        shadowWifiInfo.setRssi(-55) // 90%
+        rxBytes += 200L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_500L, TimeUnit.MILLISECONDS)
+        assertEquals(2, readCalls)
+        assertEquals(74, monitor.streams.wifi.value.percent)
+
+        // Ending scrubbing resumes polling and publishes latest Wi-Fi immediately
+        monitor.streams.setScrubbing(false)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(90, monitor.status.value.wifiPercent)
+        assertEquals(90, monitor.streams.wifi.value.percent)
+        assertEquals(3, readCalls)
+
+        // NETWORK_STATE_CHANGED_ACTION with DISCONNECTED resets Wi-Fi immediately even if networkId isn't -1 yet
+        @Suppress("DEPRECATION")
+        val disconnectedInfo = org.robolectric.shadows.ShadowNetworkInfo.newInstance(
+            android.net.NetworkInfo.DetailedState.DISCONNECTED,
+            android.net.ConnectivityManager.TYPE_WIFI,
+            0,
+            true,
+            false,
+        )
+        val netDisconnectIntent = Intent(WifiManager.NETWORK_STATE_CHANGED_ACTION).apply {
+            @Suppress("DEPRECATION")
+            putExtra(WifiManager.EXTRA_NETWORK_INFO, disconnectedInfo)
+        }
+        context.sendBroadcast(netDisconnectIntent)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(false, monitor.status.value.isWifiConnected)
+        assertEquals(0, monitor.status.value.wifiPercent)
+        assertEquals(false, monitor.streams.wifi.value.isConnected)
+
+        // Reconnect via RSSI broadcast, then WIFI_STATE_DISABLED disconnects immediately
+        context.sendBroadcast(
+            Intent(WifiManager.RSSI_CHANGED_ACTION).apply {
+                putExtra(WifiManager.EXTRA_NEW_RSSI, -50)
+            },
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(true, monitor.status.value.isWifiConnected)
+        assertEquals(100, monitor.status.value.wifiPercent)
+
+        context.sendBroadcast(
+            Intent(WifiManager.WIFI_STATE_CHANGED_ACTION).apply {
+                putExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_DISABLED)
+            },
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(false, monitor.status.value.isWifiConnected)
+        assertEquals(0, monitor.status.value.wifiPercent)
+
+        monitor.stop()
+    }
+
+    @Test
+    fun `alphabet rail scrubbing sets isScrubbing during drag, switches buckets smoothly, and flushes buffered status on release`() {
+        val apps = listOf(
+            InstalledApp("Алиса", "com.alice", "Main"),
+            InstalledApp("Браузер", "com.browser", "Main"),
+            InstalledApp("Заметки", "com.notes", "Main"),
+        )
+        val fakeRepo = FakeAppsRepository(
+            apps = apps,
+            initialHomeKeys = listOf("com.alice/Main"),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+        val streams = com.example.data.DeviceStatusStreams(
+            initial = sampleStatus().copy(wifiPercent = 50, isWifiConnected = true),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    statusStreams = streams,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("50%").assertIsDisplayed()
+
+        // Press down on the alphabet rail -> scrubbing begins immediately and pauses stream updates
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            down(Offset(centerX, centerY))
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected isScrubbing=true while finger is on alphabet rail", streams.isScrubbing.value)
+
+        // Incoming status update during scrub is deferred until finger lifts
+        streams.update(sampleStatus().copy(wifiPercent = 82, isWifiConnected = true))
+        composeRule.waitForIdle()
+        assertEquals(50, streams.wifi.value.percent)
+        composeRule.onNodeWithText("50%").assertIsDisplayed()
+
+        // Drag to bottom letter ('З') -> switches popup bucket cleanly
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            moveTo(Offset(centerX, bottom - 4f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("popup_app_com.notes").assertIsDisplayed()
+        composeRule.onNodeWithTag("niagara_active_badge").assertExists()
+
+        // Release finger -> scrubbing ends and buffered 82% Wi-Fi status flushes immediately
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(false, streams.isScrubbing.value)
+        assertEquals(82, streams.wifi.value.percent)
+        composeRule.onNodeWithText("82%").assertIsDisplayed()
     }
 
     private fun sampleStatus() = DeviceStatus(
