@@ -64,7 +64,7 @@ class AndroidAppsRepository(
     private val homeIconStyleKey = stringPreferencesKey("home_icon_style")
 
     // Bounded cache keyed by package name sized to exact display pixels (32dp) so icons are never decoded during scrolling
-    private val iconCache = LruCache<String, ImageBitmap>(256)
+    private val iconCache = LruCache<String, ImageBitmap>(320)
     private val iconSizePx: Int by lazy {
         val density = context.resources.displayMetrics.density
         (32f * density).roundToInt().coerceIn(32, 64)

@@ -79,10 +79,12 @@ class MainActivity : ComponentActivity() {
 
                 val lifecycleOwner = LocalLifecycleOwner.current
                 LaunchedEffect(lifecycleOwner) {
-                    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                         while (true) {
                             delay(WEATHER_REFRESH_INTERVAL_MS)
-                            viewModel.refreshWeatherIfStale()
+                            if (statusMonitor.isScreenInteractive()) {
+                                viewModel.refreshWeatherIfStale()
+                            }
                         }
                     }
                 }
@@ -170,7 +172,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshOnResume()
-        viewModel.refreshWeatherIfStale()
+        if (statusMonitor.isScreenInteractive()) {
+            viewModel.refreshWeatherIfStale()
+        }
         if (needsRefreshOnResume) {
             statusMonitor.refreshNow()
             needsRefreshOnResume = false

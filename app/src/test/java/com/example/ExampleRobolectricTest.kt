@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.net.wifi.WifiManager
 import android.os.Looper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
@@ -3436,6 +3437,126 @@ class ExampleRobolectricTest {
         assertEquals(1.0f, applied.scale, 0.001f)
         assertTrue("Expected hold-repeated negative X offset, got ${applied.offsetNormX}", applied.offsetNormX < -2f / 720f)
         assertEquals(1f / 1280f, applied.offsetNormY, 0.0005f)
+    }
+
+    @Test
+    fun `first single tap on alphabet rail selects letter immediately without touch slop and animates popup`() {
+        val apps = listOf(
+            InstalledApp("Алиса", "com.alice", "Main"),
+            InstalledApp("Браузер", "com.browser", "Main"),
+            InstalledApp("Заметки", "com.notes", "Main"),
+        )
+        val fakeRepo = FakeAppsRepository(
+            apps = apps,
+            initialHomeKeys = listOf("com.alice/Main"),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+
+        // First touch: pure DOWN (before UP, zero drag/slop) must open popup immediately
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+                down(Offset(centerX, bottom - 4f))
+            }
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("niagara_bucket_popup").assertExists()
+
+            composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+                up()
+            }
+            composeRule.mainClock.advanceTimeBy(250L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
+            composeRule.onNodeWithTag("popup_app_com.notes").assertIsDisplayed()
+            composeRule.onNodeWithTag("home_app_list").assertDoesNotExist()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun `SystemStatusMonitor pauses polling and screenOn stream on ACTION_SCREEN_OFF and handles RSSI broadcast safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var rxBytes = 100L
+        var txBytes = 100L
+        var readCalls = 0
+        val monitor = SystemStatusMonitor(
+            context = context,
+            readMobileBytes = {
+                readCalls += 1
+                rxBytes to txBytes
+            },
+        )
+
+        monitor.start()
+        monitor.startTrafficPolling()
+        assertEquals(true, monitor.streams.isScreenOn.value)
+        val initialCalls = readCalls
+        assertTrue(initialCalls >= 1)
+
+        // Broadcast Wi-Fi RSSI change with EXTRA_NEW_RSSI must execute cleanly without crashing
+        val rssiIntent = Intent(WifiManager.RSSI_CHANGED_ACTION).apply {
+            putExtra(WifiManager.EXTRA_NEW_RSSI, -55)
+        }
+        context.sendBroadcast(rssiIntent)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // Screen off stops polling immediately and sets isScreenOn = false
+        context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(false, monitor.streams.isScreenOn.value)
+        val callsAtScreenOff = readCalls
+        rxBytes += 5_000L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(3_000L, TimeUnit.MILLISECONDS)
+        assertEquals(callsAtScreenOff, readCalls)
+        assertEquals(false, monitor.status.value.isMobileDataActive)
+
+        // Screen on restores isScreenOn = true and resumes polling cleanly while still resumed
+        context.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(true, monitor.streams.isScreenOn.value)
+        assertTrue(readCalls > callsAtScreenOff)
+
+        monitor.stop()
+        monitor.stop() // Idempotent stop
+    }
+
+    @Test
+    fun `manifest includes connectivity and optional phone state permissions without FINE location`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val packageInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS,
+        )
+        val permissions = packageInfo.requestedPermissions?.toList().orEmpty()
+        assertTrue(Manifest.permission.ACCESS_NETWORK_STATE in permissions)
+        assertTrue(Manifest.permission.ACCESS_WIFI_STATE in permissions)
+        assertTrue(Manifest.permission.READ_PHONE_STATE in permissions)
+        assertTrue(Manifest.permission.ACCESS_FINE_LOCATION !in permissions)
     }
 
     private fun sampleStatus() = DeviceStatus(

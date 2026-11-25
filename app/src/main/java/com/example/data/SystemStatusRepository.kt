@@ -1,22 +1,31 @@
 package com.example.data
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.TrafficStats
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.telephony.PhoneStateListener
+import android.telephony.ServiceState
 import android.telephony.SignalStrength
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.core.content.ContextCompat
@@ -62,7 +71,10 @@ data class BatteryIndicatorStatus(
 )
 
 @Stable
-class DeviceStatusStreams(initial: DeviceStatus = DeviceStatus()) {
+class DeviceStatusStreams(
+    initial: DeviceStatus = DeviceStatus(),
+    initialIsScreenOn: Boolean = true,
+) {
     private val _clockText = MutableStateFlow(initial.timeText)
     val clockText: StateFlow<String> = _clockText.asStateFlow()
 
@@ -90,6 +102,9 @@ class DeviceStatusStreams(initial: DeviceStatus = DeviceStatus()) {
     )
     val battery: StateFlow<BatteryIndicatorStatus> = _battery.asStateFlow()
 
+    private val _isScreenOn = MutableStateFlow(initialIsScreenOn)
+    val isScreenOn: StateFlow<Boolean> = _isScreenOn.asStateFlow()
+
     fun update(status: DeviceStatus) {
         if (_clockText.value != status.timeText) _clockText.value = status.timeText
         if (_dateText.value != status.dateText) _dateText.value = status.dateText
@@ -103,6 +118,12 @@ class DeviceStatusStreams(initial: DeviceStatus = DeviceStatus()) {
         if (_wifi.value != nextWifi) _wifi.value = nextWifi
         val nextBattery = BatteryIndicatorStatus(percent = status.batteryPercent, isCharging = status.isBatteryCharging)
         if (_battery.value != nextBattery) _battery.value = nextBattery
+    }
+
+    fun updateScreenOn(screenOn: Boolean) {
+        if (_isScreenOn.value != screenOn) {
+            _isScreenOn.value = screenOn
+        }
     }
 }
 
@@ -120,22 +141,8 @@ class SystemStatusMonitor(
     private val monthShortFormat = SimpleDateFormat("MMM", ruLocale)
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val _status = MutableStateFlow(readInitialSnapshot())
-    val status: StateFlow<DeviceStatus> = _status.asStateFlow()
-    val streams: DeviceStatusStreams = DeviceStatusStreams(_status.value)
-
-    private var isStarted = false
-    private var isPollingTraffic = false
-    private var latestCellularBars = 0
-    private var lastMobileRxBytes: Long? = null
-    private var lastMobileTxBytes: Long? = null
-
-    private val trafficPollRunnable = object : Runnable {
-        override fun run() {
-            if (!isPollingTraffic) return
-            sampleMobileTrafficOnce()
-            mainHandler.postDelayed(this, 1_000L)
-        }
+    private val powerManager: PowerManager? by lazy {
+        appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
     }
 
     private val telephonyManager: TelephonyManager? by lazy {
@@ -150,6 +157,57 @@ class SystemStatusMonitor(
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     }
 
+    private val _status = MutableStateFlow(readInitialSnapshot())
+    val status: StateFlow<DeviceStatus> = _status.asStateFlow()
+    val streams: DeviceStatusStreams = DeviceStatusStreams(
+        initial = _status.value,
+        initialIsScreenOn = isScreenInteractive(),
+    )
+
+    private var isStarted = false
+    private var isPollingRequested = false
+    private var isPollingLoopRunning = false
+
+    @Volatile
+    private var latestCellularBars = 0
+
+    @Volatile
+    private var latestCallbackNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+
+    @Volatile
+    private var latestOverrideNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+
+    @Volatile
+    private var pendingWifiRssiHint: Int? = null
+
+    private var lastMobileRxBytes: Long? = null
+    private var lastMobileTxBytes: Long? = null
+
+    private var registeredDefaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var registeredWifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var registeredCellularNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var registeredTelephonyCallback: Any? = null
+    private var isPhoneStateListenerRegistered = false
+
+    private val connectivityRefreshRunnable = Runnable {
+        if (!isStarted) return@Runnable
+        val rssiHint = pendingWifiRssiHint
+        pendingWifiRssiHint = null
+        updateConnectivity(rssiOverride = rssiHint)
+    }
+
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            if (!isPollingRequested || !isScreenInteractive()) {
+                pausePollingLoop()
+                return
+            }
+            sampleMobileTrafficOnce()
+            updateConnectivity()
+            mainHandler.postDelayed(this, ACTIVE_POLL_INTERVAL_MS)
+        }
+    }
+
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -159,10 +217,39 @@ class SystemStatusMonitor(
 
                 Intent.ACTION_BATTERY_CHANGED -> updateBatteryFromIntent(intent)
 
-                WifiManager.RSSI_CHANGED_ACTION,
+                Intent.ACTION_SCREEN_ON -> {
+                    streams.updateScreenOn(true)
+                    if (isStarted) {
+                        refreshNow()
+                        if (isPollingRequested) {
+                            resumePollingLoop()
+                        }
+                    }
+                }
+
+                Intent.ACTION_SCREEN_OFF -> {
+                    streams.updateScreenOn(false)
+                    pausePollingLoop()
+                }
+
+                WifiManager.RSSI_CHANGED_ACTION -> {
+                    val newRssi = intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, Int.MIN_VALUE)
+                    val validRssi = newRssi.takeIf { it != Int.MIN_VALUE && it > -127 && it <= 0 }
+                    pendingWifiRssiHint = null
+                    updateConnectivity(rssiOverride = validRssi)
+                }
+
                 WifiManager.WIFI_STATE_CHANGED_ACTION,
-                WifiManager.NETWORK_STATE_CHANGED_ACTION,
-                ConnectivityManager.CONNECTIVITY_ACTION -> updateConnectivity()
+                WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                    pendingWifiRssiHint = null
+                    updateConnectivity()
+                }
+
+                @Suppress("DEPRECATION")
+                ConnectivityManager.CONNECTIVITY_ACTION -> {
+                    pendingWifiRssiHint = null
+                    updateConnectivity()
+                }
             }
         }
     }
@@ -172,16 +259,39 @@ class SystemStatusMonitor(
         override fun onSignalStrengthsChanged(signalStrength: SignalStrength?) {
             super.onSignalStrengthsChanged(signalStrength)
             latestCellularBars = extractSignalBars(signalStrength)
-            updateConnectivity()
+            scheduleConnectivityRefresh()
         }
 
         override fun onDataConnectionStateChanged(state: Int, networkType: Int) {
             super.onDataConnectionStateChanged(state, networkType)
-            updateConnectivity()
+            latestCallbackNetworkType = if (state == TelephonyManager.DATA_DISCONNECTED) {
+                TelephonyManager.NETWORK_TYPE_UNKNOWN
+            } else {
+                networkType
+            }
+            scheduleConnectivityRefresh()
+        }
+
+        override fun onServiceStateChanged(serviceState: ServiceState?) {
+            super.onServiceStateChanged(serviceState)
+            scheduleConnectivityRefresh()
         }
     }
 
+    fun isScreenInteractive(): Boolean {
+        val pm = powerManager ?: return true
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+                pm.isInteractive
+            } else {
+                @Suppress("DEPRECATION")
+                pm.isScreenOn
+            }
+        }.getOrDefault(true)
+    }
+
     fun start() {
+        streams.updateScreenOn(isScreenInteractive())
         if (isStarted) {
             refreshNow()
             return
@@ -193,54 +303,74 @@ class SystemStatusMonitor(
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction(WifiManager.RSSI_CHANGED_ACTION)
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
-            @Suppress("DEPRECATION")
-            addAction(ConnectivityManager.CONNECTIVITY_ACTION)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                @Suppress("DEPRECATION")
+                addAction(ConnectivityManager.CONNECTIVITY_ACTION)
+            }
         }
-        val stickyBattery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            appContext.registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            appContext.registerReceiver(systemReceiver, filter)
-        }
+        val stickyBattery = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                appContext.registerReceiver(systemReceiver, filter)
+            }
+        }.getOrNull()
         stickyBattery?.let { updateBatteryFromIntent(it) }
 
-        @Suppress("DEPRECATION")
-        runCatching {
-            telephonyManager?.listen(
-                phoneStateListener,
-                PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or
-                    PhoneStateListener.LISTEN_DATA_CONNECTION_STATE,
-            )
-        }
-
+        registerConnectivityCallbacks()
+        registerTelephonyListeners()
         refreshNow()
     }
 
     fun stop() {
         stopTrafficPolling()
+        mainHandler.removeCallbacks(connectivityRefreshRunnable)
+        pendingWifiRssiHint = null
         if (!isStarted) return
         isStarted = false
         runCatching { appContext.unregisterReceiver(systemReceiver) }
-        @Suppress("DEPRECATION")
-        runCatching { telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE) }
+        unregisterConnectivityCallbacks()
+        unregisterTelephonyListeners()
     }
 
     fun startTrafficPolling() {
-        if (isPollingTraffic) return
-        isPollingTraffic = true
-        lastMobileRxBytes = null
-        lastMobileTxBytes = null
-        sampleMobileTrafficOnce()
-        mainHandler.removeCallbacks(trafficPollRunnable)
-        mainHandler.postDelayed(trafficPollRunnable, 1_000L)
+        isPollingRequested = true
+        val screenInteractive = isScreenInteractive()
+        streams.updateScreenOn(screenInteractive)
+        if (!screenInteractive) {
+            pausePollingLoop()
+            return
+        }
+        resumePollingLoop()
     }
 
     fun stopTrafficPolling() {
-        isPollingTraffic = false
-        mainHandler.removeCallbacks(trafficPollRunnable)
+        isPollingRequested = false
+        pausePollingLoop()
+    }
+
+    private fun resumePollingLoop() {
+        if (isPollingLoopRunning) return
+        isPollingLoopRunning = true
+        lastMobileRxBytes = null
+        lastMobileTxBytes = null
+        sampleMobileTrafficOnce()
+        if (isStarted) {
+            updateConnectivity()
+        }
+        mainHandler.removeCallbacks(pollRunnable)
+        mainHandler.postDelayed(pollRunnable, ACTIVE_POLL_INTERVAL_MS)
+    }
+
+    private fun pausePollingLoop() {
+        isPollingLoopRunning = false
+        mainHandler.removeCallbacks(pollRunnable)
         lastMobileRxBytes = null
         lastMobileTxBytes = null
         if (_status.value.isMobileDataActive) {
@@ -269,15 +399,216 @@ class SystemStatusMonitor(
     }
 
     fun refreshNow() {
+        streams.updateScreenOn(isScreenInteractive())
         updateClockAndDate()
         updateConnectivity()
-        val batteryIntent = appContext.registerReceiver(
-            null,
-            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-        )
+        val batteryIntent = runCatching {
+            appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
         if (batteryIntent != null) {
             updateBatteryFromIntent(batteryIntent)
         }
+    }
+
+    private fun registerConnectivityCallbacks() {
+        val cm = connectivityManager ?: return
+        if (!hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val defaultCb = createConnectivityCallback()
+            val registered = runCatching {
+                cm.registerDefaultNetworkCallback(defaultCb)
+            }.isSuccess
+            if (registered) {
+                registeredDefaultNetworkCallback = defaultCb
+            }
+        }
+
+        val wifiRequest = runCatching {
+            NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+        }.getOrNull()
+        if (wifiRequest != null) {
+            val wifiCb = createConnectivityCallback()
+            val registered = runCatching {
+                cm.registerNetworkCallback(wifiRequest, wifiCb)
+            }.isSuccess
+            if (registered) {
+                registeredWifiNetworkCallback = wifiCb
+            }
+        }
+
+        val cellularRequest = runCatching {
+            NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                .build()
+        }.getOrNull()
+        if (cellularRequest != null) {
+            val cellCb = createConnectivityCallback()
+            val registered = runCatching {
+                cm.registerNetworkCallback(cellularRequest, cellCb)
+            }.isSuccess
+            if (registered) {
+                registeredCellularNetworkCallback = cellCb
+            }
+        }
+    }
+
+    private fun unregisterConnectivityCallbacks() {
+        val cm = connectivityManager ?: return
+        registeredDefaultNetworkCallback?.let { cb ->
+            runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+        registeredDefaultNetworkCallback = null
+
+        registeredWifiNetworkCallback?.let { cb ->
+            runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+        registeredWifiNetworkCallback = null
+
+        registeredCellularNetworkCallback?.let { cb ->
+            runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+        registeredCellularNetworkCallback = null
+    }
+
+    private fun createConnectivityCallback(): ConnectivityManager.NetworkCallback {
+        return object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scheduleConnectivityRefresh()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                var rssiHint: Int? = null
+                if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    rssiHint = extractWifiRssiFromCapabilities(networkCapabilities)
+                }
+                scheduleConnectivityRefresh(wifiRssiHint = rssiHint)
+            }
+
+            override fun onLost(network: Network) {
+                pendingWifiRssiHint = null
+                scheduleConnectivityRefresh()
+            }
+
+            override fun onUnavailable() {
+                pendingWifiRssiHint = null
+                scheduleConnectivityRefresh()
+            }
+        }
+    }
+
+    private fun extractWifiRssiFromCapabilities(capabilities: NetworkCapabilities): Int? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val infoRssi = runCatching {
+                (capabilities.transportInfo as? WifiInfo)?.rssi
+            }.getOrNull()
+            if (infoRssi != null && infoRssi > -127 && infoRssi <= 0) {
+                return infoRssi
+            }
+            val capRssi = runCatching { capabilities.signalStrength }.getOrNull()
+            if (capRssi != null && capRssi != Int.MIN_VALUE && capRssi > -127 && capRssi <= 0) {
+                return capRssi
+            }
+        }
+        return null
+    }
+
+    private fun registerTelephonyListeners() {
+        val tm = telephonyManager ?: return
+        val hasPhoneState = hasReadPhoneStateOrBasic()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val registeredFull = if (hasPhoneState) {
+                runCatching {
+                    val fullCb = TelephonyCallbackBridge.createFull(
+                        onSignalChanged = { signal ->
+                            latestCellularBars = extractSignalBars(signal)
+                            scheduleConnectivityRefresh()
+                        },
+                        onDataTypeChanged = { state, networkType ->
+                            latestCallbackNetworkType = if (state == TelephonyManager.DATA_DISCONNECTED) {
+                                TelephonyManager.NETWORK_TYPE_UNKNOWN
+                            } else {
+                                networkType
+                            }
+                            scheduleConnectivityRefresh()
+                        },
+                        onDisplayChanged = { networkType, overrideType ->
+                            latestCallbackNetworkType = networkType
+                            latestOverrideNetworkType = overrideType
+                            scheduleConnectivityRefresh()
+                        },
+                        onServiceChanged = {
+                            scheduleConnectivityRefresh()
+                        },
+                    )
+                    tm.registerTelephonyCallback(appContext.mainExecutor, fullCb)
+                    registeredTelephonyCallback = fullCb
+                }.isSuccess
+            } else {
+                false
+            }
+            if (!registeredFull) {
+                runCatching {
+                    val signalOnlyCb = TelephonyCallbackBridge.createSignalOnly(
+                        onSignalChanged = { signal ->
+                            latestCellularBars = extractSignalBars(signal)
+                            scheduleConnectivityRefresh()
+                        },
+                    )
+                    tm.registerTelephonyCallback(appContext.mainExecutor, signalOnlyCb)
+                    registeredTelephonyCallback = signalOnlyCb
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val desiredEvents = if (hasPhoneState || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or
+                    PhoneStateListener.LISTEN_DATA_CONNECTION_STATE or
+                    PhoneStateListener.LISTEN_SERVICE_STATE
+            } else {
+                PhoneStateListener.LISTEN_SIGNAL_STRENGTHS
+            }
+            @Suppress("DEPRECATION")
+            val registered = runCatching {
+                tm.listen(phoneStateListener, desiredEvents)
+            }.isSuccess
+            if (registered) {
+                isPhoneStateListenerRegistered = true
+            } else {
+                @Suppress("DEPRECATION")
+                val fallbackRegistered = runCatching {
+                    tm.listen(phoneStateListener, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
+                }.isSuccess
+                isPhoneStateListenerRegistered = fallbackRegistered
+            }
+        }
+    }
+
+    private fun unregisterTelephonyListeners() {
+        val tm = telephonyManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val cb = registeredTelephonyCallback
+            if (cb != null) {
+                runCatching { TelephonyCallbackBridge.unregister(tm, cb) }
+                registeredTelephonyCallback = null
+            }
+        }
+        if (isPhoneStateListenerRegistered) {
+            @Suppress("DEPRECATION")
+            runCatching { tm.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE) }
+            isPhoneStateListenerRegistered = false
+        }
+    }
+
+    private fun scheduleConnectivityRefresh(wifiRssiHint: Int? = null) {
+        if (!isStarted) return
+        if (wifiRssiHint != null) {
+            pendingWifiRssiHint = wifiRssiHint
+        }
+        mainHandler.removeCallbacks(connectivityRefreshRunnable)
+        mainHandler.post(connectivityRefreshRunnable)
     }
 
     private inline fun updateStatus(transform: (DeviceStatus) -> DeviceStatus) {
@@ -352,11 +683,11 @@ class SystemStatusMonitor(
         }
     }
 
-    private fun updateConnectivity() {
+    private fun updateConnectivity(rssiOverride: Int? = null) {
         val operator = readOperatorName()
         val networkType = readMobileNetworkType()
-        val (wifiConnected, wifiPct) = readWifiSignal()
-        val bars = latestCellularBars
+        val (wifiConnected, wifiPct) = readWifiSignal(rssiOverride = rssiOverride)
+        val bars = readCellularSignalBars()
 
         updateStatus { current ->
             if (
@@ -379,6 +710,18 @@ class SystemStatusMonitor(
         }
     }
 
+    private fun readCellularSignalBars(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val currentSignal = runCatching { telephonyManager?.signalStrength }.getOrNull()
+            if (currentSignal != null) {
+                val parsed = extractSignalBars(currentSignal)
+                latestCellularBars = parsed
+                return parsed
+            }
+        }
+        return latestCellularBars
+    }
+
     private fun readOperatorName(): String {
         val tm = telephonyManager ?: return ""
         val networkOp = runCatching { tm.networkOperatorName?.trim() }.getOrNull().orEmpty()
@@ -387,13 +730,14 @@ class SystemStatusMonitor(
     }
 
     private fun readMobileNetworkType(): String {
-        val tm = telephonyManager
-        val hasPhoneState = ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.READ_PHONE_STATE,
-        ) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val overrideLabel = mapOverrideNetworkType(latestOverrideNetworkType)
+            if (overrideLabel.isNotEmpty()) return overrideLabel
+        }
 
-        if (tm != null && (hasPhoneState || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)) {
+        val tm = telephonyManager
+        val canReadTelephonyType = hasReadPhoneStateOrBasic() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        if (tm != null && canReadTelephonyType) {
             val rawType = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     tm.dataNetworkType
@@ -407,15 +751,32 @@ class SystemStatusMonitor(
             if (mapped.isNotEmpty()) return mapped
         }
 
+        val callbackMapped = mapTelephonyType(latestCallbackNetworkType)
+        if (callbackMapped.isNotEmpty()) return callbackMapped
+
         val cm = connectivityManager ?: return ""
-        @Suppress("DEPRECATION")
-        val mobileInfo = runCatching {
-            cm.getNetworkInfo(ConnectivityManager.TYPE_MOBILE)
-        }.getOrNull()
-        if (mobileInfo != null) {
-            return mapTelephonyType(mobileInfo.subtype)
+        if (hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)) {
+            @Suppress("DEPRECATION")
+            val mobileInfo = runCatching {
+                cm.getNetworkInfo(ConnectivityManager.TYPE_MOBILE)
+            }.getOrNull()
+            if (mobileInfo != null && mobileInfo.isConnectedOrConnecting) {
+                val mapped = mapTelephonyType(mobileInfo.subtype)
+                if (mapped.isNotEmpty()) return mapped
+            }
         }
         return ""
+    }
+
+    private fun mapOverrideNetworkType(overrideType: Int): String {
+        return when (overrideType) {
+            3, // TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA
+            4, // OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE
+            5 -> "5G" // OVERRIDE_NETWORK_TYPE_NR_ADVANCED
+            2 -> "4G+" // OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO
+            1 -> "4G+" // OVERRIDE_NETWORK_TYPE_LTE_CA
+            else -> ""
+        }
     }
 
     private fun mapTelephonyType(type: Int): String {
@@ -457,36 +818,142 @@ class SystemStatusMonitor(
         }
     }
 
-    private fun readWifiSignal(): Pair<Boolean, Int> {
+    private fun readWifiSignal(rssiOverride: Int? = null): Pair<Boolean, Int> {
         val wm = wifiManager ?: return false to 0
         val isEnabled = runCatching { wm.isWifiEnabled }.getOrDefault(false)
         if (!isEnabled) return false to 0
 
         val cm = connectivityManager
-        val isConnectedOnWifi = if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val active = cm.activeNetwork
-            val caps = active?.let { cm.getNetworkCapabilities(it) }
-            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val hasNetworkState = hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)
+        val hasWifiState = hasPermission(Manifest.permission.ACCESS_WIFI_STATE)
+
+        val caps = if (hasNetworkState && cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val active = cm.activeNetwork
+                active?.let { cm.getNetworkCapabilities(it) }
+            }.getOrNull()
         } else {
+            null
+        }
+
+        val isConnectedOnWifi = if (caps != null) {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } else if (hasNetworkState && cm != null) {
             @Suppress("DEPRECATION")
-            cm?.getNetworkInfo(ConnectivityManager.TYPE_WIFI)?.isConnected == true
+            runCatching {
+                cm.getNetworkInfo(ConnectivityManager.TYPE_WIFI)?.isConnected == true
+            }.getOrDefault(false)
+        } else {
+            false
         }
 
         @Suppress("DEPRECATION")
-        val wifiInfo = runCatching { wm.connectionInfo }.getOrNull() ?: return false to 0
-        val rssi = wifiInfo.rssi
+        val wifiInfo = if (hasWifiState) {
+            runCatching { wm.connectionInfo }.getOrNull()
+        } else {
+            null
+        }
+        val infoRssi = wifiInfo?.rssi
+        val rssi = rssiOverride
+            ?: infoRssi
+            ?: caps?.let { extractWifiRssiFromCapabilities(it) }
+            ?: Int.MIN_VALUE
+
         @Suppress("DEPRECATION")
-        val hasNetwork = isConnectedOnWifi || wifiInfo.networkId != -1
+        val hasNetwork = isConnectedOnWifi || (wifiInfo != null && wifiInfo.networkId != -1)
         if (!hasNetwork || rssi <= -127) return false to 0
 
-        val percent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val maxLevel = wm.maxSignalLevel.coerceAtLeast(1)
-            val level = wm.calculateSignalLevel(rssi).coerceIn(0, maxLevel)
-            ((level * 100f) / maxLevel).roundToInt().coerceIn(0, 100)
-        } else {
-            @Suppress("DEPRECATION")
-            WifiManager.calculateSignalLevel(rssi, 101).coerceIn(0, 100)
-        }
+        val percent = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val maxLevel = wm.maxSignalLevel.coerceAtLeast(1)
+                val level = wm.calculateSignalLevel(rssi).coerceIn(0, maxLevel)
+                ((level * 100f) / maxLevel).roundToInt().coerceIn(0, 100)
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.calculateSignalLevel(rssi, 101).coerceIn(0, 100)
+            }
+        }.getOrDefault(0)
         return true to percent
+    }
+
+    private fun hasReadPhoneStateOrBasic(): Boolean {
+        if (hasPermission(Manifest.permission.READ_PHONE_STATE)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return hasPermission("android.permission.READ_BASIC_PHONE_STATE")
+        }
+        return false
+    }
+
+    private fun hasPermission(permission: String): Boolean {
+        return runCatching {
+            ContextCompat.checkSelfPermission(appContext, permission) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private object TelephonyCallbackBridge {
+        fun createFull(
+            onSignalChanged: (SignalStrength) -> Unit,
+            onDataTypeChanged: (Int, Int) -> Unit,
+            onDisplayChanged: (Int, Int) -> Unit,
+            onServiceChanged: () -> Unit,
+        ): TelephonyCallback = FullCallback(
+            onSignalChanged = onSignalChanged,
+            onDataTypeChanged = onDataTypeChanged,
+            onDisplayChanged = onDisplayChanged,
+            onServiceChanged = onServiceChanged,
+        )
+
+        fun createSignalOnly(
+            onSignalChanged: (SignalStrength) -> Unit,
+        ): TelephonyCallback = SignalOnlyCallback(onSignalChanged = onSignalChanged)
+
+        fun unregister(tm: TelephonyManager, callback: Any) {
+            (callback as? TelephonyCallback)?.let { tm.unregisterTelephonyCallback(it) }
+        }
+
+        @SuppressLint("MissingPermission")
+        private class FullCallback(
+            private val onSignalChanged: (SignalStrength) -> Unit,
+            private val onDataTypeChanged: (Int, Int) -> Unit,
+            private val onDisplayChanged: (Int, Int) -> Unit,
+            private val onServiceChanged: () -> Unit,
+        ) : TelephonyCallback(),
+            TelephonyCallback.SignalStrengthsListener,
+            TelephonyCallback.DataConnectionStateListener,
+            TelephonyCallback.DisplayInfoListener,
+            TelephonyCallback.ServiceStateListener {
+
+            override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
+                onSignalChanged(signalStrength)
+            }
+
+            override fun onDataConnectionStateChanged(state: Int, networkType: Int) {
+                onDataTypeChanged(state, networkType)
+            }
+
+            override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
+                onDisplayChanged(
+                    telephonyDisplayInfo.networkType,
+                    telephonyDisplayInfo.overrideNetworkType,
+                )
+            }
+
+            override fun onServiceStateChanged(serviceState: ServiceState) {
+                onServiceChanged()
+            }
+        }
+
+        private class SignalOnlyCallback(
+            private val onSignalChanged: (SignalStrength) -> Unit,
+        ) : TelephonyCallback(), TelephonyCallback.SignalStrengthsListener {
+            override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
+                onSignalChanged(signalStrength)
+            }
+        }
+    }
+
+    private companion object {
+        const val ACTIVE_POLL_INTERVAL_MS = 1_000L
     }
 }

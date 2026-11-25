@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -310,20 +311,26 @@ class LauncherViewModel(
                 rawApps.value = apps
             }
             isLoading.value = false
-            val homeKeys = uiState.value.homeApps.mapTo(HashSet()) { it.componentKey }
-            val prioritizedApps = if (homeKeys.isNotEmpty()) {
-                val homeFirst = ArrayList<InstalledApp>(apps.size)
+            val homeKeys = uiState.value.homeApps
+                .takeIf { it.isNotEmpty() }
+                ?.mapTo(HashSet(MAX_HOME_APPS)) { it.componentKey }
+                ?: runCatching { repository.homeAppKeys.first().toHashSet() }.getOrDefault(emptySet())
+            if (homeKeys.isNotEmpty()) {
+                val homeFirst = ArrayList<InstalledApp>(homeKeys.size)
                 val rest = ArrayList<InstalledApp>(apps.size)
                 for (app in apps) {
                     if (app.componentKey in homeKeys) homeFirst.add(app) else rest.add(app)
                 }
-                homeFirst.addAll(rest)
-                homeFirst
+                if (homeFirst.isNotEmpty() && repository.preloadAppIconsChanged(homeFirst)) {
+                    iconsReadyRevision.value += 1
+                }
+                if (rest.isNotEmpty() && repository.preloadAppIconsChanged(rest)) {
+                    iconsReadyRevision.value += 1
+                }
             } else {
-                apps
-            }
-            if (repository.preloadAppIconsChanged(prioritizedApps)) {
-                iconsReadyRevision.value += 1
+                if (repository.preloadAppIconsChanged(apps)) {
+                    iconsReadyRevision.value += 1
+                }
             }
         }
     }
