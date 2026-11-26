@@ -11,8 +11,11 @@ import android.os.Looper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -421,7 +424,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("88%").assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("88%").assertIsDisplayed()
         composeRule.onNodeWithText("92%").assertIsDisplayed()
         composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true)
             .assertContentDescriptionEquals("Мобильный интернет: простой")
@@ -2326,6 +2329,139 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, viewModel.uiState.value.indicatorColorSettings.selectedPreset)
         composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun `BatteryIndicatorStyle persistence, litStepCount math, and fromId fallback work correctly`(): Unit = runBlocking {
+        assertEquals(12, com.example.data.BatteryIndicatorStyle.entries.size)
+        assertEquals(com.example.data.BatteryIndicatorStyle.RING, com.example.data.BatteryIndicatorStyle.fromId(null))
+        assertEquals(com.example.data.BatteryIndicatorStyle.RING, com.example.data.BatteryIndicatorStyle.fromId("unknown"))
+
+        assertEquals(0, com.example.ui.litStepCount(0f, 20))
+        assertEquals(14, com.example.ui.litStepCount(72f, 20))
+        assertEquals(20, com.example.ui.litStepCount(100f, 20))
+        assertEquals(7, com.example.ui.litStepCount(72f, 10))
+        assertEquals(8, com.example.ui.litStepCount(72f, 12))
+        assertEquals(12, com.example.ui.litStepCount(100f, 12))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = com.example.data.DefaultIndicatorColorRepository(context)
+        assertEquals(com.example.data.BatteryIndicatorStyle.RING, repo1.settings.first().batteryStyle)
+
+        com.example.data.BatteryIndicatorStyle.entries.forEach { style ->
+            repo1.selectBatteryStyle(style)
+            val repo2 = com.example.data.DefaultIndicatorColorRepository(context)
+            assertEquals(style, repo2.settings.first().batteryStyle)
+        }
+        Unit
+    }
+
+    @Test
+    fun `Indicator Colors dialog lets user pick any of 12 battery styles and preview level temporarily without changing real battery`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        val realStatus = sampleStatus().copy(
+            batteryPercent = 72,
+            isBatteryCharging = true,
+            isMobileDataActive = true,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = realStatus,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
+                    onResetIndicatorColors = viewModel::onResetIndicatorColors,
+                    onSelectBatteryStyle = viewModel::onSelectBatteryStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default style is RING and home screen shows real 72%
+        assertEquals(com.example.data.BatteryIndicatorStyle.RING, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("72%")
+        composeRule.onNodeWithTag("battery_charging_bolt").assertIsDisplayed()
+
+        // Long press battery indicator opens dialog with "Стиль индикатора заряда"
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("battery_style_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("72%")
+
+        // Preview level slider temporarily overrides both dialog preview and live home indicator without modifying realStatus
+        composeRule.onNodeWithTag("battery_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(18f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").assertTextEquals("18%")
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("18%")
+        assertEquals(72, realStatus.batteryPercent)
+
+        // All 12 style tiles exist in the grid and selecting persists immediately
+        com.example.data.BatteryIndicatorStyle.entries.forEach { style ->
+            composeRule.onNodeWithTag("battery_style_${style.id}").performScrollTo().assertIsDisplayed()
+        }
+        composeRule.onNodeWithTag("battery_style_rays_20").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.BatteryIndicatorStyle.RAYS_20, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+
+        composeRule.onNodeWithTag("battery_style_honeycomb_12").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.BatteryIndicatorStyle.HONEYCOMB_12, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+
+        // Closing dialog restores real battery percentage on home screen while keeping selected style
+        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("indicator_colors_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("72%")
+        assertEquals(com.example.data.BatteryIndicatorStyle.HONEYCOMB_12, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+    }
+
+    @Test
+    fun `all 12 battery indicator styles render within fixed slot with charging bolt and percentage`() {
+        var activeStyle by mutableStateOf(com.example.data.BatteryIndicatorStyle.RING)
+        composeRule.setContent {
+            VoidHomeTheme {
+                com.example.ui.BatteryStyledIndicator(
+                    style = activeStyle,
+                    percent = 72,
+                    isCharging = true,
+                    paletteColors = com.example.data.IndicatorPalettePreset.CLASSIC.colors,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
+                    isMonospace = false,
+                    fontColor = PureWhite,
+                    disableAnimations = true,
+                    modifier = androidx.compose.ui.Modifier.testTag("battery_ring"),
+                )
+            }
+        }
+
+        com.example.data.BatteryIndicatorStyle.entries.forEach { style ->
+            composeRule.runOnIdle { activeStyle = style }
+            composeRule.waitForIdle()
+            val bounds = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
+            assertTrue("Style ${style.id} width should match 96dp slot", bounds.width > 0f && kotlin.math.abs(bounds.width - bounds.height) < 2f)
+            composeRule.onNodeWithTag("battery_percent_text").assertIsDisplayed().assertTextEquals("72%")
+            composeRule.onNodeWithTag("battery_charging_bolt").assertIsDisplayed()
+        }
     }
 
     @Test
@@ -4376,6 +4512,10 @@ class ExampleRobolectricTest {
 
         override suspend fun resetToClassic() {
             state.value = state.value.copy(selectedPreset = com.example.data.IndicatorPalettePreset.CLASSIC)
+        }
+
+        override suspend fun selectBatteryStyle(style: com.example.data.BatteryIndicatorStyle) {
+            state.value = state.value.copy(batteryStyle = style)
         }
     }
 

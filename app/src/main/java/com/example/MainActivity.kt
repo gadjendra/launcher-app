@@ -142,6 +142,7 @@ class MainActivity : ComponentActivity() {
                     onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
                     onUpdateCustomIndicatorColorsChange = viewModel::onUpdateCustomIndicatorColorsChange,
                     onResetIndicatorColors = viewModel::onResetIndicatorColors,
+                    onSelectBatteryStyle = viewModel::onSelectBatteryStyle,
                     onSelectFont = viewModel::onSelectFont,
                     onUpdateFontColor = viewModel::onUpdateFontColor,
                     onUpdateFontColorChange = viewModel::onUpdateFontColorChange,

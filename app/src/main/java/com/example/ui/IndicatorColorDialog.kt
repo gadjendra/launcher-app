@@ -50,15 +50,19 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.BatteryIndicatorStyle
 import com.example.data.IndicatorColorSettings
 import com.example.data.IndicatorPaletteColors
 import com.example.data.IndicatorPalettePreset
 import com.example.data.indicatorColorForPercent
+import kotlin.math.roundToInt
 import com.example.ui.theme.BatteryHighGreen
 import com.example.ui.theme.BatteryLowRed
 import com.example.ui.theme.BatteryMediumYellow
@@ -94,13 +98,21 @@ private val CustomSwatchesRow2 = listOf(
 @Composable
 internal fun IndicatorColorsDialog(
     settings: IndicatorColorSettings,
+    realBatteryPercent: Int = 100,
+    previewPercentOverride: Int? = null,
+    onPreviewPercentChange: (Int?) -> Unit = {},
+    fontFamily: FontFamily = FontFamily.Default,
+    isMonospace: Boolean = false,
+    fontColor: Color = PureWhite,
     onSelectPreset: (IndicatorPalettePreset) -> Unit,
     onUpdateCustomColors: (IndicatorPaletteColors, Boolean) -> Unit,
     onResetToClassic: () -> Unit,
+    onSelectBatteryStyle: (BatteryIndicatorStyle) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var editingSlot by remember { mutableIntStateOf(0) } // 0 = high, 1 = medium, 2 = low
     val activeColors = settings.activeColors
+    val effectivePreviewPercent = (previewPercentOverride ?: realBatteryPercent).coerceIn(0, 100)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -111,10 +123,10 @@ internal fun IndicatorColorsDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .widthIn(max = 440.dp)
+                .heightIn(max = 680.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianSurface)
                 .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 16.dp)
                 .testTag("indicator_colors_dialog"),
         ) {
@@ -147,78 +159,266 @@ internal fun IndicatorColorsDialog(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            IndicatorPalettePreviewCard(
-                palette = activeColors,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("indicator_preview_card"),
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            IndicatorPalettePreset.entries.forEach { preset ->
-                val isSelected = settings.selectedPreset == preset
-                val displayColors = if (preset == IndicatorPalettePreset.CUSTOM) {
-                    settings.customColors
-                } else {
-                    preset.colors
-                }
-                PalettePresetRow(
-                    title = presetTitle(preset),
-                    colors = displayColors,
-                    selected = isSelected,
-                    onClick = { onSelectPreset(preset) },
-                    testTag = "indicator_palette_${preset.id}",
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-
-            if (settings.selectedPreset == IndicatorPalettePreset.CUSTOM) {
-                Spacer(modifier = Modifier.height(4.dp))
-                CustomIndicatorColorsEditor(
-                    colors = settings.customColors,
-                    editingSlot = editingSlot,
-                    onSelectSlot = { editingSlot = it },
-                    onColorPicked = { pickedColor, persistNow ->
-                        val updated = when (editingSlot) {
-                            0 -> settings.customColors.copy(high = pickedColor)
-                            1 -> settings.customColors.copy(medium = pickedColor)
-                            else -> settings.customColors.copy(low = pickedColor)
-                        }
-                        onUpdateCustomColors(updated, persistNow)
-                    },
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-            } else {
-                Spacer(modifier = Modifier.height(4.dp))
-            }
-
-            val canReset = settings.selectedPreset != IndicatorPalettePreset.CLASSIC
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ObsidianSurface)
-                    .border(
-                        width = 1.dp,
-                        color = if (canReset) HairlineBorder else HairlineBorder.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    .clickable(enabled = canReset, onClick = onResetToClassic)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .testTag("indicator_reset_button"),
-                contentAlignment = Alignment.Center,
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
             ) {
-                Text(
-                    text = stringResource(R.string.indicator_colors_reset),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (canReset) SoftWhite else MutedSilver.copy(alpha = 0.45f),
-                    textAlign = TextAlign.Center,
+                IndicatorPalettePreviewCard(
+                    palette = activeColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("indicator_preview_card"),
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                IndicatorPalettePreset.entries.forEach { preset ->
+                    val isSelected = settings.selectedPreset == preset
+                    val displayColors = if (preset == IndicatorPalettePreset.CUSTOM) {
+                        settings.customColors
+                    } else {
+                        preset.colors
+                    }
+                    PalettePresetRow(
+                        title = presetTitle(preset),
+                        colors = displayColors,
+                        selected = isSelected,
+                        onClick = { onSelectPreset(preset) },
+                        testTag = "indicator_palette_${preset.id}",
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+
+                if (settings.selectedPreset == IndicatorPalettePreset.CUSTOM) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    CustomIndicatorColorsEditor(
+                        colors = settings.customColors,
+                        editingSlot = editingSlot,
+                        onSelectSlot = { editingSlot = it },
+                        onColorPicked = { pickedColor, persistNow ->
+                            val updated = when (editingSlot) {
+                                0 -> settings.customColors.copy(high = pickedColor)
+                                1 -> settings.customColors.copy(medium = pickedColor)
+                                else -> settings.customColors.copy(low = pickedColor)
+                            }
+                            onUpdateCustomColors(updated, persistNow)
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                } else {
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                val canReset = settings.selectedPreset != IndicatorPalettePreset.CLASSIC
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianSurface)
+                        .border(
+                            width = 1.dp,
+                            color = if (canReset) HairlineBorder else HairlineBorder.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .clickable(enabled = canReset, onClick = onResetToClassic)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("indicator_reset_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.indicator_colors_reset),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (canReset) SoftWhite else MutedSilver.copy(alpha = 0.45f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                BatteryStyleSelectionSection(
+                    selectedStyle = settings.batteryStyle,
+                    previewPercent = effectivePreviewPercent,
+                    palette = activeColors,
+                    fontFamily = fontFamily,
+                    isMonospace = isMonospace,
+                    fontColor = fontColor,
+                    onPreviewPercentChange = onPreviewPercentChange,
+                    onSelectStyle = onSelectBatteryStyle,
                 )
             }
         }
     }
+}
+
+@Composable
+private fun BatteryStyleSelectionSection(
+    selectedStyle: BatteryIndicatorStyle,
+    previewPercent: Int,
+    palette: IndicatorPaletteColors,
+    fontFamily: FontFamily,
+    isMonospace: Boolean,
+    fontColor: Color,
+    onPreviewPercentChange: (Int?) -> Unit,
+    onSelectStyle: (BatteryIndicatorStyle) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(VoidBlack)
+            .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+            .testTag("battery_style_section"),
+    ) {
+        Text(
+            text = stringResource(R.string.battery_style_section_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = PureWhite,
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val previewLabel = stringResource(R.string.battery_preview_level_label)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = previewLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftWhite,
+            )
+            Text(
+                text = "$previewPercent%",
+                style = MaterialTheme.typography.labelMedium,
+                color = PureWhite,
+                modifier = Modifier.testTag("battery_preview_level_value"),
+            )
+        }
+        AppTouchSlider(
+            value = previewPercent.toFloat(),
+            valueRange = 0f..100f,
+            contentDescription = previewLabel,
+            thumbColor = indicatorColorForPercent(previewPercent, palette),
+            onValueChange = { raw ->
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+            },
+            onValueChangeFinished = { raw ->
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+            },
+            modifier = Modifier.testTag("battery_preview_level_slider"),
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val rows = remember { BatteryIndicatorStyle.entries.chunked(3) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("battery_style_grid"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            rows.forEach { rowStyles ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowStyles.forEach { style ->
+                        val isSelected = selectedStyle == style
+                        BatteryStyleGridTile(
+                            style = style,
+                            title = batteryStyleTitle(style),
+                            previewPercent = previewPercent,
+                            palette = palette,
+                            fontFamily = fontFamily,
+                            isMonospace = isMonospace,
+                            fontColor = fontColor,
+                            selected = isSelected,
+                            onClick = { onSelectStyle(style) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat((3 - rowStyles.size).coerceAtLeast(0)) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryStyleGridTile(
+    style: BatteryIndicatorStyle,
+    title: String,
+    previewPercent: Int,
+    palette: IndicatorPaletteColors,
+    fontFamily: FontFamily,
+    isMonospace: Boolean,
+    fontColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .defaultMinSize(minHeight = 76.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) ObsidianSurfaceVariant else ObsidianSurface)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) PureWhite.copy(alpha = 0.72f) else HairlineBorder,
+                shape = RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .testTag("battery_style_${style.id}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        BatteryStyledIndicator(
+            style = style,
+            percent = previewPercent,
+            isCharging = false,
+            paletteColors = palette,
+            fontFamily = fontFamily,
+            isMonospace = isMonospace,
+            fontColor = fontColor,
+            disableAnimations = true,
+            isPreview = true,
+            modifier = Modifier.size(48.dp),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) PureWhite else SoftWhite,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun batteryStyleTitle(style: BatteryIndicatorStyle): String = when (style) {
+    BatteryIndicatorStyle.RING -> stringResource(R.string.battery_style_ring)
+    BatteryIndicatorStyle.LIQUID_LEVEL -> stringResource(R.string.battery_style_liquid_level)
+    BatteryIndicatorStyle.ARC_270 -> stringResource(R.string.battery_style_arc_270)
+    BatteryIndicatorStyle.SEMICIRCLE -> stringResource(R.string.battery_style_semicircle)
+    BatteryIndicatorStyle.HORIZONTAL_BAR -> stringResource(R.string.battery_style_horizontal_bar)
+    BatteryIndicatorStyle.SEGMENTS_10 -> stringResource(R.string.battery_style_segments_10)
+    BatteryIndicatorStyle.VERTICAL_BAR -> stringResource(R.string.battery_style_vertical_bar)
+    BatteryIndicatorStyle.BATTERY_ICON -> stringResource(R.string.battery_style_battery_icon)
+    BatteryIndicatorStyle.DOTS_10 -> stringResource(R.string.battery_style_dots_10)
+    BatteryIndicatorStyle.DIGITS -> stringResource(R.string.battery_style_digits)
+    BatteryIndicatorStyle.RAYS_20 -> stringResource(R.string.battery_style_rays_20)
+    BatteryIndicatorStyle.HONEYCOMB_12 -> stringResource(R.string.battery_style_honeycomb_12)
 }
 
 @Composable

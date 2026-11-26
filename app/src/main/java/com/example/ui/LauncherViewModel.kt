@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppsRepository
+import com.example.data.BatteryIndicatorStyle
 import com.example.data.CitySearchResult
 import com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP
 import com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP
@@ -679,6 +680,12 @@ class LauncherViewModel(
         liveCustomIndicatorColors.value = null
         viewModelScope.launch {
             indicatorColorRepository.resetToClassic()
+        }
+    }
+
+    fun onSelectBatteryStyle(style: BatteryIndicatorStyle) {
+        viewModelScope.launch {
+            indicatorColorRepository.selectBatteryStyle(style)
         }
     }
 

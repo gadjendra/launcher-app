@@ -152,6 +152,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.AutoLocationStatus
+import com.example.data.BatteryIndicatorStyle
 import com.example.data.BatteryIndicatorStatus
 import com.example.data.CellularIndicatorStatus
 import com.example.data.CitySearchResult
@@ -237,6 +238,7 @@ fun LauncherScreen(
     onUpdateCustomIndicatorColors: (IndicatorPaletteColors) -> Unit = {},
     onUpdateCustomIndicatorColorsChange: ((IndicatorPaletteColors, Boolean) -> Unit)? = null,
     onResetIndicatorColors: () -> Unit = {},
+    onSelectBatteryStyle: (BatteryIndicatorStyle) -> Unit = {},
     onSelectFont: (LauncherFontOption) -> Unit = {},
     onUpdateFontColor: (Color) -> Unit = {},
     onUpdateFontColorChange: ((Color, Boolean) -> Unit)? = null,
@@ -259,6 +261,7 @@ fun LauncherScreen(
     var isIconStyleDialogOpen by remember { mutableStateOf(false) }
     var isWallpaperDialogOpen by remember { mutableStateOf(false) }
     var isIndicatorColorsDialogOpen by remember { mutableStateOf(false) }
+    val batteryPreviewPercentState = remember { mutableStateOf<Int?>(null) }
     var isFontDialogOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(resetOverlaySignal) {
@@ -266,6 +269,7 @@ fun LauncherScreen(
             selectedBucketState.value = null
             isIconStyleDialogOpen = false
             isIndicatorColorsDialogOpen = false
+            batteryPreviewPercentState.value = null
             isFontDialogOpen = false
             onCancelWallpaperCrop()
             if (isWallpaperDialogOpen) {
@@ -292,7 +296,10 @@ fun LauncherScreen(
     ) {
         when {
             isFontDialogOpen -> isFontDialogOpen = false
-            isIndicatorColorsDialogOpen -> isIndicatorColorsDialogOpen = false
+            isIndicatorColorsDialogOpen -> {
+                isIndicatorColorsDialogOpen = false
+                batteryPreviewPercentState.value = null
+            }
             isWallpaperDialogOpen -> {
                 isWallpaperDialogOpen = false
                 onClearWallpaperError()
@@ -428,6 +435,7 @@ fun LauncherScreen(
                     activeStreams = activeStreams,
                     listState = listState,
                     selectedBucketState = selectedBucketState,
+                    batteryPreviewPercentState = batteryPreviewPercentState,
                     textMeasurer = sharedTextMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
                     systemBarsPadding = capturedSystemBarsPadding,
@@ -539,15 +547,26 @@ fun LauncherScreen(
     }
 
     if (isIndicatorColorsDialogOpen) {
+        val realBattery by activeStreams.battery.collectAsStateWithLifecycle()
         IndicatorColorsDialog(
             settings = uiState.indicatorColorSettings,
+            realBatteryPercent = realBattery.percent,
+            previewPercentOverride = batteryPreviewPercentState.value,
+            onPreviewPercentChange = { batteryPreviewPercentState.value = it },
+            fontFamily = fontOption.fontFamily,
+            isMonospace = fontOption.isMonospace,
+            fontColor = fontColor,
             onSelectPreset = onSelectIndicatorPreset,
             onUpdateCustomColors = { colors, persistNow ->
                 onUpdateCustomIndicatorColorsChange?.invoke(colors, persistNow)
                     ?: onUpdateCustomIndicatorColors(colors)
             },
             onResetToClassic = onResetIndicatorColors,
-            onDismiss = { isIndicatorColorsDialogOpen = false },
+            onSelectBatteryStyle = onSelectBatteryStyle,
+            onDismiss = {
+                isIndicatorColorsDialogOpen = false
+                batteryPreviewPercentState.value = null
+            },
         )
     }
 
@@ -590,6 +609,7 @@ internal fun LauncherHomeContent(
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
     systemBarsPadding: PaddingValues,
     isTemplatePreview: Boolean,
+    batteryPreviewPercentState: State<Int?> = remember { mutableStateOf(null) },
     onAppClick: (InstalledApp) -> Unit = {},
     onAppLongClick: (InstalledApp) -> Unit = {},
     onBucketSelected: (Char) -> Unit = {},
@@ -663,6 +683,8 @@ internal fun LauncherHomeContent(
                 batteryFlow = activeStreams.battery,
                 screenOnFlow = activeStreams.isScreenOn,
                 isScrubbingFlow = activeStreams.isScrubbing,
+                batteryStyle = uiState.indicatorColorSettings.batteryStyle,
+                previewPercentState = batteryPreviewPercentState,
                 paletteColors = indicatorColors,
                 fontFamily = fontFamily,
                 isMonospace = fontOption.isMonospace,
@@ -2244,6 +2266,8 @@ private fun BatteryRingSlot(
     batteryFlow: StateFlow<BatteryIndicatorStatus>,
     screenOnFlow: StateFlow<Boolean>,
     isScrubbingFlow: StateFlow<Boolean>,
+    batteryStyle: BatteryIndicatorStyle,
+    previewPercentState: State<Int?>,
     paletteColors: IndicatorPaletteColors,
     fontFamily: FontFamily,
     isMonospace: Boolean,
@@ -2253,8 +2277,14 @@ private fun BatteryRingSlot(
     modifier: Modifier = Modifier,
 ) {
     val battery by batteryFlow.collectAsStateWithLifecycle()
-    BatteryRingIndicator(
-        percent = battery.percent,
+    val effectivePercent = if (disableAnimations) {
+        battery.percent
+    } else {
+        previewPercentState.value ?: battery.percent
+    }
+    BatteryStyledIndicator(
+        style = batteryStyle,
+        percent = effectivePercent,
         isCharging = battery.isCharging,
         paletteColors = paletteColors,
         fontFamily = fontFamily,
@@ -2277,179 +2307,26 @@ internal fun BatteryRingIndicator(
     isMonospace: Boolean,
     fontColor: Color,
     modifier: Modifier = Modifier,
+    style: BatteryIndicatorStyle = BatteryIndicatorStyle.RING,
     screenOnFlow: StateFlow<Boolean>? = null,
     isScrubbingFlow: StateFlow<Boolean>? = null,
     disableAnimations: Boolean = false,
     tagPrefix: String = "",
 ) {
-    val displayedPercent = percent.coerceIn(0, 100)
-    val description = stringResource(R.string.battery_ring_description, displayedPercent)
-
-    val animatedPercentState = if (disableAnimations) {
-        rememberUpdatedState(displayedPercent.toFloat())
-    } else {
-        animateFloatAsState(
-            targetValue = displayedPercent.toFloat(),
-            animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-            label = "battery_arc_sweep",
-        )
-    }
-
-    // Independent sine-eased alpha pulses while charging and screen is on; stop completely otherwise or while scrubbing
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
-    val isScreenOn by if (screenOnFlow != null) {
-        screenOnFlow.collectAsStateWithLifecycle()
-    } else {
-        remember { mutableStateOf(true) }
-    }
-    val isScrubbing by if (isScrubbingFlow != null) {
-        isScrubbingFlow.collectAsStateWithLifecycle()
-    } else {
-        remember { mutableStateOf(false) }
-    }
-    val shouldPulse = !disableAnimations &&
-        !isScrubbing &&
-        isCharging &&
-        isScreenOn &&
-        lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
-    val arcAlpha = remember { Animatable(1f) }
-    val boltAlpha = remember { Animatable(1f) }
-    val percentAlpha = remember { Animatable(1f) }
-
-    LaunchedEffect(shouldPulse) {
-        if (shouldPulse) {
-            arcAlpha.snapTo(1f)
-            boltAlpha.snapTo(1f)
-            percentAlpha.snapTo(1f)
-            launch {
-                arcAlpha.animateTo(
-                    targetValue = 0.45f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 800, easing = EaseInOutSine),
-                        repeatMode = RepeatMode.Reverse,
-                        initialStartOffset = StartOffset(0, StartOffsetType.FastForward),
-                    ),
-                )
-            }
-            launch {
-                boltAlpha.animateTo(
-                    targetValue = 0.38f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 450, easing = EaseInOutSine),
-                        repeatMode = RepeatMode.Reverse,
-                        initialStartOffset = StartOffset(180, StartOffsetType.FastForward),
-                    ),
-                )
-            }
-            launch {
-                percentAlpha.animateTo(
-                    targetValue = 0.55f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 650, easing = EaseInOutSine),
-                        repeatMode = RepeatMode.Reverse,
-                        initialStartOffset = StartOffset(410, StartOffsetType.FastForward),
-                    ),
-                )
-            }
-        } else {
-            arcAlpha.snapTo(1f)
-            boltAlpha.snapTo(1f)
-            percentAlpha.snapTo(1f)
-        }
-    }
-
-    val baseTitleLarge = MaterialTheme.typography.titleLarge
-    val percentTextStyle = remember(baseTitleLarge, fontFamily, isMonospace) {
-        baseTitleLarge.copy(
-            fontFamily = fontFamily,
-            fontSize = if (isMonospace) 18.sp else 21.sp,
-            lineHeight = if (isMonospace) 22.sp else 26.sp,
-            fontWeight = FontWeight.Normal,
-        )
-    }
-
-    Box(
-        modifier = modifier
-            .size(96.dp)
-            .semantics { contentDescription = description }
-            .drawWithCache {
-                val strokePx = 6.dp.toPx()
-                val inset = strokePx / 2f
-                val arcSize = Size(size.width - strokePx, size.height - strokePx)
-                val topLeft = Offset(inset, inset)
-                val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-                onDrawBehind {
-                    drawArc(
-                        color = DimTrack,
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = stroke,
-                    )
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = if (disableAnimations) 1f else arcAlpha.value }
-                .drawWithCache {
-                    val strokePx = 6.dp.toPx()
-                    val inset = strokePx / 2f
-                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
-                    val topLeft = Offset(inset, inset)
-                    val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-                    onDrawBehind {
-                        val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
-                        val sweep = 360f * (currentPercent / 100f)
-                        if (sweep > 0f) {
-                            val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                            drawArc(
-                                color = activeColor,
-                                startAngle = -90f,
-                                sweepAngle = sweep,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = stroke,
-                            )
-                        }
-                    }
-                },
-        )
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            AutoFitEndEllipsisText(
-                text = "$displayedPercent%",
-                baseStyle = percentTextStyle,
-                color = fontColor,
-                textAlign = TextAlign.Center,
-                minScale = 0.70f,
-                modifier = Modifier.widthIn(max = 64.dp),
-                textModifier = Modifier
-                    .graphicsLayer { alpha = if (disableAnimations) 1f else percentAlpha.value }
-                    .testTag("${tagPrefix}battery_percent_text"),
-            )
-            if (isCharging) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = PureWhite,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .graphicsLayer { alpha = if (disableAnimations) 1f else boltAlpha.value }
-                        .testTag("${tagPrefix}battery_charging_bolt"),
-                )
-            }
-        }
-    }
+    BatteryStyledIndicator(
+        style = style,
+        percent = percent,
+        isCharging = isCharging,
+        paletteColors = paletteColors,
+        fontFamily = fontFamily,
+        isMonospace = isMonospace,
+        fontColor = fontColor,
+        screenOnFlow = screenOnFlow,
+        isScrubbingFlow = isScrubbingFlow,
+        disableAnimations = disableAnimations,
+        tagPrefix = tagPrefix,
+        modifier = modifier,
+    )
 }
 
 fun batteryColorForPercent(percent: Int): Color =
