@@ -129,6 +129,17 @@
     <string name="battery_style_digits">Цифры</string>
     <string name="battery_style_rays_20">Лучи</string>
     <string name="battery_style_honeycomb_12">Соты</string>
+    <string name="signal_style_section_title">Стиль индикаторов сети и Wi-Fi</string>
+    <string name="signal_preview_level_label">Предпросмотр сигнала</string>
+    <string name="signal_style_default">Как сейчас</string>
+    <string name="signal_style_bar">Полоса</string>
+    <string name="signal_style_segments_4">4 секции</string>
+    <string name="signal_style_segments_5">5 секций</string>
+    <string name="signal_style_steps">Ступеньки</string>
+    <string name="signal_style_dots_5">Точки</string>
+    <string name="signal_style_vertical_bar">Вертикаль</string>
+    <string name="signal_style_arcs">Дуги</string>
+    <string name="signal_style_slashes">Штрихи</string>
     <string name="font_dialog_title">Шрифт</string>
     <string name="font_category_strict">Строгие</string>
     <string name="font_category_hacker">Хакерские</string>

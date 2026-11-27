@@ -425,7 +425,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("88%").assertIsDisplayed()
-        composeRule.onNodeWithText("92%").assertIsDisplayed()
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("92%").assertIsDisplayed()
         composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true)
             .assertContentDescriptionEquals("Мобильный интернет: простой")
     }
@@ -2462,6 +2462,172 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("battery_percent_text").assertIsDisplayed().assertTextEquals("72%")
             composeRule.onNodeWithTag("battery_charging_bolt").assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun `SignalIndicatorStyle persistence and fromId fallback work across instances`(): Unit = runBlocking {
+        assertEquals(9, com.example.data.SignalIndicatorStyle.entries.size)
+        assertEquals(com.example.data.SignalIndicatorStyle.DEFAULT, com.example.data.SignalIndicatorStyle.fromId(null))
+        assertEquals(com.example.data.SignalIndicatorStyle.DEFAULT, com.example.data.SignalIndicatorStyle.fromId("unknown"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = com.example.data.DefaultIndicatorColorRepository(context)
+        assertEquals(com.example.data.SignalIndicatorStyle.DEFAULT, repo1.settings.first().signalStyle)
+
+        com.example.data.SignalIndicatorStyle.entries.forEach { style ->
+            repo1.selectSignalStyle(style)
+            val repo2 = com.example.data.DefaultIndicatorColorRepository(context)
+            assertEquals(style, repo2.settings.first().signalStyle)
+        }
+        Unit
+    }
+
+    @Test
+    fun `Indicator Colors dialog lets user pick any of 9 signal styles and preview signal temporarily without changing real signal`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        val realStatus = sampleStatus().copy(
+            cellularBars = 3,
+            wifiPercent = 64,
+            isWifiConnected = true,
+            isMobileDataActive = true,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = realStatus,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
+                    onResetIndicatorColors = viewModel::onResetIndicatorColors,
+                    onSelectBatteryStyle = viewModel::onSelectBatteryStyle,
+                    onSelectSignalStyle = viewModel::onSelectSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(com.example.data.SignalIndicatorStyle.DEFAULT, viewModel.uiState.value.indicatorColorSettings.signalStyle)
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("64%")
+
+        // Long press battery indicator opens dialog with "Стиль индикаторов сети и Wi-Fi"
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("signal_style_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("signal_preview_level_value").performScrollTo().assertTextEquals("64%")
+
+        // Signal preview slider overrides both dialog preview and live Wi-Fi readout without modifying realStatus
+        composeRule.onNodeWithTag("signal_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(28f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("signal_preview_level_value").assertTextEquals("28%")
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("28%")
+        assertEquals(64, realStatus.wifiPercent)
+        assertEquals(3, realStatus.cellularBars)
+
+        // All 9 style tiles exist in the grid and selecting persists immediately
+        com.example.data.SignalIndicatorStyle.entries.forEach { style ->
+            composeRule.onNodeWithTag("signal_style_${style.id}").performScrollTo().assertIsDisplayed()
+        }
+        composeRule.onNodeWithTag("signal_style_arcs").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.signalStyle)
+
+        composeRule.onNodeWithTag("signal_style_slashes").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.signalStyle)
+
+        // Closing dialog restores real Wi-Fi & cellular signal while keeping selected style
+        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("indicator_colors_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("64%")
+        assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.signalStyle)
+    }
+
+    @Test
+    fun `all 9 signal styles render without shifting surrounding elements and handle signal loss cleanly`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        val statusFlow = MutableStateFlow(sampleStatus().copy(cellularBars = 3, wifiPercent = 78, isWifiConnected = true))
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectSignalStyle = viewModel::onSelectSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialClockTop = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot.top
+        val initialOperatorTop = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.top
+        val initialRingLeft = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot.left
+
+        com.example.data.SignalIndicatorStyle.entries.forEach { style ->
+            viewModel.onSelectSignalStyle(style)
+            composeRule.waitForIdle()
+
+            val cellularBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val wifiBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val wifiPercentBounds = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val networkTypeBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val clockTop = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot.top
+            val operatorTop = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.top
+            val ringLeft = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot.left
+
+            assertTrue("Cellular indicator must be visible for ${style.id}", cellularBounds.width > 0f && cellularBounds.height > 0f)
+            assertTrue("Wi-Fi indicator must be visible for ${style.id}", wifiBounds.width > 0f && wifiBounds.height > 0f)
+            assertTrue("Cellular indicator must sit left of network type for ${style.id}", cellularBounds.right <= networkTypeBounds.left)
+            assertTrue("Wi-Fi indicator must sit left of percent for ${style.id}", wifiBounds.right <= wifiPercentBounds.left)
+            assertEquals("Clock top must stay invariant for ${style.id}", initialClockTop, clockTop, 1.5f)
+            assertEquals("Operator top must stay invariant for ${style.id}", initialOperatorTop, operatorTop, 1.5f)
+            assertEquals("Battery ring left must stay invariant for ${style.id}", initialRingLeft, ringLeft, 1.5f)
+        }
+
+        // Loss of signal updates immediately to 0%
+        statusFlow.value = sampleStatus().copy(cellularBars = 0, wifiPercent = 0, isWifiConnected = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("0%")
     }
 
     @Test
@@ -4516,6 +4682,10 @@ class ExampleRobolectricTest {
 
         override suspend fun selectBatteryStyle(style: com.example.data.BatteryIndicatorStyle) {
             state.value = state.value.copy(batteryStyle = style)
+        }
+
+        override suspend fun selectSignalStyle(style: com.example.data.SignalIndicatorStyle) {
+            state.value = state.value.copy(signalStyle = style)
         }
     }
 

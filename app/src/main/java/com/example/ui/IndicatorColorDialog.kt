@@ -61,6 +61,7 @@ import com.example.data.BatteryIndicatorStyle
 import com.example.data.IndicatorColorSettings
 import com.example.data.IndicatorPaletteColors
 import com.example.data.IndicatorPalettePreset
+import com.example.data.SignalIndicatorStyle
 import com.example.data.indicatorColorForPercent
 import kotlin.math.roundToInt
 import com.example.ui.theme.BatteryHighGreen
@@ -101,6 +102,9 @@ internal fun IndicatorColorsDialog(
     realBatteryPercent: Int = 100,
     previewPercentOverride: Int? = null,
     onPreviewPercentChange: (Int?) -> Unit = {},
+    realSignalPercent: Int = 100,
+    signalPreviewPercentOverride: Int? = null,
+    onSignalPreviewPercentChange: (Int?) -> Unit = {},
     fontFamily: FontFamily = FontFamily.Default,
     isMonospace: Boolean = false,
     fontColor: Color = PureWhite,
@@ -108,11 +112,13 @@ internal fun IndicatorColorsDialog(
     onUpdateCustomColors: (IndicatorPaletteColors, Boolean) -> Unit,
     onResetToClassic: () -> Unit,
     onSelectBatteryStyle: (BatteryIndicatorStyle) -> Unit = {},
+    onSelectSignalStyle: (SignalIndicatorStyle) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var editingSlot by remember { mutableIntStateOf(0) } // 0 = high, 1 = medium, 2 = low
     val activeColors = settings.activeColors
     val effectivePreviewPercent = (previewPercentOverride ?: realBatteryPercent).coerceIn(0, 100)
+    val effectiveSignalPreviewPercent = (signalPreviewPercentOverride ?: realSignalPercent).coerceIn(0, 100)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -247,6 +253,16 @@ internal fun IndicatorColorsDialog(
                     fontColor = fontColor,
                     onPreviewPercentChange = onPreviewPercentChange,
                     onSelectStyle = onSelectBatteryStyle,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                SignalStyleSelectionSection(
+                    selectedStyle = settings.signalStyle,
+                    previewPercent = effectiveSignalPreviewPercent,
+                    palette = activeColors,
+                    onPreviewPercentChange = onSignalPreviewPercentChange,
+                    onSelectStyle = onSelectSignalStyle,
                 )
             }
         }
@@ -419,6 +435,158 @@ private fun batteryStyleTitle(style: BatteryIndicatorStyle): String = when (styl
     BatteryIndicatorStyle.DIGITS -> stringResource(R.string.battery_style_digits)
     BatteryIndicatorStyle.RAYS_20 -> stringResource(R.string.battery_style_rays_20)
     BatteryIndicatorStyle.HONEYCOMB_12 -> stringResource(R.string.battery_style_honeycomb_12)
+}
+
+@Composable
+private fun SignalStyleSelectionSection(
+    selectedStyle: SignalIndicatorStyle,
+    previewPercent: Int,
+    palette: IndicatorPaletteColors,
+    onPreviewPercentChange: (Int?) -> Unit,
+    onSelectStyle: (SignalIndicatorStyle) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(VoidBlack)
+            .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+            .testTag("signal_style_section"),
+    ) {
+        Text(
+            text = stringResource(R.string.signal_style_section_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = PureWhite,
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val previewLabel = stringResource(R.string.signal_preview_level_label)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = previewLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftWhite,
+            )
+            Text(
+                text = "$previewPercent%",
+                style = MaterialTheme.typography.labelMedium,
+                color = PureWhite,
+                modifier = Modifier.testTag("signal_preview_level_value"),
+            )
+        }
+        AppTouchSlider(
+            value = previewPercent.toFloat(),
+            valueRange = 0f..100f,
+            contentDescription = previewLabel,
+            thumbColor = indicatorColorForPercent(previewPercent, palette),
+            onValueChange = { raw ->
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+            },
+            onValueChangeFinished = { raw ->
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+            },
+            modifier = Modifier.testTag("signal_preview_level_slider"),
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val rows = remember { SignalIndicatorStyle.entries.chunked(3) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("signal_style_grid"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            rows.forEach { rowStyles ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowStyles.forEach { style ->
+                        val isSelected = selectedStyle == style
+                        SignalStyleGridTile(
+                            style = style,
+                            title = signalStyleTitle(style),
+                            previewPercent = previewPercent,
+                            palette = palette,
+                            selected = isSelected,
+                            onClick = { onSelectStyle(style) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat((3 - rowStyles.size).coerceAtLeast(0)) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignalStyleGridTile(
+    style: SignalIndicatorStyle,
+    title: String,
+    previewPercent: Int,
+    palette: IndicatorPaletteColors,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .defaultMinSize(minHeight = 68.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) ObsidianSurfaceVariant else ObsidianSurface)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) PureWhite.copy(alpha = 0.72f) else HairlineBorder,
+                shape = RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .testTag("signal_style_${style.id}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        SignalStylePreviewThumbnail(
+            style = style,
+            percent = previewPercent,
+            paletteColors = palette,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) PureWhite else SoftWhite,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun signalStyleTitle(style: SignalIndicatorStyle): String = when (style) {
+    SignalIndicatorStyle.DEFAULT -> stringResource(R.string.signal_style_default)
+    SignalIndicatorStyle.BAR -> stringResource(R.string.signal_style_bar)
+    SignalIndicatorStyle.SEGMENTS_4 -> stringResource(R.string.signal_style_segments_4)
+    SignalIndicatorStyle.SEGMENTS_5 -> stringResource(R.string.signal_style_segments_5)
+    SignalIndicatorStyle.STEPS -> stringResource(R.string.signal_style_steps)
+    SignalIndicatorStyle.DOTS_5 -> stringResource(R.string.signal_style_dots_5)
+    SignalIndicatorStyle.VERTICAL_BAR -> stringResource(R.string.signal_style_vertical_bar)
+    SignalIndicatorStyle.ARCS -> stringResource(R.string.signal_style_arcs)
+    SignalIndicatorStyle.SLASHES -> stringResource(R.string.signal_style_slashes)
 }
 
 @Composable

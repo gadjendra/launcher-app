@@ -28,6 +28,7 @@ import com.example.data.NoOpFontSettingsRepository
 import com.example.data.NoOpIndicatorColorRepository
 import com.example.data.NoOpWallpaperRepository
 import com.example.data.NoOpWeatherRepository
+import com.example.data.SignalIndicatorStyle
 import com.example.data.StoredWeatherState
 import com.example.data.VignetteSettings
 import com.example.data.WallpaperCropSourceResult
@@ -686,6 +687,12 @@ class LauncherViewModel(
     fun onSelectBatteryStyle(style: BatteryIndicatorStyle) {
         viewModelScope.launch {
             indicatorColorRepository.selectBatteryStyle(style)
+        }
+    }
+
+    fun onSelectSignalStyle(style: SignalIndicatorStyle) {
+        viewModelScope.launch {
+            indicatorColorRepository.selectSignalStyle(style)
         }
     }
 

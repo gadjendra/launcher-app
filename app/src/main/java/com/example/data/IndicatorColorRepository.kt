@@ -102,11 +102,29 @@ enum class BatteryIndicatorStyle(val id: String) {
     }
 }
 
+enum class SignalIndicatorStyle(val id: String) {
+    DEFAULT("default"),
+    BAR("bar"),
+    SEGMENTS_4("segments_4"),
+    SEGMENTS_5("segments_5"),
+    STEPS("steps"),
+    DOTS_5("dots_5"),
+    VERTICAL_BAR("vertical_bar"),
+    ARCS("arcs"),
+    SLASHES("slashes");
+
+    companion object {
+        fun fromId(id: String?): SignalIndicatorStyle =
+            entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
+
 @Immutable
 data class IndicatorColorSettings(
     val selectedPreset: IndicatorPalettePreset = IndicatorPalettePreset.CLASSIC,
     val customColors: IndicatorPaletteColors = IndicatorPalettePreset.CLASSIC.colors,
     val batteryStyle: BatteryIndicatorStyle = BatteryIndicatorStyle.RING,
+    val signalStyle: SignalIndicatorStyle = SignalIndicatorStyle.DEFAULT,
 ) {
     val activeColors: IndicatorPaletteColors
         get() = if (selectedPreset == IndicatorPalettePreset.CUSTOM) {
@@ -122,6 +140,7 @@ interface IndicatorColorRepository {
     suspend fun updateCustomColors(colors: IndicatorPaletteColors)
     suspend fun resetToClassic()
     suspend fun selectBatteryStyle(style: BatteryIndicatorStyle) {}
+    suspend fun selectSignalStyle(style: SignalIndicatorStyle) {}
 }
 
 object NoOpIndicatorColorRepository : IndicatorColorRepository {
@@ -130,6 +149,7 @@ object NoOpIndicatorColorRepository : IndicatorColorRepository {
     override suspend fun updateCustomColors(colors: IndicatorPaletteColors) {}
     override suspend fun resetToClassic() {}
     override suspend fun selectBatteryStyle(style: BatteryIndicatorStyle) {}
+    override suspend fun selectSignalStyle(style: SignalIndicatorStyle) {}
 }
 
 class DefaultIndicatorColorRepository(
@@ -141,6 +161,7 @@ class DefaultIndicatorColorRepository(
     private val customMediumKey = intPreferencesKey("indicator_custom_medium")
     private val customLowKey = intPreferencesKey("indicator_custom_low")
     private val batteryStyleKey = stringPreferencesKey("battery_indicator_style")
+    private val signalStyleKey = stringPreferencesKey("signal_indicator_style")
 
     override val settings: Flow<IndicatorColorSettings> =
         context.launcherDataStore.data.map { prefs ->
@@ -152,10 +173,12 @@ class DefaultIndicatorColorRepository(
                 low = prefs[customLowKey]?.let(::Color) ?: defaults.low,
             )
             val batteryStyle = BatteryIndicatorStyle.fromId(prefs[batteryStyleKey])
+            val signalStyle = SignalIndicatorStyle.fromId(prefs[signalStyleKey])
             IndicatorColorSettings(
                 selectedPreset = preset,
                 customColors = customColors,
                 batteryStyle = batteryStyle,
+                signalStyle = signalStyle,
             )
         }
 
@@ -183,6 +206,12 @@ class DefaultIndicatorColorRepository(
     override suspend fun selectBatteryStyle(style: BatteryIndicatorStyle) {
         context.launcherDataStore.edit { prefs ->
             prefs[batteryStyleKey] = style.id
+        }
+    }
+
+    override suspend fun selectSignalStyle(style: SignalIndicatorStyle) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[signalStyleKey] = style.id
         }
     }
 }
