@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -163,6 +164,7 @@ import com.example.data.DeviceStatusStreams
 import com.example.data.IndicatorPaletteColors
 import com.example.data.IndicatorPalettePreset
 import com.example.data.LauncherFontOption
+import com.example.data.LauncherTextStyle
 import com.example.data.MAX_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
@@ -201,6 +203,7 @@ fun LauncherScreen(
     statusStreams: DeviceStatusStreams? = null,
     listState: LazyListState = rememberLazyListState(),
     getCachedAppIcon: (InstalledApp) -> ImageBitmap? = { null },
+    getCachedAppColor: (InstalledApp) -> Color? = { null },
     resetOverlaySignal: Int = 0,
     onSearchQueryChange: (String) -> Unit,
     onClearSearch: () -> Unit,
@@ -244,6 +247,8 @@ fun LauncherScreen(
     onSelectFont: (LauncherFontOption) -> Unit = {},
     onUpdateFontColor: (Color) -> Unit = {},
     onUpdateFontColorChange: ((Color, Boolean) -> Unit)? = null,
+    onSelectTextStyle: (LauncherTextStyle) -> Unit = {},
+    onUpdateTextStyleStrengthChange: (Float, Boolean) -> Unit = { _, _ -> },
     onResetFontSettings: () -> Unit = {},
     onUpdateAlphabetSettingsChange: (Float?, Float?, Boolean) -> Unit = { _, _, _ -> },
     onResetAlphabetSettings: () -> Unit = {},
@@ -444,6 +449,7 @@ fun LauncherScreen(
                     signalPreviewPercentState = signalPreviewPercentState,
                     textMeasurer = sharedTextMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
+                    getCachedAppColor = getCachedAppColor,
                     systemBarsPadding = capturedSystemBarsPadding,
                     isTemplatePreview = false,
                     onAppClick = onAppClick,
@@ -528,6 +534,8 @@ fun LauncherScreen(
     if (isIconStyleDialogOpen) {
         IconStylePickerDialog(
             selectedStyle = uiState.homeIconStyle,
+            fontFamily = fontOption.fontFamily,
+            fontColor = fontColor,
             onSelectStyle = { style ->
                 onSelectHomeIconStyle(style)
                 isIconStyleDialogOpen = false
@@ -546,6 +554,7 @@ fun LauncherScreen(
             uiState = uiState,
             statusStreams = activeStreams,
             getCachedAppIcon = getCachedAppIcon,
+            getCachedAppColor = getCachedAppColor,
             isApplying = uiState.isWallpaperLoading,
             onConfirm = onConfirmWallpaperCrop,
             onCancel = onCancelWallpaperCrop,
@@ -596,6 +605,8 @@ fun LauncherScreen(
                 onUpdateFontColorChange?.invoke(color, persistNow)
                     ?: onUpdateFontColor(color)
             },
+            onSelectTextStyle = onSelectTextStyle,
+            onUpdateTextStyleStrength = onUpdateTextStyleStrengthChange,
             onReset = onResetFontSettings,
             onUpdateAlphabetSettings = onUpdateAlphabetSettingsChange,
             onResetAlphabet = onResetAlphabetSettings,
@@ -625,6 +636,7 @@ internal fun LauncherHomeContent(
     selectedBucketState: State<Char?>,
     textMeasurer: TextMeasurer,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    getCachedAppColor: (InstalledApp) -> Color? = { null },
     systemBarsPadding: PaddingValues,
     isTemplatePreview: Boolean,
     batteryPreviewPercentState: State<Int?> = remember { mutableStateOf(null) },
@@ -651,6 +663,11 @@ internal fun LauncherHomeContent(
     val fontOption = uiState.fontSettings.fontOption
     val fontFamily = fontOption.fontFamily
     val fontColor = uiState.fontSettings.fontColor
+    val textRenderSpec = rememberLauncherTextRenderSpec(
+        textStyle = uiState.fontSettings.textStyle,
+        strength = uiState.fontSettings.textStyleStrength,
+        fontColor = fontColor,
+    )
     val secondaryFontColor = remember(fontColor) {
         if (fontColor == PureWhite) SoftWhite else fontColor.copy(alpha = 0.90f)
     }
@@ -691,6 +708,7 @@ internal fun LauncherHomeContent(
                 fontOption = fontOption,
                 fontColor = fontColor,
                 secondaryFontColor = secondaryFontColor,
+                textRenderSpec = textRenderSpec,
                 textMeasurer = textMeasurer,
                 interactive = interactive,
                 tagPrefix = tagPrefix,
@@ -710,6 +728,7 @@ internal fun LauncherHomeContent(
                 fontFamily = fontFamily,
                 isMonospace = fontOption.isMonospace,
                 fontColor = fontColor,
+                textRenderSpec = textRenderSpec,
                 disableAnimations = isTemplatePreview,
                 tagPrefix = tagPrefix,
                 modifier = Modifier
@@ -770,10 +789,22 @@ internal fun LauncherHomeContent(
 
         // Pre-warm popup label measurements off the critical touch frame so first alphabet press is lag-free
         val popupWarmupBaseStyle = MaterialTheme.typography.titleMedium
-        val popupHorizontalPaddingPx = remember(densityForWidth) {
-            with(densityForWidth) { 16.dp.roundToPx() * 2 + 46.dp.roundToPx() }
+        val popupLeadingChromeDp = remember(uiState.homeIconStyle) {
+            homeLeadingSlotWidthDp(uiState.homeIconStyle, isPopup = true) +
+                homeLeadingSpacerDp(uiState.homeIconStyle, isPopup = true)
         }
-        LaunchedEffect(interactive, isLoading, uiState.allApps, homeZoneWidthPx, popupWarmupBaseStyle) {
+        val popupHorizontalPaddingPx = remember(densityForWidth, popupLeadingChromeDp) {
+            with(densityForWidth) { 16.dp.roundToPx() * 2 + popupLeadingChromeDp.roundToPx() }
+        }
+        LaunchedEffect(
+            interactive,
+            isLoading,
+            uiState.allApps,
+            uiState.homeIconStyle,
+            homeZoneWidthPx,
+            popupWarmupBaseStyle,
+            popupHorizontalPaddingPx,
+        ) {
             if (!interactive || isLoading || uiState.allApps.isEmpty() || homeZoneWidthPx <= 0) {
                 return@LaunchedEffect
             }
@@ -781,7 +812,7 @@ internal fun LauncherHomeContent(
                 .coerceAtLeast(1)
             uiState.allApps.forEachIndexed { idx, app ->
                 computeAutoFitTextStyle(
-                    text = app.label,
+                    text = formatAppDisplayLabel(app.label, uiState.homeIconStyle),
                     baseStyle = popupWarmupBaseStyle,
                     maxWidthPx = popupMaxTextWidthPx,
                     textMeasurer = textMeasurer,
@@ -939,14 +970,16 @@ internal fun LauncherHomeContent(
                                         .padding(end = listEndPadding),
                                     contentAlignment = Alignment.CenterEnd,
                                 ) {
-                                    Text(
+                                    LauncherStyledText(
                                         text = stringResource(
                                             R.string.no_apps_found,
                                             uiState.searchQuery.trim(),
                                         ),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = mutedFontColor,
+                                        textRenderSpec = textRenderSpec,
                                         textAlign = TextAlign.End,
+                                        contentAlignment = Alignment.CenterEnd,
                                     )
                                 }
                             } else {
@@ -976,6 +1009,7 @@ internal fun LauncherHomeContent(
                                             maxTextWidthPx = maxSearchTextWidthPx,
                                             textMeasurer = textMeasurer,
                                             fontColor = fontColor,
+                                            textRenderSpec = textRenderSpec,
                                             onLaunch = onAppClick,
                                             onLongClick = onAppLongClick,
                                             testTagPrefix = "search_item_",
@@ -992,11 +1026,13 @@ internal fun LauncherHomeContent(
                                     .padding(start = 48.dp, end = listEndPadding, bottom = 16.dp),
                                 contentAlignment = Alignment.BottomEnd,
                             ) {
-                                Text(
+                                LauncherStyledText(
                                     text = stringResource(R.string.empty_home_hint),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = mutedFontColor,
+                                    textRenderSpec = textRenderSpec,
                                     textAlign = TextAlign.End,
+                                    contentAlignment = Alignment.BottomEnd,
                                     modifier = Modifier.testTag("${tagPrefix}empty_home_hint"),
                                 )
                             }
@@ -1005,8 +1041,13 @@ internal fun LauncherHomeContent(
                         else -> {
                             // 20dp right margin + 38dp alphabet scroller touch zone + 8dp clearance = 66dp
                             val freeAreaEndPadding = if (showAlphabetRail) 66.dp else 20.dp
-                            val rowChromePx = remember(densityForWidth) {
-                                with(densityForWidth) { 42.dp.roundToPx() }
+                            val homeLeadingChromeDp = remember(uiState.homeIconStyle) {
+                                8.dp +
+                                    homeLeadingSlotWidthDp(uiState.homeIconStyle, isPopup = false) +
+                                    homeLeadingSpacerDp(uiState.homeIconStyle, isPopup = false)
+                            }
+                            val rowChromePx = remember(densityForWidth, homeLeadingChromeDp) {
+                                with(densityForWidth) { homeLeadingChromeDp.roundToPx() }
                             }
                             val maxRowTextHeightPx = remember(densityForWidth) {
                                 with(densityForWidth) { 40.dp.roundToPx() }.coerceAtLeast(1)
@@ -1032,17 +1073,20 @@ internal fun LauncherHomeContent(
                                         .testTag("${tagPrefix}home_app_list"),
                                     contentPadding = PaddingValues(vertical = 8.dp),
                                 ) {
-                                    items(
+                                    itemsIndexed(
                                         items = uiState.homeApps,
-                                        key = { it.componentKey },
-                                        contentType = { "home_app_row" },
-                                    ) { app ->
+                                        key = { _, it -> it.componentKey },
+                                        contentType = { _, _ -> "home_app_row" },
+                                    ) { index, app ->
                                         HomeAppRow(
                                             app = app,
+                                            itemIndex = index,
                                             homeIconStyle = uiState.homeIconStyle,
                                             iconsReadyRevision = uiState.iconsReadyRevision,
                                             fontColor = fontColor,
+                                            textRenderSpec = textRenderSpec,
                                             getCachedAppIcon = getCachedAppIcon,
+                                            getCachedAppColor = getCachedAppColor,
                                             maxTextWidthPx = maxTextWidthPx,
                                             maxTextHeightPx = maxRowTextHeightPx,
                                             maxTextWidthDp = maxTextWidthDp,
@@ -1074,12 +1118,15 @@ internal fun LauncherHomeContent(
                     isPopupVisibleState = isPopupVisibleState,
                     popupProgressState = popupProgressState,
                     indexData = uiState.indexData,
+                    homeIconStyle = uiState.homeIconStyle,
                     iconsReadyRevision = uiState.iconsReadyRevision,
                     fontFamily = fontFamily,
                     fontColor = fontColor,
+                    textRenderSpec = textRenderSpec,
                     maxTextWidthPx = popupMaxTextWidthPx,
                     textMeasurer = textMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
+                    getCachedAppColor = getCachedAppColor,
                     rowBoundsMap = popupRowBoundsInRoot,
                     onDismissPopup = onDismissPopup,
                     onLaunchApp = onAppClick,
@@ -1093,6 +1140,7 @@ internal fun LauncherHomeContent(
                     fontFamily = fontFamily,
                     fontColor = fontColor,
                     secondaryFontColor = secondaryFontColor,
+                    textRenderSpec = textRenderSpec,
                     requestedTextSizeSp = uiState.fontSettings.alphabetTextSizeSp,
                     touchWidthDp = uiState.fontSettings.alphabetTouchWidthDp,
                     textMeasurer = textMeasurer,
@@ -1134,6 +1182,7 @@ internal fun LauncherHomeContent(
                     dateTextFlow = activeStreams.dateText,
                     weatherState = uiState.weatherState,
                     textColor = secondaryFontColor,
+                    textRenderSpec = textRenderSpec,
                     textMeasurer = textMeasurer,
                     interactive = interactive,
                     tagPrefix = tagPrefix,
@@ -1146,6 +1195,7 @@ internal fun LauncherHomeContent(
                 MinimalSearchBar(
                     query = if (interactive) uiState.searchQuery else "",
                     fontColor = fontColor,
+                    textRenderSpec = textRenderSpec,
                     textMeasurer = textMeasurer,
                     interactive = interactive,
                     tagPrefix = tagPrefix,
@@ -1218,6 +1268,9 @@ private class RailGlyphLayoutsCache(
     val activeLayouts: Array<TextLayoutResult>,
     val badgeLayouts: Array<TextLayoutResult>,
     val badgeTopLefts: Array<Offset>,
+    val normalOutlineLayouts: Array<TextLayoutResult>? = null,
+    val activeOutlineLayouts: Array<TextLayoutResult>? = null,
+    val badgeOutlineLayouts: Array<TextLayoutResult>? = null,
 )
 
 private class RailSlotGeometryCache(
@@ -1239,6 +1292,7 @@ private fun NiagaraAlphabetScroller(
     textMeasurer: TextMeasurer,
     scrubberState: AlphabetScrubberState,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
     interactive: Boolean = true,
     onRailBoundsChanged: (Rect, Float) -> Unit = { _, _ -> },
 ) {
@@ -1304,15 +1358,19 @@ private fun NiagaraAlphabetScroller(
         fontFamily,
         fontColor,
         inactiveSymbolColor,
+        textRenderSpec,
         density,
         badgeSizePx,
     ) {
+        val glyphTier = textRenderSpec.tierForFontSizeSp(effectiveTextSizeSp)
+        val badgeTier = textRenderSpec.tierForFontSizeSp(19f)
         val normalStyle = TextStyle(
             fontFamily = fontFamily,
             fontSize = effectiveTextSizeSp.sp,
             lineHeight = (effectiveTextSizeSp * 1.05f).sp,
             fontWeight = FontWeight.Normal,
             color = inactiveSymbolColor,
+            shadow = glyphTier.shadow,
         )
         val activeStyle = TextStyle(
             fontFamily = fontFamily,
@@ -1320,12 +1378,14 @@ private fun NiagaraAlphabetScroller(
             lineHeight = (effectiveTextSizeSp * 1.05f).sp,
             fontWeight = FontWeight.Bold,
             color = fontColor,
+            shadow = glyphTier.shadow,
         )
         val badgeStyle = TextStyle(
             fontFamily = fontFamily,
             fontSize = 19.sp,
             fontWeight = FontWeight.Normal,
             color = fontColor,
+            shadow = badgeTier.shadow,
         )
         val normalLayouts = Array(symbols.size) { index ->
             textMeasurer.measure(
@@ -1351,6 +1411,59 @@ private fun NiagaraAlphabetScroller(
                 softWrap = false,
             )
         }
+        val glyphOutlineStroke = glyphTier.outlineStroke
+        val normalOutlineLayouts = if (glyphOutlineStroke != null) {
+            val outlineStyle = normalStyle.copy(
+                color = textRenderSpec.outlineColor,
+                drawStyle = glyphOutlineStroke,
+                shadow = null,
+            )
+            Array(symbols.size) { index ->
+                textMeasurer.measure(
+                    text = symbols[index].toString(),
+                    style = outlineStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            null
+        }
+        val activeOutlineLayouts = if (glyphOutlineStroke != null) {
+            val outlineStyle = activeStyle.copy(
+                color = textRenderSpec.outlineColor,
+                drawStyle = glyphOutlineStroke,
+                shadow = null,
+            )
+            Array(symbols.size) { index ->
+                textMeasurer.measure(
+                    text = symbols[index].toString(),
+                    style = outlineStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            null
+        }
+        val badgeOutlineStroke = badgeTier.outlineStroke
+        val badgeOutlineLayouts = if (badgeOutlineStroke != null) {
+            val outlineStyle = badgeStyle.copy(
+                color = textRenderSpec.outlineColor,
+                drawStyle = badgeOutlineStroke,
+                shadow = null,
+            )
+            Array(symbols.size) { index ->
+                textMeasurer.measure(
+                    text = symbols[index].toString(),
+                    style = outlineStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            null
+        }
         val badgeTopLefts = Array(symbols.size) { index ->
             val layout = badgeLayouts[index]
             Offset(
@@ -1363,6 +1476,9 @@ private fun NiagaraAlphabetScroller(
             activeLayouts = activeLayouts,
             badgeLayouts = badgeLayouts,
             badgeTopLefts = badgeTopLefts,
+            normalOutlineLayouts = normalOutlineLayouts,
+            activeOutlineLayouts = activeOutlineLayouts,
+            badgeOutlineLayouts = badgeOutlineLayouts,
         )
     }
 
@@ -1436,18 +1552,32 @@ private fun NiagaraAlphabetScroller(
             val columnCenterX = columnLeft + geom.letterColumnWidthPx * 0.5f
             val normalLayouts = glyphCache.normalLayouts
             val activeLayouts = glyphCache.activeLayouts
+            val normalOutlineLayouts = glyphCache.normalOutlineLayouts
+            val activeOutlineLayouts = glyphCache.activeOutlineLayouts
             val centers = geom.slotCenterYs
 
             for (i in 0 until centers.size) {
                 val isActive = touching && activeIdx == i
                 val layout = if (isActive) activeLayouts[i] else normalLayouts[i]
+                val outlineLayout = if (isActive) {
+                    activeOutlineLayouts?.get(i)
+                } else {
+                    normalOutlineLayouts?.get(i)
+                }
                 val centerY = centers[i]
                 val drawX = columnLeft + (geom.letterColumnWidthPx - layout.size.width) * 0.5f
                 val drawY = centerY - layout.size.height * 0.5f
+                val topLeft = Offset(drawX, drawY)
                 if (bend <= 0.001f) {
+                    if (outlineLayout != null) {
+                        drawText(
+                            textLayoutResult = outlineLayout,
+                            topLeft = topLeft,
+                        )
+                    }
                     drawText(
                         textLayoutResult = layout,
-                        topLeft = Offset(drawX, drawY),
+                        topLeft = topLeft,
                     )
                 } else {
                     val dy = abs(centerY - fingerY)
@@ -1463,9 +1593,15 @@ private fun NiagaraAlphabetScroller(
                             pivot = Offset(columnCenterX, centerY),
                         )
                     }) {
+                        if (outlineLayout != null) {
+                            drawText(
+                                textLayoutResult = outlineLayout,
+                                topLeft = topLeft,
+                            )
+                        }
                         drawText(
                             textLayoutResult = layout,
-                            topLeft = Offset(drawX, drawY),
+                            topLeft = topLeft,
                         )
                     }
                 }
@@ -1520,9 +1656,16 @@ private fun ScrubberActiveBadge(
             if (!isTouchingState.value) return@Canvas
             val activeIdx = activeIndexState.value
             if (activeIdx in 0 until symbolCount) {
+                val topLeft = glyphCache.badgeTopLefts[activeIdx]
+                glyphCache.badgeOutlineLayouts?.get(activeIdx)?.let { outlineLayout ->
+                    drawText(
+                        textLayoutResult = outlineLayout,
+                        topLeft = topLeft,
+                    )
+                }
                 drawText(
                     textLayoutResult = glyphCache.badgeLayouts[activeIdx],
-                    topLeft = glyphCache.badgeTopLefts[activeIdx],
+                    topLeft = topLeft,
                 )
             }
         }
@@ -1535,12 +1678,15 @@ private fun NiagaraPopupOverlay(
     isPopupVisibleState: State<Boolean>,
     popupProgressState: State<Float>,
     indexData: NiagaraIndexData,
+    homeIconStyle: HomeIconStyle,
     iconsReadyRevision: Int,
     fontFamily: FontFamily,
     fontColor: Color,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
     maxTextWidthPx: Int,
     textMeasurer: TextMeasurer,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    getCachedAppColor: (InstalledApp) -> Color?,
     rowBoundsMap: MutableMap<String, Rect>,
     onDismissPopup: () -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
@@ -1584,12 +1730,15 @@ private fun NiagaraPopupOverlay(
         NiagaraBucketPopupList(
             heading = displayBucket,
             apps = bucketApps,
+            homeIconStyle = homeIconStyle,
             iconsReadyRevision = iconsReadyRevision,
             fontFamily = fontFamily,
             fontColor = fontColor,
+            textRenderSpec = textRenderSpec,
             maxTextWidthPx = maxTextWidthPx,
             textMeasurer = textMeasurer,
             getCachedAppIcon = getCachedAppIcon,
+            getCachedAppColor = getCachedAppColor,
             rowBoundsMap = rowBoundsMap,
             onLaunchApp = onLaunchApp,
             onLongClickApp = onLongClickApp,
@@ -1611,12 +1760,15 @@ private fun NiagaraPopupOverlay(
 private fun NiagaraBucketPopupList(
     heading: Char,
     apps: StableList<InstalledApp>,
+    homeIconStyle: HomeIconStyle,
     iconsReadyRevision: Int,
     fontFamily: FontFamily,
     fontColor: Color,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
     maxTextWidthPx: Int,
     textMeasurer: TextMeasurer,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    getCachedAppColor: (InstalledApp) -> Color?,
     rowBoundsMap: MutableMap<String, Rect>? = null,
     onLaunchApp: (InstalledApp) -> Unit,
     onLongClickApp: (InstalledApp) -> Unit,
@@ -1628,17 +1780,24 @@ private fun NiagaraBucketPopupList(
             popupListState.scrollToItem(0)
         }
     }
+    val headingStyle = remember(fontFamily) {
+        TextStyle(
+            fontFamily = fontFamily,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Normal,
+        )
+    }
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.Start,
     ) {
-        Text(
+        LauncherStyledText(
             text = heading.toString(),
-            fontFamily = fontFamily,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Normal,
+            style = headingStyle,
             color = fontColor,
+            textRenderSpec = textRenderSpec,
+            contentAlignment = Alignment.CenterStart,
             modifier = Modifier
                 .padding(bottom = 10.dp)
                 .testTag("niagara_popup_heading"),
@@ -1651,18 +1810,22 @@ private fun NiagaraBucketPopupList(
                 .weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items(
+            itemsIndexed(
                 items = apps,
-                key = { it.componentKey },
-                contentType = { "popup_app_row" },
-            ) { app ->
+                key = { _, it -> it.componentKey },
+                contentType = { _, _ -> "popup_app_row" },
+            ) { index, app ->
                 NiagaraPopupAppRow(
                     app = app,
+                    itemIndex = index,
+                    homeIconStyle = homeIconStyle,
                     iconsReadyRevision = iconsReadyRevision,
                     fontColor = fontColor,
+                    textRenderSpec = textRenderSpec,
                     maxTextWidthPx = maxTextWidthPx,
                     textMeasurer = textMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
+                    getCachedAppColor = getCachedAppColor,
                     rowBoundsMap = rowBoundsMap,
                     onLaunch = onLaunchApp,
                     onLongClick = onLongClickApp,
@@ -1676,11 +1839,15 @@ private fun NiagaraBucketPopupList(
 @Composable
 private fun NiagaraPopupAppRow(
     app: InstalledApp,
+    itemIndex: Int,
+    homeIconStyle: HomeIconStyle,
     iconsReadyRevision: Int,
     fontColor: Color,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
     maxTextWidthPx: Int,
     textMeasurer: TextMeasurer,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    getCachedAppColor: (InstalledApp) -> Color?,
     rowBoundsMap: MutableMap<String, Rect>? = null,
     onLaunch: (InstalledApp) -> Unit,
     onLongClick: (InstalledApp) -> Unit,
@@ -1690,20 +1857,43 @@ private fun NiagaraPopupAppRow(
             onDispose { rowBoundsMap.remove(app.componentKey) }
         }
     }
-    val cachedIcon = remember(app.packageName, iconsReadyRevision) {
-        getCachedAppIcon(app)
+    val cachedIcon = remember(app.packageName, iconsReadyRevision, homeIconStyle) {
+        if (homeIconStyle == HomeIconStyle.SYSTEM) getCachedAppIcon(app) else null
+    }
+    val cachedAppColor = remember(app.packageName, iconsReadyRevision, homeIconStyle) {
+        if (homeIconStyle == HomeIconStyle.COLOR_DOT) getCachedAppColor(app) else null
     }
     val clickHandler = remember(app, onLaunch) { { onLaunch(app) } }
     val longClickHandler = remember(app, onLongClick) { { onLongClick(app) } }
     val baseStyle = MaterialTheme.typography.titleMedium
-    val fittedStyle = remember(app.label, maxTextWidthPx, baseStyle, textMeasurer) {
+    val displayLabel = remember(app.label, homeIconStyle) {
+        formatAppDisplayLabel(app.label, homeIconStyle)
+    }
+    val fittedStyle = remember(displayLabel, maxTextWidthPx, baseStyle, textMeasurer) {
         computeAutoFitTextStyle(
-            text = app.label,
+            text = displayLabel,
             baseStyle = baseStyle,
             maxWidthPx = maxTextWidthPx,
             textMeasurer = textMeasurer,
             minScale = 0.70f,
         )
+    }
+    val density = LocalDensity.current
+    val slotWidthDp = remember(homeIconStyle) { homeLeadingSlotWidthDp(homeIconStyle, isPopup = true) }
+    val spacerDp = remember(homeIconStyle) { homeLeadingSpacerDp(homeIconStyle, isPopup = true) }
+    val markerStyle = remember(homeIconStyle, itemIndex, baseStyle, slotWidthDp, density, textMeasurer) {
+        if (homeIconStyle == HomeIconStyle.NUMBER) {
+            val slotWidthPx = with(density) { slotWidthDp.roundToPx() }.coerceAtLeast(1)
+            computeAutoFitTextStyle(
+                text = formatOrdinalMarker(itemIndex),
+                baseStyle = baseStyle,
+                maxWidthPx = slotWidthPx,
+                textMeasurer = textMeasurer,
+                minScale = 0.65f,
+            )
+        } else {
+            baseStyle
+        }
     }
 
     Row(
@@ -1730,37 +1920,40 @@ private fun NiagaraPopupAppRow(
             .testTag("popup_app_${app.packageName}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (cachedIcon != null) {
-            Image(
-                bitmap = cachedIcon,
-                contentDescription = null,
-                modifier = Modifier.size(32.dp),
+        if (homeIconStyle.hasLeadingSlot()) {
+            HomeAppLeadingMarker(
+                app = app,
+                style = homeIconStyle,
+                itemIndex = itemIndex,
+                cachedSystemIcon = cachedIcon,
+                cachedAppColor = cachedAppColor,
+                fontColor = fontColor,
+                markerTextStyle = markerStyle,
+                isPopup = true,
+                textRenderSpec = textRenderSpec,
+                modifier = Modifier
+                    .width(slotWidthDp)
+                    .height(32.dp)
+                    .testTag("popup_icon_${app.packageName}"),
             )
-        } else {
-            val fallbackIcon = remember(app.seedKey) { AppIconMapper.iconFor(app) }
-            Box(
-                modifier = Modifier.size(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = fallbackIcon,
-                    contentDescription = null,
-                    tint = PureWhite,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
+            Spacer(modifier = Modifier.width(spacerDp))
         }
-        Spacer(modifier = Modifier.width(14.dp))
-        Text(
-            text = app.label,
-            style = fittedStyle,
-            color = fontColor,
-            textAlign = TextAlign.Start,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Box(modifier = Modifier.weight(1f)) {
+            LauncherStyledText(
+                text = displayLabel,
+                style = fittedStyle,
+                color = fontColor,
+                textRenderSpec = textRenderSpec,
+                textAlign = TextAlign.Start,
+                contentAlignment = Alignment.CenterStart,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("popup_label_${app.packageName}"),
+            )
+        }
     }
 }
 
@@ -1778,6 +1971,7 @@ private fun TopLeftStatusCluster(
     tagPrefix: String,
     onLongClickClock: () -> Unit,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     Column(
         modifier = modifier,
@@ -1786,6 +1980,7 @@ private fun TopLeftStatusCluster(
         ClockTextSlot(
             clockFlow = streams.clockText,
             fontColor = fontColor,
+            textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
             interactive = interactive,
             tagPrefix = tagPrefix,
@@ -1795,6 +1990,7 @@ private fun TopLeftStatusCluster(
         OperatorTextSlot(
             operatorFlow = streams.operatorName,
             secondaryFontColor = secondaryFontColor,
+            textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
             tagPrefix = tagPrefix,
         )
@@ -1809,6 +2005,7 @@ private fun TopLeftStatusCluster(
             paletteColors = paletteColors,
             fontOption = fontOption,
             fontColor = fontColor,
+            textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
             disableAnimations = !interactive,
             tagPrefix = tagPrefix,
@@ -1820,6 +2017,7 @@ private fun TopLeftStatusCluster(
             signalPreviewPercentState = signalPreviewPercentState,
             paletteColors = paletteColors,
             fontColor = fontColor,
+            textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
             disableAnimations = !interactive,
             tagPrefix = tagPrefix,
@@ -1835,12 +2033,14 @@ private fun ClockTextSlot(
     interactive: Boolean,
     tagPrefix: String,
     onLongClickClock: () -> Unit,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val timeText by clockFlow.collectAsStateWithLifecycle()
     AutoFitEndEllipsisText(
         text = timeText,
         baseStyle = MaterialTheme.typography.displayLarge,
         color = fontColor,
+        textRenderSpec = textRenderSpec,
         minScale = 0.65f,
         contentAlignment = Alignment.CenterStart,
         textMeasurer = textMeasurer,
@@ -1869,6 +2069,7 @@ private fun OperatorTextSlot(
     secondaryFontColor: Color,
     textMeasurer: TextMeasurer,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val operatorName by operatorFlow.collectAsStateWithLifecycle()
     val operatorDisplay = operatorName.ifEmpty { stringResource(R.string.no_operator) }
@@ -1876,6 +2077,7 @@ private fun OperatorTextSlot(
         text = operatorDisplay,
         baseStyle = MaterialTheme.typography.bodyMedium,
         color = secondaryFontColor,
+        textRenderSpec = textRenderSpec,
         minScale = 0.70f,
         contentAlignment = Alignment.CenterStart,
         textMeasurer = textMeasurer,
@@ -1900,6 +2102,7 @@ private fun CellularAndTrafficRow(
     textMeasurer: TextMeasurer,
     disableAnimations: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     Row(
         modifier = Modifier
@@ -1914,6 +2117,7 @@ private fun CellularAndTrafficRow(
             paletteColors = paletteColors,
             fontOption = fontOption,
             fontColor = fontColor,
+            textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
             disableAnimations = disableAnimations,
             tagPrefix = tagPrefix,
@@ -1945,6 +2149,7 @@ private fun CellularStatusPart(
     disableAnimations: Boolean,
     tagPrefix: String,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val cellular by cellularFlow.collectAsStateWithLifecycle()
     val previewPercent = if (disableAnimations) null else signalPreviewPercentState.value
@@ -1987,6 +2192,7 @@ private fun CellularStatusPart(
             text = networkDisplay,
             baseStyle = networkStyle,
             color = fontColor,
+            textRenderSpec = textRenderSpec,
             minScale = 0.70f,
             contentAlignment = Alignment.CenterStart,
             textMeasurer = textMeasurer,
@@ -2028,6 +2234,7 @@ private fun WifiStatusRow(
     textMeasurer: TextMeasurer,
     disableAnimations: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val wifi by wifiFlow.collectAsStateWithLifecycle()
     val previewPercent = if (disableAnimations) null else signalPreviewPercentState.value
@@ -2074,6 +2281,7 @@ private fun WifiStatusRow(
             text = "${displayedWifiPercent}%",
             baseStyle = MaterialTheme.typography.labelMedium,
             color = fontColor,
+            textRenderSpec = textRenderSpec,
             minScale = 0.70f,
             contentAlignment = Alignment.CenterStart,
             textMeasurer = textMeasurer,
@@ -2254,6 +2462,7 @@ private fun BatteryRingSlot(
     disableAnimations: Boolean = false,
     tagPrefix: String = "",
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val battery by batteryFlow.collectAsStateWithLifecycle()
     val effectivePercent = if (disableAnimations) {
@@ -2273,6 +2482,7 @@ private fun BatteryRingSlot(
         isScrubbingFlow = isScrubbingFlow,
         disableAnimations = disableAnimations,
         tagPrefix = tagPrefix,
+        textRenderSpec = textRenderSpec,
         modifier = modifier,
     )
 }
@@ -2291,6 +2501,7 @@ internal fun BatteryRingIndicator(
     isScrubbingFlow: StateFlow<Boolean>? = null,
     disableAnimations: Boolean = false,
     tagPrefix: String = "",
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     BatteryStyledIndicator(
         style = style,
@@ -2304,6 +2515,7 @@ internal fun BatteryRingIndicator(
         isScrubbingFlow = isScrubbingFlow,
         disableAnimations = disableAnimations,
         tagPrefix = tagPrefix,
+        textRenderSpec = textRenderSpec,
         modifier = modifier,
     )
 }
@@ -2325,6 +2537,7 @@ private fun AppListRow(
     onLaunch: (InstalledApp) -> Unit,
     onLongClick: (InstalledApp) -> Unit,
     testTagPrefix: String = "home_item_",
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val clickHandler = remember(app, onLaunch) { { onLaunch(app) } }
     val longClickHandler = remember(app, onLongClick) { { onLongClick(app) } }
@@ -2354,11 +2567,13 @@ private fun AppListRow(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
+        LauncherStyledText(
             text = app.label,
             style = fittedStyle,
             color = fontColor,
+            textRenderSpec = textRenderSpec,
             textAlign = TextAlign.End,
+            contentAlignment = Alignment.CenterEnd,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -2378,10 +2593,12 @@ private fun AppListRow(
 @Composable
 private fun HomeAppRow(
     app: InstalledApp,
+    itemIndex: Int,
     homeIconStyle: HomeIconStyle,
     iconsReadyRevision: Int,
     fontColor: Color,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    getCachedAppColor: (InstalledApp) -> Color?,
     maxTextWidthPx: Int,
     maxTextHeightPx: Int,
     maxTextWidthDp: Dp,
@@ -2391,6 +2608,7 @@ private fun HomeAppRow(
     rowBoundsMap: MutableMap<String, Rect>? = null,
     onLaunch: (InstalledApp) -> Unit,
     onLongClick: (InstalledApp) -> Unit,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     if (rowBoundsMap != null) {
         DisposableEffect(app.componentKey, rowBoundsMap) {
@@ -2402,16 +2620,39 @@ private fun HomeAppRow(
     val cachedSystemIcon = remember(app.packageName, iconsReadyRevision, homeIconStyle) {
         if (homeIconStyle == HomeIconStyle.SYSTEM) getCachedAppIcon(app) else null
     }
+    val cachedAppColor = remember(app.packageName, iconsReadyRevision, homeIconStyle) {
+        if (homeIconStyle == HomeIconStyle.COLOR_DOT) getCachedAppColor(app) else null
+    }
     val labelStyle = MaterialTheme.typography.headlineLarge
-    val fittedStyle = remember(app.label, maxTextWidthPx, maxTextHeightPx, labelStyle, textMeasurer) {
+    val displayLabel = remember(app.label, homeIconStyle) {
+        formatAppDisplayLabel(app.label, homeIconStyle)
+    }
+    val fittedStyle = remember(displayLabel, maxTextWidthPx, maxTextHeightPx, labelStyle, textMeasurer) {
         computeAutoFitTextStyle(
-            text = app.label,
+            text = displayLabel,
             baseStyle = labelStyle,
             maxWidthPx = maxTextWidthPx,
             maxHeightPx = maxTextHeightPx,
             textMeasurer = textMeasurer,
             minScale = 0.70f,
         )
+    }
+    val density = LocalDensity.current
+    val slotWidthDp = remember(homeIconStyle) { homeLeadingSlotWidthDp(homeIconStyle, isPopup = false) }
+    val spacerDp = remember(homeIconStyle) { homeLeadingSpacerDp(homeIconStyle, isPopup = false) }
+    val markerStyle = remember(homeIconStyle, itemIndex, labelStyle, slotWidthDp, density, textMeasurer) {
+        if (homeIconStyle == HomeIconStyle.NUMBER) {
+            val slotWidthPx = with(density) { slotWidthDp.roundToPx() }.coerceAtLeast(1)
+            computeAutoFitTextStyle(
+                text = formatOrdinalMarker(itemIndex),
+                baseStyle = labelStyle,
+                maxWidthPx = slotWidthPx,
+                textMeasurer = textMeasurer,
+                minScale = 0.65f,
+            )
+        } else {
+            labelStyle
+        }
     }
 
     Row(
@@ -2444,20 +2685,39 @@ private fun HomeAppRow(
         horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HomeAppIcon(
-            app = app,
-            style = homeIconStyle,
-            cachedSystemIcon = cachedSystemIcon,
-            modifier = Modifier
-                .size(22.dp)
-                .testTag("${tagPrefix}home_icon_${app.packageName}"),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = app.label,
+        if (homeIconStyle.hasLeadingSlot()) {
+            val leadingModifier = if (
+                homeIconStyle == HomeIconStyle.SYSTEM ||
+                homeIconStyle == HomeIconStyle.CIRCLE_IN_CIRCLE ||
+                homeIconStyle == HomeIconStyle.MONOGRAM
+            ) {
+                Modifier.size(22.dp)
+            } else {
+                Modifier
+                    .width(slotWidthDp)
+                    .heightIn(min = 22.dp)
+            }
+            HomeAppLeadingMarker(
+                app = app,
+                style = homeIconStyle,
+                itemIndex = itemIndex,
+                cachedSystemIcon = cachedSystemIcon,
+                cachedAppColor = cachedAppColor,
+                fontColor = fontColor,
+                markerTextStyle = markerStyle,
+                isPopup = false,
+                textRenderSpec = textRenderSpec,
+                modifier = leadingModifier.testTag("${tagPrefix}home_icon_${app.packageName}"),
+            )
+            Spacer(modifier = Modifier.width(spacerDp))
+        }
+        LauncherStyledText(
+            text = displayLabel,
             style = fittedStyle,
             color = fontColor,
+            textRenderSpec = textRenderSpec,
             textAlign = TextAlign.Start,
+            contentAlignment = Alignment.CenterStart,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -2488,6 +2748,7 @@ internal fun AutoFitEndEllipsisText(
     color: Color,
     modifier: Modifier = Modifier,
     textModifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
     textAlign: TextAlign = TextAlign.Start,
     contentAlignment: Alignment = Alignment.TopStart,
     minScale: Float = 0.70f,
@@ -2509,11 +2770,13 @@ internal fun AutoFitEndEllipsisText(
                 minScale = minScale,
             )
         }
-        Text(
+        LauncherStyledText(
             text = text,
             style = fittedStyle,
             color = color,
+            textRenderSpec = textRenderSpec,
             textAlign = textAlign,
+            contentAlignment = contentAlignment,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -2611,6 +2874,7 @@ private fun BottomLeftDateAndWeather(
     tagPrefix: String,
     onLongClickWeather: () -> Unit,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Column(
@@ -2636,6 +2900,7 @@ private fun BottomLeftDateAndWeather(
         BottomDateSlot(
             dateTextFlow = dateTextFlow,
             textColor = textColor,
+            textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
             tagPrefix = tagPrefix,
         )
@@ -2652,6 +2917,7 @@ private fun BottomLeftDateAndWeather(
                         text = stringResource(R.string.weather_choose_city),
                         baseStyle = MaterialTheme.typography.bodyMedium,
                         color = textColor,
+                        textRenderSpec = textRenderSpec,
                         minScale = 0.70f,
                         contentAlignment = Alignment.CenterStart,
                         textMeasurer = textMeasurer,
@@ -2665,6 +2931,7 @@ private fun BottomLeftDateAndWeather(
                         text = stringResource(R.string.weather_unavailable),
                         baseStyle = MaterialTheme.typography.bodyMedium,
                         color = textColor,
+                        textRenderSpec = textRenderSpec,
                         minScale = 0.70f,
                         contentAlignment = Alignment.CenterStart,
                         textMeasurer = textMeasurer,
@@ -2680,6 +2947,7 @@ private fun BottomLeftDateAndWeather(
                         text = "${snapshot.temperatureC}°C, $conditionText",
                         baseStyle = MaterialTheme.typography.bodyMedium,
                         color = textColor,
+                        textRenderSpec = textRenderSpec,
                         minScale = 0.70f,
                         contentAlignment = Alignment.CenterStart,
                         textMeasurer = textMeasurer,
@@ -2709,12 +2977,14 @@ private fun BottomDateSlot(
     textColor: Color,
     textMeasurer: TextMeasurer,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val dateText by dateTextFlow.collectAsStateWithLifecycle()
     AutoFitEndEllipsisText(
         text = dateText,
         baseStyle = MaterialTheme.typography.bodyMedium,
         color = textColor,
+        textRenderSpec = textRenderSpec,
         minScale = 0.70f,
         contentAlignment = Alignment.CenterStart,
         textMeasurer = textMeasurer,
@@ -3155,6 +3425,7 @@ private fun MinimalSearchBar(
     onClear: () -> Unit,
     onSearchAction: () -> Unit,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val placeholderColor = if (fontColor == PureWhite) {
         MaterialTheme.colorScheme.onSurfaceVariant
@@ -3190,6 +3461,7 @@ private fun MinimalSearchBar(
                     text = stringResource(R.string.search_placeholder),
                     baseStyle = MaterialTheme.typography.bodyMedium,
                     color = placeholderColor,
+                    textRenderSpec = textRenderSpec,
                     minScale = 0.70f,
                     contentAlignment = Alignment.CenterStart,
                     textMeasurer = textMeasurer,
@@ -3203,6 +3475,7 @@ private fun MinimalSearchBar(
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = fontColor,
+                        shadow = textRenderSpec.searchFieldShadow,
                     ),
                     cursorBrush = SolidColor(fontColor),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

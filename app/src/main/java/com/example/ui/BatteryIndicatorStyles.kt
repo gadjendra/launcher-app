@@ -100,6 +100,7 @@ internal fun BatteryStyledIndicator(
     disableAnimations: Boolean = false,
     isPreview: Boolean = false,
     tagPrefix: String = "",
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val displayedPercent = percent.coerceIn(0, 100)
     val description = stringResource(R.string.battery_ring_description, displayedPercent)
@@ -246,6 +247,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -264,6 +266,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -282,6 +285,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -300,6 +304,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -318,6 +323,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -336,6 +342,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -354,6 +361,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -372,6 +380,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -390,6 +399,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -408,6 +418,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -426,6 +437,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
 
@@ -444,6 +456,7 @@ internal fun BatteryStyledIndicator(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
             )
         }
     }
@@ -460,6 +473,7 @@ private fun BatteryPercentLabel(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
     inlineBolt: Boolean = false,
     maxWidthDp: androidx.compose.ui.unit.Dp = 64.dp,
     boltSizeDp: androidx.compose.ui.unit.Dp = 16.dp,
@@ -484,7 +498,9 @@ private fun BatteryPercentLabel(
                 text = "$displayedPercent%",
                 baseStyle = textStyle,
                 color = fontColor,
+                textRenderSpec = textRenderSpec,
                 textAlign = TextAlign.Center,
+                contentAlignment = Alignment.Center,
                 minScale = 0.60f,
                 modifier = Modifier.widthIn(max = maxWidthDp),
                 textModifier = Modifier
@@ -513,7 +529,9 @@ private fun BatteryPercentLabel(
                 text = "$displayedPercent%",
                 baseStyle = textStyle,
                 color = fontColor,
+                textRenderSpec = textRenderSpec,
                 textAlign = TextAlign.Center,
+                contentAlignment = Alignment.Center,
                 minScale = 0.60f,
                 modifier = Modifier.widthIn(max = maxWidthDp),
                 textModifier = Modifier
@@ -550,6 +568,7 @@ private fun RingBatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Box(
         modifier = modifier.drawWithCache {
@@ -610,6 +629,7 @@ private fun RingBatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
         )
     }
 }
@@ -629,6 +649,7 @@ private fun LiquidLevelBatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Box(
         modifier = modifier.drawWithCache {
@@ -722,6 +743,7 @@ private fun LiquidLevelBatteryContent(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
                 maxWidthDp = 56.dp,
                 boltSizeDp = 14.dp,
             )
@@ -744,6 +766,7 @@ private fun Arc270BatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Box(
         modifier = modifier.drawWithCache {
@@ -822,6 +845,7 @@ private fun Arc270BatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
         )
     }
 }
@@ -841,6 +865,7 @@ private fun SemicircleBatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Box(
         modifier = modifier.drawWithCache {
@@ -973,6 +998,7 @@ private fun SemicircleBatteryContent(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
                 inlineBolt = true,
                 maxWidthDp = 68.dp,
                 boltSizeDp = 14.dp,
@@ -996,6 +1022,7 @@ private fun HorizontalBarBatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Column(
         modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 4.dp),
@@ -1012,6 +1039,7 @@ private fun HorizontalBarBatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
             inlineBolt = true,
             maxWidthDp = 82.dp,
             boltSizeDp = 15.dp,
@@ -1115,6 +1143,7 @@ private fun Segments10BatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Column(
         modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 3.dp),
@@ -1131,6 +1160,7 @@ private fun Segments10BatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
             inlineBolt = true,
             maxWidthDp = 82.dp,
             boltSizeDp = 15.dp,
@@ -1206,6 +1236,7 @@ private fun VerticalBarBatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Row(
         modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 4.dp),
@@ -1282,6 +1313,7 @@ private fun VerticalBarBatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
             maxWidthDp = 62.dp,
             boltSizeDp = 15.dp,
         )
@@ -1303,6 +1335,7 @@ private fun BatteryIconBatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Row(
         modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 2.dp),
@@ -1403,6 +1436,7 @@ private fun BatteryIconBatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
             maxWidthDp = 58.dp,
             boltSizeDp = 15.dp,
         )
@@ -1424,6 +1458,7 @@ private fun Dots10BatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Column(
         modifier = modifier.padding(horizontal = if (isPreview) 1.dp else 2.dp),
@@ -1440,6 +1475,7 @@ private fun Dots10BatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
             inlineBolt = true,
             maxWidthDp = 82.dp,
             boltSizeDp = 15.dp,
@@ -1517,6 +1553,7 @@ private fun DigitsBatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Column(
         modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 4.dp),
@@ -1533,6 +1570,7 @@ private fun DigitsBatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
             inlineBolt = true,
             maxWidthDp = 88.dp,
             boltSizeDp = 16.dp,
@@ -1565,6 +1603,7 @@ private fun Rays20BatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Box(
         modifier = modifier.drawWithCache {
@@ -1656,6 +1695,7 @@ private fun Rays20BatteryContent(
             staticVisuals = staticVisuals,
             isPreview = isPreview,
             tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
             maxWidthDp = 56.dp,
             boltSizeDp = 14.dp,
         )
@@ -1677,6 +1717,7 @@ private fun Honeycomb12BatteryContent(
     staticVisuals: Boolean,
     isPreview: Boolean,
     tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
 ) {
     Box(
         modifier = modifier.drawWithCache {
@@ -1726,6 +1767,7 @@ private fun Honeycomb12BatteryContent(
                 staticVisuals = staticVisuals,
                 isPreview = isPreview,
                 tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
                 maxWidthDp = 52.dp,
                 boltSizeDp = 14.dp,
             )

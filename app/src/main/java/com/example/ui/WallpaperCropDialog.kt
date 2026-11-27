@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -144,6 +145,7 @@ internal fun WallpaperCropDialog(
     uiState: LauncherUiState = LauncherUiState(),
     statusStreams: DeviceStatusStreams? = null,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap? = { null },
+    getCachedAppColor: (InstalledApp) -> Color? = { null },
     isApplying: Boolean = false,
     onConfirm: (transform: WallpaperCropTransform, targetWidthPx: Int, targetHeightPx: Int) -> Unit,
     onCancel: () -> Unit,
@@ -428,6 +430,7 @@ internal fun WallpaperCropDialog(
                         uiState = uiState,
                         statusStreams = statusStreams,
                         getCachedAppIcon = getCachedAppIcon,
+                        getCachedAppColor = getCachedAppColor,
                     )
                 }
 
@@ -889,6 +892,7 @@ private fun LauncherHomeTemplateOverlay(
     uiState: LauncherUiState,
     statusStreams: DeviceStatusStreams?,
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
+    getCachedAppColor: (InstalledApp) -> Color? = { null },
 ) {
     val density = LocalDensity.current
     val virtualWidthDp = with(density) { screenWidthPx.coerceAtLeast(1).toDp() }
@@ -927,6 +931,7 @@ private fun LauncherHomeTemplateOverlay(
                     selectedBucketState = remember { androidx.compose.runtime.mutableStateOf<Char?>(null) },
                     textMeasurer = textMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
+                    getCachedAppColor = getCachedAppColor,
                     systemBarsPadding = systemBarsPadding,
                     isTemplatePreview = true,
                 )

@@ -19,11 +19,14 @@ import com.example.data.IndicatorPaletteColors
 import com.example.data.IndicatorPalettePreset
 import com.example.data.LauncherFontOption
 import com.example.data.LauncherFontSettings
+import com.example.data.LauncherTextStyle
 import com.example.data.MAX_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.MAX_HOME_APPS
+import com.example.data.MAX_TEXT_STYLE_STRENGTH
 import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
+import com.example.data.MIN_TEXT_STYLE_STRENGTH
 import com.example.data.NoOpFontSettingsRepository
 import com.example.data.NoOpIndicatorColorRepository
 import com.example.data.NoOpWallpaperRepository
@@ -89,7 +92,7 @@ data class LauncherUiState(
     val launchErrorAppLabel: String? = null,
     val weatherState: StoredWeatherState = StoredWeatherState(),
     val cityPickerState: CityPickerUiState = CityPickerUiState(),
-    val homeIconStyle: HomeIconStyle = HomeIconStyle.GEOMETRY,
+    val homeIconStyle: HomeIconStyle = HomeIconStyle.SYSTEM,
     val wallpaperSettings: WallpaperSettings = WallpaperSettings(),
     val wallpaperBitmap: ImageBitmap? = null,
     val wallpaperErrorMessage: String? = null,
@@ -120,6 +123,7 @@ class LauncherViewModel(
     private val liveWallpaperAdjustments = MutableStateFlow<Triple<Float, Float, Float>?>(null)
     private val liveVignetteSettings = MutableStateFlow<VignetteSettings?>(null)
     private val liveFontColor = MutableStateFlow<Color?>(null)
+    private val liveTextStyleStrength = MutableStateFlow<Float?>(null)
     private val liveAlphabetSettings = MutableStateFlow<Pair<Float, Float>?>(null)
     private val liveCustomIndicatorColors = MutableStateFlow<IndicatorPaletteColors?>(null)
     private val wallpaperErrorMessage = MutableStateFlow<String?>(null)
@@ -129,6 +133,7 @@ class LauncherViewModel(
     private var wallpaperSaveJob: Job? = null
     private var vignetteSaveJob: Job? = null
     private var fontColorSaveJob: Job? = null
+    private var textStyleStrengthSaveJob: Job? = null
     private var alphabetSaveJob: Job? = null
     private var customIndicatorSaveJob: Job? = null
     private var wallpaperLoadJob: Job? = null
@@ -249,13 +254,20 @@ class LauncherViewModel(
         )
     }
 
+    private val liveFontOverridesBundle = combine(
+        liveFontColor,
+        liveTextStyleStrength,
+        liveAlphabetSettings,
+    ) { liveFont, liveStrength, liveAlphabet ->
+        Triple(liveFont, liveStrength, liveAlphabet)
+    }
+
     private val appearanceUiBundle = combine(
         indicatorColorRepository.settings,
         fontSettingsRepository.settings,
         liveCustomIndicatorColors,
-        liveFontColor,
-        liveAlphabetSettings,
-    ) { indicatorColors, fontSettings, liveCustom, liveFont, liveAlphabet ->
+        liveFontOverridesBundle,
+    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet) ->
         val effectiveIndicator = if (liveCustom != null) {
             indicatorColors.copy(
                 selectedPreset = IndicatorPalettePreset.CUSTOM,
@@ -266,6 +278,7 @@ class LauncherViewModel(
         }
         val effectiveFont = fontSettings.copy(
             fontColor = liveFont ?: fontSettings.fontColor,
+            textStyleStrength = liveStrength ?: fontSettings.textStyleStrength,
             alphabetTextSizeSp = liveAlphabet?.first ?: fontSettings.alphabetTextSizeSp,
             alphabetTouchWidthDp = liveAlphabet?.second ?: fontSettings.alphabetTouchWidthDp,
         )
@@ -356,6 +369,10 @@ class LauncherViewModel(
 
     fun getCachedAppIcon(app: InstalledApp): ImageBitmap? {
         return repository.getCachedAppIcon(app)
+    }
+
+    fun getCachedAppColor(app: InstalledApp): Color? {
+        return repository.getCachedAppColor(app)
     }
 
     fun onSearchQueryChange(query: String) {
@@ -720,9 +737,32 @@ class LauncherViewModel(
         }
     }
 
+    fun onSelectTextStyle(style: LauncherTextStyle) {
+        viewModelScope.launch {
+            fontSettingsRepository.selectTextStyle(style)
+        }
+    }
+
+    fun onUpdateTextStyleStrengthChange(strength: Float, persistNow: Boolean) {
+        val clamped = strength.coerceIn(MIN_TEXT_STYLE_STRENGTH, MAX_TEXT_STYLE_STRENGTH)
+        liveTextStyleStrength.value = clamped
+        textStyleStrengthSaveJob?.cancel()
+        textStyleStrengthSaveJob = viewModelScope.launch {
+            if (!persistNow) {
+                delay(200)
+            }
+            fontSettingsRepository.updateTextStyleStrength(clamped)
+            if (liveTextStyleStrength.value == clamped) {
+                liveTextStyleStrength.value = null
+            }
+        }
+    }
+
     fun onResetFontSettings() {
         fontColorSaveJob?.cancel()
+        textStyleStrengthSaveJob?.cancel()
         liveFontColor.value = PureWhite
+        liveTextStyleStrength.value = null
         viewModelScope.launch {
             fontSettingsRepository.resetToDefault()
             liveFontColor.value = null

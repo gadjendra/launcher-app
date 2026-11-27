@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.LruCache
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
@@ -20,7 +22,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.HomeIconStyle
 import com.example.model.InstalledApp
 import com.example.ui.AppIconMapper
-import com.example.ui.preloadGeometryGlyphSpecs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -37,7 +38,7 @@ const val MAX_HOME_APPS = 8
 interface AppsRepository {
     val homeAppKeys: Flow<List<String>>
     val homeIconStyle: Flow<HomeIconStyle>
-        get() = flowOf(HomeIconStyle.GEOMETRY)
+        get() = flowOf(HomeIconStyle.SYSTEM)
     suspend fun loadInstalledApps(): List<InstalledApp>
     suspend fun preloadAppIcons(apps: List<InstalledApp>) {}
     suspend fun preloadAppIconsChanged(apps: List<InstalledApp>): Boolean {
@@ -45,6 +46,7 @@ interface AppsRepository {
         return false
     }
     fun getCachedAppIcon(app: InstalledApp): ImageBitmap? = null
+    fun getCachedAppColor(app: InstalledApp): Color? = null
     suspend fun addHomeApp(componentKey: String): Boolean
     suspend fun removeHomeApp(componentKey: String)
     suspend fun saveHomeAppOrder(orderedKeys: List<String>)
@@ -63,8 +65,9 @@ class AndroidAppsRepository(
     private val homeOrderKey = stringPreferencesKey("home_apps_order")
     private val homeIconStyleKey = stringPreferencesKey("home_icon_style")
 
-    // Bounded cache keyed by package name sized to exact display pixels (32dp) so icons are never decoded during scrolling
+    // Bounded caches keyed by package name sized to display pixels (32dp) so neither icons nor colors are computed during scrolling
     private val iconCache = LruCache<String, ImageBitmap>(320)
+    private val iconColorCache = LruCache<String, Int>(320)
     private val iconSizePx: Int by lazy {
         val density = context.resources.displayMetrics.density
         (32f * density).roundToInt().coerceIn(32, 64)
@@ -146,23 +149,31 @@ class AndroidAppsRepository(
 
     override suspend fun preloadAppIconsChanged(apps: List<InstalledApp>): Boolean = withContext(Dispatchers.IO) {
         AppIconMapper.preload(apps)
-        preloadGeometryGlyphSpecs(apps)
 
         val pm = context.packageManager
         val targetPx = iconSizePx
         var addedAny = false
         for (app in apps) {
             val cacheKey = app.packageName
-            if (iconCache.get(cacheKey) != null) continue
+            val hasIcon = iconCache.get(cacheKey) != null
+            val hasColor = iconColorCache.get(cacheKey) != null
+            if (hasIcon && hasColor) continue
             runCatching {
                 val drawable = runCatching {
                     pm.getActivityIcon(ComponentName(app.packageName, app.activityName))
                 }.getOrElse {
                     pm.getApplicationIcon(app.packageName)
                 }
-                val bitmap = drawable.toBitmap(width = targetPx, height = targetPx).asImageBitmap()
-                iconCache.put(cacheKey, bitmap)
-                addedAny = true
+                val rawBitmap = drawable.toBitmap(width = targetPx, height = targetPx)
+                if (!hasIcon) {
+                    iconCache.put(cacheKey, rawBitmap.asImageBitmap())
+                    addedAny = true
+                }
+                if (!hasColor) {
+                    val primaryArgb = extractPrimaryIconColorArgb(rawBitmap)
+                    iconColorCache.put(cacheKey, primaryArgb)
+                    addedAny = true
+                }
             }
         }
         addedAny
@@ -170,6 +181,11 @@ class AndroidAppsRepository(
 
     override fun getCachedAppIcon(app: InstalledApp): ImageBitmap? {
         return iconCache.get(app.packageName)
+    }
+
+    override fun getCachedAppColor(app: InstalledApp): Color? {
+        val argb = iconColorCache.get(app.packageName) ?: return null
+        return if (argb == NO_EXTRACTED_COLOR_SENTINEL) null else Color(argb)
     }
 
     override suspend fun addHomeApp(componentKey: String): Boolean {
@@ -287,4 +303,70 @@ class AndroidAppsRepository(
             runCatching { context.startActivity(fallback) }
         }
     }
+}
+
+private const val NO_EXTRACTED_COLOR_SENTINEL = 0
+
+private class ColorBucketAccum(
+    var weightSum: Float = 0f,
+    var redSum: Float = 0f,
+    var greenSum: Float = 0f,
+    var blueSum: Float = 0f,
+)
+
+internal fun extractPrimaryIconColor(bitmap: Bitmap): Color? {
+    val argb = extractPrimaryIconColorArgb(bitmap)
+    return if (argb == NO_EXTRACTED_COLOR_SENTINEL) null else Color(argb)
+}
+
+internal fun extractPrimaryIconColorArgb(bitmap: Bitmap): Int {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 0 || height <= 0) return NO_EXTRACTED_COLOR_SENTINEL
+
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+
+    val buckets = HashMap<Int, ColorBucketAccum>(64)
+    for (pixel in pixels) {
+        val alpha = (pixel ushr 24) and 0xFF
+        if (alpha < 96) continue
+
+        val r = (pixel ushr 16) and 0xFF
+        val g = (pixel ushr 8) and 0xFF
+        val b = pixel and 0xFF
+
+        val maxC = maxOf(r, maxOf(g, b))
+        val minC = minOf(r, minOf(g, b))
+        val sat = if (maxC == 0) 0f else (maxC - minC).toFloat() / maxC.toFloat()
+        val brightness = maxC / 255f
+        val alphaWeight = alpha / 255f
+        val weight = if (sat >= 0.22f && brightness >= 0.15f) {
+            alphaWeight * (1f + 4f * sat)
+        } else {
+            alphaWeight * 0.35f
+        }
+
+        val bucketKey = ((r ushr 4) shl 8) or ((g ushr 4) shl 4) or (b ushr 4)
+        val bucket = buckets.getOrPut(bucketKey) { ColorBucketAccum() }
+        bucket.weightSum += weight
+        bucket.redSum += r * weight
+        bucket.greenSum += g * weight
+        bucket.blueSum += b * weight
+    }
+
+    if (buckets.isEmpty()) return NO_EXTRACTED_COLOR_SENTINEL
+
+    var bestBucket: ColorBucketAccum? = null
+    for (bucket in buckets.values) {
+        if (bestBucket == null || bucket.weightSum > bestBucket.weightSum) {
+            bestBucket = bucket
+        }
+    }
+    val winner = bestBucket ?: return NO_EXTRACTED_COLOR_SENTINEL
+    val w = winner.weightSum.coerceAtLeast(0.0001f)
+    val avgR = (winner.redSum / w).roundToInt().coerceIn(0, 255)
+    val avgG = (winner.greenSum / w).roundToInt().coerceIn(0, 255)
+    val avgB = (winner.blueSum / w).roundToInt().coerceIn(0, 255)
+    return android.graphics.Color.argb(255, avgR, avgG, avgB)
 }

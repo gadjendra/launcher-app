@@ -56,6 +56,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontStyle
@@ -67,13 +68,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.DEFAULT_TEXT_STYLE_STRENGTH
 import com.example.data.LauncherFontCategory
 import com.example.data.LauncherFontOption
 import com.example.data.LauncherFontSettings
+import com.example.data.LauncherTextStyle
 import com.example.data.MAX_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP
+import com.example.data.MAX_TEXT_STYLE_STRENGTH
 import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
+import com.example.data.MIN_TEXT_STYLE_STRENGTH
 import com.example.ui.theme.BatteryHighGreen
 import com.example.ui.theme.BatteryLowRed
 import com.example.ui.theme.BatteryMediumYellow
@@ -112,6 +117,8 @@ internal fun FontSettingsDialog(
     settings: LauncherFontSettings,
     onSelectFont: (LauncherFontOption) -> Unit,
     onUpdateFontColor: (Color, Boolean) -> Unit,
+    onSelectTextStyle: (LauncherTextStyle) -> Unit = {},
+    onUpdateTextStyleStrength: (Float, Boolean) -> Unit = { _, _ -> },
     onReset: () -> Unit,
     onUpdateAlphabetSettings: (Float?, Float?, Boolean) -> Unit = { _, _, _ -> },
     onResetAlphabet: () -> Unit = {},
@@ -120,8 +127,8 @@ internal fun FontSettingsDialog(
     val strictFonts = remember {
         LauncherFontOption.entries.filter { it.category == LauncherFontCategory.STRICT }
     }
-    val hackerFonts = remember {
-        LauncherFontOption.entries.filter { it.category == LauncherFontCategory.HACKER }
+    val consoleFonts = remember {
+        LauncherFontOption.entries.filter { it.category == LauncherFontCategory.CONSOLE }
     }
 
     val initialHsv = remember {
@@ -233,13 +240,13 @@ internal fun FontSettingsDialog(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = stringResource(R.string.font_category_hacker),
+                text = stringResource(R.string.font_category_console),
                 style = MaterialTheme.typography.labelMedium,
                 color = MutedSilver,
             )
             Spacer(modifier = Modifier.height(6.dp))
             FontOptionGrid(
-                options = hackerFonts,
+                options = consoleFonts,
                 selectedOption = settings.fontOption,
                 onSelect = onSelectFont,
             )
@@ -398,6 +405,15 @@ internal fun FontSettingsDialog(
                     modifier = Modifier.testTag("font_brightness_slider"),
                 )
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            TextStyleEffectSection(
+                selectedStyle = settings.textStyle,
+                strength = settings.textStyleStrength,
+                onSelectStyle = onSelectTextStyle,
+                onStrengthChange = onUpdateTextStyleStrength,
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -585,6 +601,140 @@ private fun AlphabetSliderRow(
 }
 
 @Composable
+private fun TextStyleEffectSection(
+    selectedStyle: LauncherTextStyle,
+    strength: Float,
+    onSelectStyle: (LauncherTextStyle) -> Unit,
+    onStrengthChange: (Float, Boolean) -> Unit,
+) {
+    val isEffectActive = selectedStyle != LauncherTextStyle.NONE
+    val strengthPercentText = remember(strength) {
+        "${kotlin.math.round(strength.coerceIn(MIN_TEXT_STYLE_STRENGTH, MAX_TEXT_STYLE_STRENGTH) * 100f).toInt()}%"
+    }
+    val onSliderChange = remember(onStrengthChange) {
+        { value: Float -> onStrengthChange(value, false) }
+    }
+    val onSliderFinish = remember(onStrengthChange) {
+        { value: Float -> onStrengthChange(value, true) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(VoidBlack)
+            .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+            .testTag("font_text_style_section"),
+    ) {
+        Text(
+            text = stringResource(R.string.font_text_style_section),
+            style = MaterialTheme.typography.labelMedium,
+            color = SoftWhite,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        LauncherTextStyle.entries.chunked(2).forEachIndexed { rowIdx, pair ->
+            if (rowIdx > 0) {
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                pair.forEach { style ->
+                    val label = when (style) {
+                        LauncherTextStyle.NONE -> stringResource(R.string.font_text_style_none)
+                        LauncherTextStyle.SHADOW -> stringResource(R.string.font_text_style_shadow)
+                        LauncherTextStyle.GLOW -> stringResource(R.string.font_text_style_glow)
+                        LauncherTextStyle.OUTLINE -> stringResource(R.string.font_text_style_outline)
+                    }
+                    val selected = selectedStyle == style
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) ObsidianSurfaceVariant else VoidBlack.copy(alpha = 0.5f))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) PureWhite.copy(alpha = 0.65f) else HairlineBorder,
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .clickable { onSelectStyle(style) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("font_text_style_${style.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = if (selected) 2.dp else 1.5.dp,
+                                    color = if (selected) PureWhite else MutedSilver,
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (selected) PureWhite else SoftWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val strengthLabel = stringResource(R.string.font_text_style_strength_label)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = strengthLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isEffectActive) SoftWhite else MutedSilver.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+            )
+            Text(
+                text = strengthPercentText,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isEffectActive) MutedSilver else MutedSilver.copy(alpha = 0.45f),
+                modifier = Modifier.testTag("font_text_style_strength_value"),
+            )
+        }
+        AppTouchSlider(
+            value = strength,
+            valueRange = MIN_TEXT_STYLE_STRENGTH..MAX_TEXT_STYLE_STRENGTH,
+            contentDescription = strengthLabel,
+            enabled = isEffectActive,
+            onValueChange = onSliderChange,
+            onValueChangeFinished = onSliderFinish,
+            modifier = Modifier.testTag("font_text_style_strength_slider"),
+        )
+    }
+}
+
+@Composable
 private fun FontPreviewCard(
     settings: LauncherFontSettings,
     modifier: Modifier = Modifier,
@@ -592,6 +742,38 @@ private fun FontPreviewCard(
     val previewFamily = settings.fontOption.fontFamily
     val previewColor = settings.fontColor
     val isDefault = settings.fontOption == LauncherFontOption.DEFAULT
+    val textRenderSpec = rememberLauncherTextRenderSpec(
+        textStyle = settings.textStyle,
+        strength = settings.textStyleStrength,
+        fontColor = previewColor,
+    )
+    val timeStyle = remember(previewFamily, isDefault) {
+        androidx.compose.ui.text.TextStyle(
+            fontFamily = previewFamily,
+            fontWeight = if (isDefault) FontWeight.Light else FontWeight.Normal,
+            fontStyle = FontStyle.Normal,
+            fontSize = 36.sp,
+            lineHeight = 40.sp,
+        )
+    }
+    val dateWeatherStyle = remember(previewFamily) {
+        androidx.compose.ui.text.TextStyle(
+            fontFamily = previewFamily,
+            fontWeight = FontWeight.Normal,
+            fontStyle = FontStyle.Normal,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
+    }
+    val appsStyle = remember(previewFamily) {
+        androidx.compose.ui.text.TextStyle(
+            fontFamily = previewFamily,
+            fontWeight = FontWeight.Bold,
+            fontStyle = FontStyle.Normal,
+            fontSize = 18.sp,
+            lineHeight = 24.sp,
+        )
+    }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
@@ -600,38 +782,29 @@ private fun FontPreviewCard(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.Start,
     ) {
-        Text(
+        LauncherStyledText(
             text = stringResource(R.string.font_preview_time),
-            fontFamily = previewFamily,
-            fontWeight = if (isDefault) FontWeight.Light else FontWeight.Normal,
-            fontStyle = FontStyle.Normal,
-            fontSize = 36.sp,
-            lineHeight = 40.sp,
+            style = timeStyle,
             color = previewColor,
+            textRenderSpec = textRenderSpec,
             maxLines = 1,
             modifier = Modifier.testTag("font_preview_time"),
         )
         Spacer(modifier = Modifier.height(2.dp))
-        Text(
+        LauncherStyledText(
             text = stringResource(R.string.font_preview_date_weather),
-            fontFamily = previewFamily,
-            fontWeight = FontWeight.Normal,
-            fontStyle = FontStyle.Normal,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
+            style = dateWeatherStyle,
             color = previewColor.copy(alpha = 0.90f),
+            textRenderSpec = textRenderSpec,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(modifier = Modifier.height(6.dp))
-        Text(
+        LauncherStyledText(
             text = stringResource(R.string.font_preview_apps),
-            fontFamily = previewFamily,
-            fontWeight = FontWeight.Bold,
-            fontStyle = FontStyle.Normal,
-            fontSize = 18.sp,
-            lineHeight = 24.sp,
+            style = appsStyle,
             color = previewColor,
+            textRenderSpec = textRenderSpec,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("font_preview_apps"),
@@ -852,6 +1025,8 @@ internal fun AppTouchSlider(
                         currentOnValueChangeFinished(coerced)
                         true
                     }
+                } else {
+                    disabled()
                 }
             }
             .pointerInput(enabled) {

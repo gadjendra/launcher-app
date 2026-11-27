@@ -70,6 +70,8 @@ import com.example.data.calculateInSampleSize
 import com.example.data.parseCurrentWeatherJson
 import com.example.data.parseGeocodingJson
 import com.example.data.parseNominatimReverseJson
+import com.example.data.extractPrimaryIconColor
+import com.example.data.extractPrimaryIconColorArgb
 import com.example.model.HomeIconStyle
 import com.example.model.InstalledApp
 import com.example.model.toStableList
@@ -78,7 +80,6 @@ import com.example.ui.LauncherScreen
 import com.example.ui.LauncherViewModel
 import com.example.ui.batteryColorForPercent
 import com.example.ui.computeAutoFitTextStyle
-import com.example.ui.generateGeometryGlyphSpec
 import com.example.ui.theme.BatteryHighGreen
 import com.example.ui.theme.BatteryLowRed
 import com.example.ui.theme.BatteryMediumYellow
@@ -1189,7 +1190,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `home icon mapper detects missing linear icons and geometry generator is deterministic and distinct`() {
+    fun `home icon mapper, HomeIconStyle migration, and primary icon color extractor work reliably`() {
         val camera = InstalledApp("Камера", "com.android.camera", "Main")
         val ozon = InstalledApp("Ozon", "ru.ozon.app.android", "Main")
         val sber = InstalledApp("СберБанк", "ru.sberbankmobile", "Main")
@@ -1200,22 +1201,59 @@ class ExampleRobolectricTest {
         assertEquals(null, AppIconMapper.matchedLinearIconOrNull(sber))
         assertEquals(null, AppIconMapper.matchedLinearIconOrNull(yandexGo))
 
-        val spec1 = generateGeometryGlyphSpec("${ozon.packageName}|${ozon.label}")
-        val spec1Repeat = generateGeometryGlyphSpec("${ozon.packageName}|${ozon.label}")
-        val spec2 = generateGeometryGlyphSpec("${sber.packageName}|${sber.label}")
-        val spec3 = generateGeometryGlyphSpec("${yandexGo.packageName}|${yandexGo.label}")
+        assertEquals(
+            listOf(
+                HomeIconStyle.SYSTEM,
+                HomeIconStyle.CIRCLE_IN_CIRCLE,
+                HomeIconStyle.MONOGRAM,
+                HomeIconStyle.DASH,
+                HomeIconStyle.DOT,
+                HomeIconStyle.BRACKETS,
+                HomeIconStyle.NUMBER,
+                HomeIconStyle.COLOR_DOT,
+                HomeIconStyle.ACCENT_LINE,
+                HomeIconStyle.TEXT_ONLY,
+            ),
+            HomeIconStyle.entries,
+        )
+        assertEquals(HomeIconStyle.SYSTEM, HomeIconStyle.fromStorage(null))
+        assertEquals(HomeIconStyle.SYSTEM, HomeIconStyle.fromStorage("geometry"))
+        assertEquals(HomeIconStyle.SYSTEM, HomeIconStyle.fromStorage("unknown_future_style"))
+        assertEquals(HomeIconStyle.COLOR_DOT, HomeIconStyle.fromStorage("color_dot"))
 
-        assertEquals(spec1, spec1Repeat)
+        // Transparent bitmap returns null (UI falls back to active fontColor)
+        val transparentBitmap = android.graphics.Bitmap.createBitmap(
+            16,
+            16,
+            android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        assertEquals(null, extractPrimaryIconColor(transparentBitmap))
+        assertEquals(0, extractPrimaryIconColorArgb(transparentBitmap))
+
+        // White squircle wrapper + vivid green brand accent extracts green instead of washing out to white
+        val greenBrandBitmap = android.graphics.Bitmap.createBitmap(
+            24,
+            24,
+            android.graphics.Bitmap.Config.ARGB_8888,
+        ).apply {
+            val canvas = android.graphics.Canvas(this)
+            canvas.drawColor(android.graphics.Color.WHITE)
+            val paint = android.graphics.Paint().apply { color = android.graphics.Color.rgb(34, 197, 94) }
+            canvas.drawRect(6f, 6f, 18f, 18f, paint)
+        }
+        val extracted = extractPrimaryIconColor(greenBrandBitmap)
+        assertNotNull(extracted)
         assertTrue(
-            "Different apps should produce distinct geometry specs",
-            setOf(spec1, spec2, spec3).size == 3,
+            "Expected green channel to dominate extracted primary icon color, got $extracted",
+            extracted!!.green > 0.65f && extracted.green > extracted.red + 0.35f,
         )
     }
 
     @Test
-    fun `long press home app opens icon style picker and switches all 4 styles correctly`() {
+    fun `long press home app opens icon style picker and switches all 10 styles across home and popup`() {
         val camera = InstalledApp("Камера", "com.android.camera", "Main")
         val ozon = InstalledApp("Ozon", "ru.ozon.app.android", "Main")
+        val opera = InstalledApp("Opera", "com.opera.browser", "Main")
         val unpinnedOther = InstalledApp("Заметки", "com.example.notes", "Main")
         val systemBitmap = android.graphics.Bitmap.createBitmap(
             16,
@@ -1225,11 +1263,15 @@ class ExampleRobolectricTest {
             android.graphics.Canvas(this).drawColor(android.graphics.Color.WHITE)
         }.asImageBitmap()
         val fakeRepo = FakeAppsRepository(
-            apps = listOf(camera, ozon, unpinnedOther),
+            apps = listOf(camera, ozon, opera, unpinnedOther),
             initialHomeKeys = listOf(camera.componentKey, ozon.componentKey),
             cachedIcons = mapOf(
                 camera.componentKey to systemBitmap,
                 ozon.componentKey to systemBitmap,
+                opera.componentKey to systemBitmap,
+            ),
+            cachedColors = mapOf(
+                camera.componentKey to androidx.compose.ui.graphics.Color(0xFF4ADE80),
             ),
         )
         val viewModel = LauncherViewModel(fakeRepo)
@@ -1241,6 +1283,7 @@ class ExampleRobolectricTest {
                     uiState = state,
                     deviceStatus = sampleStatus(),
                     getCachedAppIcon = viewModel::getCachedAppIcon,
+                    getCachedAppColor = viewModel::getCachedAppColor,
                     onSearchQueryChange = viewModel::onSearchQueryChange,
                     onClearSearch = viewModel::clearSearch,
                     onLaunchApp = viewModel::launchApp,
@@ -1257,8 +1300,8 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // Default is GEOMETRY and both home icons render cleanly
-        assertEquals(HomeIconStyle.GEOMETRY, viewModel.uiState.value.homeIconStyle)
+        // Default is SYSTEM and both home icons render cleanly
+        assertEquals(HomeIconStyle.SYSTEM, viewModel.uiState.value.homeIconStyle)
         composeRule.onNodeWithTag("home_icon_${camera.packageName}", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
 
@@ -1273,63 +1316,124 @@ class ExampleRobolectricTest {
         viewModel.clearSearch()
         composeRule.waitForIdle()
 
-        // Pinned home app long-press menu shows "Стиль иконок" and opens style picker
+        fun openStyleDialogAndSelect(style: HomeIconStyle) {
+            composeRule.onNodeWithTag("home_item_${ozon.packageName}").performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sheet_icon_style").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("icon_style_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("icon_style_option_${style.storageValue}")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("icon_style_dialog").assertDoesNotExist()
+            assertEquals(style, viewModel.uiState.value.homeIconStyle)
+        }
+
+        // Open dialog once and verify all 10 styles exist in order
         composeRule.onNodeWithTag("home_item_${ozon.packageName}").performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet_icon_style").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("icon_style_dialog").assertIsDisplayed()
-
-        // Select "Монограмма": Ozon (no linear icon) renders monogram 'O', Камера keeps linear icon (no 'К' monogram)
-        composeRule.onNodeWithTag("icon_style_option_monogram").assertIsDisplayed().performClick()
+        for (style in HomeIconStyle.entries) {
+            composeRule.onNodeWithTag("icon_style_option_${style.storageValue}").performScrollTo().assertExists()
+        }
+        composeRule.onNodeWithTag("icon_style_dialog_close").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("icon_style_dialog").assertDoesNotExist()
-        assertEquals(HomeIconStyle.MONOGRAM, viewModel.uiState.value.homeIconStyle)
-        composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
+
+        // MONOGRAM: Ozon renders 'O', Камера keeps linear icon
+        openStyleDialogAndSelect(HomeIconStyle.MONOGRAM)
         composeRule.onAllNodesWithTag("home_monogram_char", useUnmergedTree = true).let { nodes ->
             assertEquals("Only Ozon (without linear icon) should render a monogram", 1, nodes.fetchSemanticsNodes().size)
         }
-        assertTrue(
-            "Expected monogram 'O' node to be rendered for Ozon",
-            composeRule.onAllNodesWithText("O", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
-        )
 
-        // Switch to "Круг в круге"
-        composeRule.onNodeWithTag("home_item_${camera.packageName}").performTouchInput { longClick() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sheet_icon_style").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("icon_style_option_circle_in_circle").performClick()
-        composeRule.waitForIdle()
-        assertEquals(HomeIconStyle.CIRCLE_IN_CIRCLE, viewModel.uiState.value.homeIconStyle)
+        // CIRCLE_IN_CIRCLE
+        openStyleDialogAndSelect(HomeIconStyle.CIRCLE_IN_CIRCLE)
         assertEquals(0, composeRule.onAllNodesWithTag("home_monogram_char", useUnmergedTree = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
 
-        // Switch to "Системные": both Камера and Ozon stay displayed (using system icons)
-        composeRule.onNodeWithTag("home_item_${ozon.packageName}").performTouchInput { longClick() }
+        // DASH
+        openStyleDialogAndSelect(HomeIconStyle.DASH)
+        composeRule.onNodeWithTag("home_icon_${camera.packageName}", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("—", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
+
+        // DOT
+        openStyleDialogAndSelect(HomeIconStyle.DOT)
+        assertTrue(composeRule.onAllNodesWithText("•", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
+
+        // BRACKETS
+        openStyleDialogAndSelect(HomeIconStyle.BRACKETS)
+        assertEquals(0, composeRule.onAllNodesWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("[ Камера ]").assertIsDisplayed()
+        composeRule.onNodeWithText("[ Ozon ]").assertIsDisplayed()
+
+        // NUMBER: home shows 01..02 and alphabet popup bucket 'O' also starts at 01..02
+        openStyleDialogAndSelect(HomeIconStyle.NUMBER)
+        composeRule.onAllNodesWithText("01", useUnmergedTree = true).let { nodes ->
+            assertTrue(nodes.fetchSemanticsNodes().isNotEmpty())
+        }
+        composeRule.onAllNodesWithText("02", useUnmergedTree = true).let { nodes ->
+            assertTrue(nodes.fetchSemanticsNodes().isNotEmpty())
+        }
+        val camNumIcon = composeRule.onNodeWithTag("home_icon_${camera.packageName}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val camNumLabel = composeRule.onNodeWithTag("home_label_${camera.packageName}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val ozonNumLabel = composeRule.onNodeWithTag("home_label_${ozon.packageName}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("Label must sit right of number marker", camNumLabel.left > camNumIcon.right)
+        assertEquals("Home labels stay aligned in a vertical column", camNumLabel.left, ozonNumLabel.left, 1f)
+
+        // Open alphabet popup for 'O' (last rail symbol: Opera & Ozon) and verify NUMBER style also applies inside popup
+        assertEquals('O', viewModel.uiState.value.indexData.railSymbols.lastOrNull())
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            click(Offset(centerX, bottom - 4f))
+        }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sheet_icon_style").performClick()
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("popup_icon_${opera.packageName}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("popup_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
+        val operaPopupLabel = composeRule.onNodeWithTag("popup_label_${opera.packageName}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val ozonPopupLabel = composeRule.onNodeWithTag("popup_label_${ozon.packageName}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals("Popup labels stay aligned in a vertical column", operaPopupLabel.left, ozonPopupLabel.left, 1f)
+        composeRule.onNodeWithTag("popup_dismiss_scrim").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("icon_style_option_system").performClick()
-        composeRule.waitForIdle()
-        assertEquals(HomeIconStyle.SYSTEM, viewModel.uiState.value.homeIconStyle)
+
+        // COLOR_DOT
+        openStyleDialogAndSelect(HomeIconStyle.COLOR_DOT)
+        composeRule.onNodeWithTag("home_icon_${camera.packageName}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
+
+        // ACCENT_LINE
+        openStyleDialogAndSelect(HomeIconStyle.ACCENT_LINE)
+        assertTrue(composeRule.onAllNodesWithText("|", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
+
+        // TEXT_ONLY: no leading icon/marker
+        openStyleDialogAndSelect(HomeIconStyle.TEXT_ONLY)
+        assertEquals(0, composeRule.onAllNodesWithTag("home_icon_${camera.packageName}", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Камера").assertIsDisplayed()
+        composeRule.onNodeWithText("Ozon").assertIsDisplayed()
+
+        // Back to SYSTEM
+        openStyleDialogAndSelect(HomeIconStyle.SYSTEM)
         composeRule.onNodeWithTag("home_icon_${camera.packageName}", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
-    fun `AndroidAppsRepository persists HomeIconStyle across instances`() = runBlocking {
+    fun `AndroidAppsRepository persists HomeIconStyle across instances and migrates legacy geometry`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo1 = AndroidAppsRepository(context)
-        repo1.setHomeIconStyle(HomeIconStyle.SYSTEM)
-        assertEquals(HomeIconStyle.SYSTEM, repo1.homeIconStyle.first())
+        repo1.setHomeIconStyle(HomeIconStyle.NUMBER)
+        assertEquals(HomeIconStyle.NUMBER, repo1.homeIconStyle.first())
 
         val repo2 = AndroidAppsRepository(context)
-        assertEquals(HomeIconStyle.SYSTEM, repo2.homeIconStyle.first())
+        assertEquals(HomeIconStyle.NUMBER, repo2.homeIconStyle.first())
 
-        repo2.setHomeIconStyle(HomeIconStyle.MONOGRAM)
+        repo2.setHomeIconStyle(HomeIconStyle.BRACKETS)
         val repo3 = AndroidAppsRepository(context)
-        assertEquals(HomeIconStyle.MONOGRAM, repo3.homeIconStyle.first())
+        assertEquals(HomeIconStyle.BRACKETS, repo3.homeIconStyle.first())
+
+        assertEquals(HomeIconStyle.SYSTEM, HomeIconStyle.fromStorage("geometry"))
     }
 
     @Test
@@ -2631,32 +2735,172 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `DefaultFontSettingsRepository persists font, color, and resets to default and all bundled fonts load`(): Unit = runBlocking {
+    fun `DefaultFontSettingsRepository persists font, color, text style, and resets to default and all bundled fonts load`(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        // Every font option provides valid FontFamily (10 bundled Cyrillic+Latin TTFs + default system font)
-        assertEquals(11, com.example.data.LauncherFontOption.entries.size)
+        // 1 default + 10 Strict + 10 Console = 21 bundled font options
+        assertEquals(21, com.example.data.LauncherFontOption.entries.size)
+        assertEquals(
+            10,
+            com.example.data.LauncherFontOption.entries.count { it.category == com.example.data.LauncherFontCategory.STRICT },
+        )
+        assertEquals(
+            10,
+            com.example.data.LauncherFontOption.entries.count { it.category == com.example.data.LauncherFontCategory.CONSOLE },
+        )
+        assertEquals("Консоль", context.getString(R.string.font_category_console))
+
+        // Legacy stored IDs remain intact across category rename
+        assertEquals(com.example.data.LauncherFontOption.JETBRAINS_MONO, com.example.data.LauncherFontOption.fromId("jetbrains_mono"))
+        assertEquals(com.example.data.LauncherFontOption.FIRA_CODE, com.example.data.LauncherFontOption.fromId("fira_code"))
+        assertEquals(com.example.data.LauncherFontOption.IBM_PLEX_MONO, com.example.data.LauncherFontOption.fromId("ibm_plex_mono"))
+        assertEquals(com.example.data.LauncherFontOption.SOURCE_CODE_PRO, com.example.data.LauncherFontOption.fromId("source_code_pro"))
+        assertEquals(com.example.data.LauncherFontOption.PT_MONO, com.example.data.LauncherFontOption.fromId("pt_mono"))
+
         com.example.data.LauncherFontOption.entries.forEach { option ->
             assertNotNull(option.fontFamily)
+            option.regularRes?.let { resId ->
+                context.resources.openRawResource(resId).use { stream ->
+                    assertTrue("Expected non-empty regular TTF for ${option.id}", stream.readBytes().size > 1024)
+                }
+            }
+            option.boldRes?.let { resId ->
+                context.resources.openRawResource(resId).use { stream ->
+                    assertTrue("Expected non-empty bold TTF for ${option.id}", stream.readBytes().size > 1024)
+                }
+            }
         }
 
         val repo1 = com.example.data.DefaultFontSettingsRepository(context)
-        assertEquals(com.example.data.LauncherFontOption.DEFAULT, repo1.settings.first().fontOption)
-        assertEquals(PureWhite, repo1.settings.first().fontColor)
+        val initial = repo1.settings.first()
+        assertEquals(com.example.data.LauncherFontOption.DEFAULT, initial.fontOption)
+        assertEquals(PureWhite, initial.fontColor)
+        assertEquals(com.example.data.LauncherTextStyle.NONE, initial.textStyle)
+        assertEquals(com.example.data.DEFAULT_TEXT_STYLE_STRENGTH, initial.textStyleStrength, 0.001f)
 
-        repo1.selectFont(com.example.data.LauncherFontOption.JETBRAINS_MONO)
+        repo1.selectFont(com.example.data.LauncherFontOption.MARTIAN_MONO)
         val amber = androidx.compose.ui.graphics.Color(0xFFFACC15)
         repo1.updateFontColor(amber)
+        repo1.selectTextStyle(com.example.data.LauncherTextStyle.GLOW)
+        repo1.updateTextStyleStrength(0.85f)
 
         val repo2 = com.example.data.DefaultFontSettingsRepository(context)
         val restored = repo2.settings.first()
-        assertEquals(com.example.data.LauncherFontOption.JETBRAINS_MONO, restored.fontOption)
+        assertEquals(com.example.data.LauncherFontOption.MARTIAN_MONO, restored.fontOption)
         assertEquals(amber, restored.fontColor)
+        assertEquals(com.example.data.LauncherTextStyle.GLOW, restored.textStyle)
+        assertEquals(0.85f, restored.textStyleStrength, 0.001f)
+        assertTrue(!restored.isDefault)
 
         repo2.resetToDefault()
         val afterReset = repo2.settings.first()
         assertEquals(com.example.data.LauncherFontOption.DEFAULT, afterReset.fontOption)
         assertEquals(PureWhite, afterReset.fontColor)
+        assertEquals(com.example.data.LauncherTextStyle.NONE, afterReset.textStyle)
+        assertEquals(com.example.data.DEFAULT_TEXT_STYLE_STRENGTH, afterReset.textStyleStrength, 0.001f)
+        assertTrue(afterReset.isDefault)
         Unit
+    }
+
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    @Test
+    fun `font dialog shows Console category, all 10 new fonts, and text style effects apply cleanly across launcher`() {
+        val googlePlay = InstalledApp("Google Play", "com.android.vending", "Main")
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = listOf(googlePlay),
+            initialHomeKeys = listOf(googlePlay.componentKey),
+        )
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            weatherRepository = FakeWeatherRepository(),
+            fontSettingsRepository = fakeFontRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus().copy(timeText = "19:45", dateText = "пятница, 27 нояб."),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectFont = viewModel::onSelectFont,
+                    onUpdateFontColorChange = viewModel::onUpdateFontColorChange,
+                    onSelectTextStyle = viewModel::onSelectTextStyle,
+                    onUpdateTextStyleStrengthChange = viewModel::onUpdateTextStyleStrengthChange,
+                    onResetFontSettings = viewModel::onResetFontSettings,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
+
+        // Renamed group "Консоль" is visible and "Хакерские" is absent
+        composeRule.onNodeWithText("Консоль").performScrollTo().assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Хакерские").fetchSemanticsNodes().size)
+
+        // All 10 newly added fonts are selectable in the dialog
+        listOf(
+            "noto_sans", "pt_sans", "rubik", "manrope", "exo_2",
+            "roboto_mono", "noto_sans_mono", "ubuntu_mono", "martian_mono", "cascadia_code",
+        ).forEach { id ->
+            composeRule.onNodeWithTag("font_option_$id").performScrollTo().assertIsDisplayed()
+        }
+        composeRule.onNodeWithTag("font_option_cascadia_code").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.LauncherFontOption.CASCADIA_CODE, viewModel.uiState.value.fontSettings.fontOption)
+
+        // Text style section: strength slider disabled for NONE, enabled for SHADOW/GLOW/OUTLINE
+        composeRule.onNodeWithTag("font_text_style_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("font_text_style_strength_slider").performScrollTo().assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("font_text_style_glow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.LauncherTextStyle.GLOW, viewModel.uiState.value.fontSettings.textStyle)
+        composeRule.onNodeWithTag("font_text_style_strength_slider").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("font_text_style_strength_slider")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.9f) }
+        composeRule.waitForIdle()
+        assertEquals(0.9f, viewModel.uiState.value.fontSettings.textStyleStrength, 0.05f)
+
+        // Switch to OUTLINE and verify launcher UI has no duplicate semantic text nodes
+        composeRule.onNodeWithTag("font_text_style_outline").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.LauncherTextStyle.OUTLINE, viewModel.uiState.value.fontSettings.textStyle)
+
+        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("19:45").assertIsDisplayed()
+        composeRule.onNodeWithText("Google Play").assertIsDisplayed()
+        composeRule.onNodeWithTag("alphabet_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_field").assertIsDisplayed()
+
+        // Search under OUTLINE style renders cleanly
+        composeRule.onNodeWithTag("search_field").performTextInput("Google")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_item_com.android.vending").assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_search_button").performClick()
+        composeRule.waitForIdle()
+
+        // Reset restores NONE style and default font
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_reset_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.LauncherFontOption.DEFAULT, viewModel.uiState.value.fontSettings.fontOption)
+        assertEquals(com.example.data.LauncherTextStyle.NONE, viewModel.uiState.value.fontSettings.textStyle)
     }
 
     @Config(qualifiers = "w360dp-h780dp-xhdpi")
@@ -4423,8 +4667,9 @@ class ExampleRobolectricTest {
     private class FakeAppsRepository(
         private val apps: List<InstalledApp>,
         initialHomeKeys: List<String> = emptyList(),
-        initialIconStyle: HomeIconStyle = HomeIconStyle.GEOMETRY,
+        initialIconStyle: HomeIconStyle = HomeIconStyle.SYSTEM,
         private val cachedIcons: Map<String, androidx.compose.ui.graphics.ImageBitmap> = emptyMap(),
+        private val cachedColors: Map<String, androidx.compose.ui.graphics.Color> = emptyMap(),
     ) : AppsRepository {
         private val keys = MutableStateFlow(initialHomeKeys)
         private val iconStyle = MutableStateFlow(initialIconStyle)
@@ -4442,6 +4687,9 @@ class ExampleRobolectricTest {
 
         override fun getCachedAppIcon(app: InstalledApp): androidx.compose.ui.graphics.ImageBitmap? =
             cachedIcons[app.componentKey]
+
+        override fun getCachedAppColor(app: InstalledApp): androidx.compose.ui.graphics.Color? =
+            cachedColors[app.componentKey]
 
         override suspend fun addHomeApp(componentKey: String): Boolean {
             val current = keys.value.toMutableList()
@@ -4701,10 +4949,25 @@ class ExampleRobolectricTest {
             state.value = state.value.copy(fontColor = color)
         }
 
+        override suspend fun selectTextStyle(style: com.example.data.LauncherTextStyle) {
+            state.value = state.value.copy(textStyle = style)
+        }
+
+        override suspend fun updateTextStyleStrength(strength: Float) {
+            state.value = state.value.copy(
+                textStyleStrength = strength.coerceIn(
+                    com.example.data.MIN_TEXT_STYLE_STRENGTH,
+                    com.example.data.MAX_TEXT_STYLE_STRENGTH,
+                ),
+            )
+        }
+
         override suspend fun resetToDefault() {
             state.value = state.value.copy(
                 fontOption = com.example.data.LauncherFontOption.DEFAULT,
                 fontColor = PureWhite,
+                textStyle = com.example.data.LauncherTextStyle.NONE,
+                textStyleStrength = com.example.data.DEFAULT_TEXT_STYLE_STRENGTH,
             )
         }
 

@@ -28,10 +28,28 @@ const val MIN_ALPHABET_TOUCH_WIDTH_DP = 38f
 const val MAX_ALPHABET_TOUCH_WIDTH_DP = 80f
 const val DEFAULT_ALPHABET_TOUCH_WIDTH_DP = 38f
 
+const val MIN_TEXT_STYLE_STRENGTH = 0.1f
+const val MAX_TEXT_STYLE_STRENGTH = 1.0f
+const val DEFAULT_TEXT_STYLE_STRENGTH = 0.6f
+
 enum class LauncherFontCategory {
     DEFAULT,
     STRICT,
-    HACKER,
+    CONSOLE,
+}
+
+enum class LauncherTextStyle(
+    val id: String,
+) {
+    NONE("none"),
+    SHADOW("shadow"),
+    GLOW("glow"),
+    OUTLINE("outline");
+
+    companion object {
+        fun fromId(id: String?): LauncherTextStyle =
+            entries.firstOrNull { it.id == id } ?: NONE
+    }
 }
 
 enum class LauncherFontOption(
@@ -83,44 +101,114 @@ enum class LauncherFontOption(
         regularRes = R.font.oswald,
         boldRes = R.font.oswald_bold,
     ),
+    NOTO_SANS(
+        id = "noto_sans",
+        displayName = "Noto Sans",
+        category = LauncherFontCategory.STRICT,
+        regularRes = R.font.noto_sans,
+        boldRes = R.font.noto_sans_bold,
+    ),
+    PT_SANS(
+        id = "pt_sans",
+        displayName = "PT Sans",
+        category = LauncherFontCategory.STRICT,
+        regularRes = R.font.pt_sans,
+        boldRes = R.font.pt_sans_bold,
+    ),
+    RUBIK(
+        id = "rubik",
+        displayName = "Rubik",
+        category = LauncherFontCategory.STRICT,
+        regularRes = R.font.rubik,
+        boldRes = R.font.rubik_bold,
+    ),
+    MANROPE(
+        id = "manrope",
+        displayName = "Manrope",
+        category = LauncherFontCategory.STRICT,
+        regularRes = R.font.manrope,
+        boldRes = R.font.manrope_bold,
+    ),
+    EXO_2(
+        id = "exo_2",
+        displayName = "Exo 2",
+        category = LauncherFontCategory.STRICT,
+        regularRes = R.font.exo_2,
+        boldRes = R.font.exo_2_bold,
+    ),
     JETBRAINS_MONO(
         id = "jetbrains_mono",
         displayName = "JetBrains Mono",
-        category = LauncherFontCategory.HACKER,
+        category = LauncherFontCategory.CONSOLE,
         regularRes = R.font.jetbrains_mono,
         boldRes = R.font.jetbrains_mono_bold,
     ),
     FIRA_CODE(
         id = "fira_code",
         displayName = "Fira Code",
-        category = LauncherFontCategory.HACKER,
+        category = LauncherFontCategory.CONSOLE,
         regularRes = R.font.fira_code,
         boldRes = R.font.fira_code_bold,
     ),
     IBM_PLEX_MONO(
         id = "ibm_plex_mono",
         displayName = "IBM Plex Mono",
-        category = LauncherFontCategory.HACKER,
+        category = LauncherFontCategory.CONSOLE,
         regularRes = R.font.ibm_plex_mono,
         boldRes = R.font.ibm_plex_mono_bold,
     ),
     SOURCE_CODE_PRO(
         id = "source_code_pro",
         displayName = "Source Code Pro",
-        category = LauncherFontCategory.HACKER,
+        category = LauncherFontCategory.CONSOLE,
         regularRes = R.font.source_code_pro,
         boldRes = R.font.source_code_pro_bold,
     ),
     PT_MONO(
         id = "pt_mono",
         displayName = "PT Mono",
-        category = LauncherFontCategory.HACKER,
+        category = LauncherFontCategory.CONSOLE,
         regularRes = R.font.pt_mono,
         boldRes = null,
+    ),
+    ROBOTO_MONO(
+        id = "roboto_mono",
+        displayName = "Roboto Mono",
+        category = LauncherFontCategory.CONSOLE,
+        regularRes = R.font.roboto_mono,
+        boldRes = R.font.roboto_mono_bold,
+    ),
+    NOTO_SANS_MONO(
+        id = "noto_sans_mono",
+        displayName = "Noto Sans Mono",
+        category = LauncherFontCategory.CONSOLE,
+        regularRes = R.font.noto_sans_mono,
+        boldRes = R.font.noto_sans_mono_bold,
+    ),
+    UBUNTU_MONO(
+        id = "ubuntu_mono",
+        displayName = "Ubuntu Mono",
+        category = LauncherFontCategory.CONSOLE,
+        regularRes = R.font.ubuntu_mono,
+        boldRes = R.font.ubuntu_mono_bold,
+    ),
+    MARTIAN_MONO(
+        id = "martian_mono",
+        displayName = "Martian Mono",
+        category = LauncherFontCategory.CONSOLE,
+        regularRes = R.font.martian_mono,
+        boldRes = R.font.martian_mono_bold,
+    ),
+    CASCADIA_CODE(
+        id = "cascadia_code",
+        displayName = "Cascadia Code",
+        category = LauncherFontCategory.CONSOLE,
+        regularRes = R.font.cascadia_code,
+        boldRes = R.font.cascadia_code_bold,
     );
 
     val isMonospace: Boolean
-        get() = category == LauncherFontCategory.HACKER
+        get() = category == LauncherFontCategory.CONSOLE
 
     val fontFamily: FontFamily by lazy {
         if (regularRes == null) {
@@ -147,12 +235,15 @@ enum class LauncherFontOption(
 data class LauncherFontSettings(
     val fontOption: LauncherFontOption = LauncherFontOption.DEFAULT,
     val fontColor: Color = PureWhite,
+    val textStyle: LauncherTextStyle = LauncherTextStyle.NONE,
+    val textStyleStrength: Float = DEFAULT_TEXT_STYLE_STRENGTH,
     val alphabetTextSizeSp: Float = DEFAULT_ALPHABET_TEXT_SIZE_SP,
     val alphabetTouchWidthDp: Float = DEFAULT_ALPHABET_TOUCH_WIDTH_DP,
 ) {
     val isDefault: Boolean
         get() = fontOption == LauncherFontOption.DEFAULT &&
-            fontColor.toArgb() == PureWhite.toArgb()
+            fontColor.toArgb() == PureWhite.toArgb() &&
+            textStyle == LauncherTextStyle.NONE
 
     val isAlphabetDefault: Boolean
         get() = abs(alphabetTextSizeSp - DEFAULT_ALPHABET_TEXT_SIZE_SP) < 0.05f &&
@@ -163,6 +254,8 @@ interface FontSettingsRepository {
     val settings: Flow<LauncherFontSettings>
     suspend fun selectFont(option: LauncherFontOption)
     suspend fun updateFontColor(color: Color)
+    suspend fun selectTextStyle(style: LauncherTextStyle) {}
+    suspend fun updateTextStyleStrength(strength: Float) {}
     suspend fun resetToDefault()
     suspend fun updateAlphabetSettings(textSizeSp: Float, touchWidthDp: Float) {}
     suspend fun resetAlphabetSettings() {}
@@ -181,6 +274,8 @@ class DefaultFontSettingsRepository(
 
     private val fontIdKey = stringPreferencesKey("launcher_font_id")
     private val fontColorKey = intPreferencesKey("launcher_font_color_argb")
+    private val textStyleIdKey = stringPreferencesKey("launcher_text_style_id")
+    private val textStyleStrengthKey = floatPreferencesKey("launcher_text_style_strength")
     private val alphabetTextSizeKey = floatPreferencesKey("launcher_alphabet_text_size_sp")
     private val alphabetTouchWidthKey = floatPreferencesKey("launcher_alphabet_touch_width_dp")
 
@@ -189,6 +284,9 @@ class DefaultFontSettingsRepository(
             LauncherFontSettings(
                 fontOption = LauncherFontOption.fromId(prefs[fontIdKey]),
                 fontColor = prefs[fontColorKey]?.let(::Color) ?: PureWhite,
+                textStyle = LauncherTextStyle.fromId(prefs[textStyleIdKey]),
+                textStyleStrength = (prefs[textStyleStrengthKey] ?: DEFAULT_TEXT_STYLE_STRENGTH)
+                    .coerceIn(MIN_TEXT_STYLE_STRENGTH, MAX_TEXT_STYLE_STRENGTH),
                 alphabetTextSizeSp = (prefs[alphabetTextSizeKey] ?: DEFAULT_ALPHABET_TEXT_SIZE_SP)
                     .coerceIn(MIN_ALPHABET_TEXT_SIZE_SP, MAX_ALPHABET_TEXT_SIZE_SP),
                 alphabetTouchWidthDp = (prefs[alphabetTouchWidthKey] ?: DEFAULT_ALPHABET_TOUCH_WIDTH_DP)
@@ -208,10 +306,25 @@ class DefaultFontSettingsRepository(
         }
     }
 
+    override suspend fun selectTextStyle(style: LauncherTextStyle) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[textStyleIdKey] = style.id
+        }
+    }
+
+    override suspend fun updateTextStyleStrength(strength: Float) {
+        val clamped = strength.coerceIn(MIN_TEXT_STYLE_STRENGTH, MAX_TEXT_STYLE_STRENGTH)
+        context.launcherDataStore.edit { prefs ->
+            prefs[textStyleStrengthKey] = clamped
+        }
+    }
+
     override suspend fun resetToDefault() {
         context.launcherDataStore.edit { prefs ->
             prefs[fontIdKey] = LauncherFontOption.DEFAULT.id
             prefs[fontColorKey] = PureWhite.toArgb()
+            prefs[textStyleIdKey] = LauncherTextStyle.NONE.id
+            prefs[textStyleStrengthKey] = DEFAULT_TEXT_STYLE_STRENGTH
         }
     }
 
