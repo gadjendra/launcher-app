@@ -69,6 +69,7 @@ import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -271,6 +272,8 @@ fun LauncherScreen(
     val batteryPreviewPercentState = remember { mutableStateOf<Int?>(null) }
     val signalPreviewPercentState = remember { mutableStateOf<Int?>(null) }
     var isFontDialogOpen by remember { mutableStateOf(false) }
+    var isSettingsHubOpen by remember { mutableStateOf(false) }
+    var isAboutDialogOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(resetOverlaySignal) {
         if (resetOverlaySignal > 0) {
@@ -280,6 +283,8 @@ fun LauncherScreen(
             batteryPreviewPercentState.value = null
             signalPreviewPercentState.value = null
             isFontDialogOpen = false
+            isSettingsHubOpen = false
+            isAboutDialogOpen = false
             onCancelWallpaperCrop()
             if (isWallpaperDialogOpen) {
                 isWallpaperDialogOpen = false
@@ -295,15 +300,18 @@ fun LauncherScreen(
     }
 
     BackHandler(
-        enabled = isFontDialogOpen ||
+        enabled = isAboutDialogOpen ||
+            isFontDialogOpen ||
             isIndicatorColorsDialogOpen ||
             isWallpaperDialogOpen ||
             isIconStyleDialogOpen ||
+            isSettingsHubOpen ||
             uiState.selectedAppForMenu != null ||
             hasSelectedBucket ||
             uiState.searchQuery.isNotEmpty(),
     ) {
         when {
+            isAboutDialogOpen -> isAboutDialogOpen = false
             isFontDialogOpen -> isFontDialogOpen = false
             isIndicatorColorsDialogOpen -> {
                 isIndicatorColorsDialogOpen = false
@@ -315,6 +323,7 @@ fun LauncherScreen(
                 onClearWallpaperError()
             }
             isIconStyleDialogOpen -> isIconStyleDialogOpen = false
+            isSettingsHubOpen -> isSettingsHubOpen = false
             uiState.selectedAppForMenu != null -> onSelectAppForMenu(null)
             selectedBucketState.value != null -> selectedBucketState.value = null
             uiState.searchQuery.isNotEmpty() -> {
@@ -356,6 +365,12 @@ fun LauncherScreen(
         {
             focusManager.clearFocus()
             isFontDialogOpen = true
+        }
+    }
+    val onOpenSettingsHub = remember(focusManager) {
+        {
+            focusManager.clearFocus()
+            isSettingsHubOpen = true
         }
     }
     val onBatteryLongPress = remember(focusManager) {
@@ -458,6 +473,7 @@ fun LauncherScreen(
                     onDismissPopup = onDismissPopup,
                     onLongClickClock = onClockLongPress,
                     onLongClickBatteryRing = onBatteryLongPress,
+                    onOpenSettingsHub = onOpenSettingsHub,
                     onTapHomeEmptySpace = onEmptySpaceTap,
                     onLongPressHomeEmptySpace = onEmptySpaceLongPress,
                     onLongClickWeather = onWeatherLongPress,
@@ -626,8 +642,33 @@ fun LauncherScreen(
             onLocationPermissionResult = onLocationPermissionResult,
         )
     }
+
+    val showSettingsHub = isSettingsHubOpen &&
+        !isFontDialogOpen &&
+        !isIndicatorColorsDialogOpen &&
+        !isIconStyleDialogOpen &&
+        !isWallpaperDialogOpen &&
+        uiState.wallpaperCropSession == null &&
+        !isAboutDialogOpen
+    if (showSettingsHub) {
+        SettingsHubDialog(
+            onOpenFontSettings = { isFontDialogOpen = true },
+            onOpenIndicators = { isIndicatorColorsDialogOpen = true },
+            onOpenIconStyle = { isIconStyleDialogOpen = true },
+            onOpenWallpaper = { isWallpaperDialogOpen = true },
+            onOpenAbout = { isAboutDialogOpen = true },
+            onDismiss = { isSettingsHubOpen = false },
+        )
+    }
+
+    if (isAboutDialogOpen) {
+        AboutVoidHomeDialog(
+            onDismiss = { isAboutDialogOpen = false },
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LauncherHomeContent(
     uiState: LauncherUiState,
@@ -647,6 +688,7 @@ internal fun LauncherHomeContent(
     onDismissPopup: () -> Unit = {},
     onLongClickClock: () -> Unit = {},
     onLongClickBatteryRing: () -> Unit = {},
+    onOpenSettingsHub: () -> Unit = {},
     onTapHomeEmptySpace: () -> Unit = {},
     onLongPressHomeEmptySpace: () -> Unit = {},
     onLongClickWeather: () -> Unit = {},
@@ -678,11 +720,15 @@ internal fun LauncherHomeContent(
     var maxNameWidthDp by remember { mutableStateOf(260.dp) }
     val densityForWidth = LocalDensity.current
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .padding(systemBarsPadding)
-            .then(if (interactive) Modifier.imePadding() else Modifier)
+            .then(if (interactive) Modifier.imePadding() else Modifier),
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
             .onSizeChanged { size ->
                 if (size.width > 0) {
                     val widthDp = with(densityForWidth) { size.width.toDp() }
@@ -1208,6 +1254,36 @@ internal fun LauncherHomeContent(
                 )
             }
         }
+    }
+
+    if (!isTemplatePreview) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 20.dp)
+                .size(40.dp)
+                .clip(CircleShape)
+                .then(
+                    if (interactive) {
+                        Modifier.combinedClickable(
+                            onClick = onOpenSettingsHub,
+                            onLongClick = {},
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .testTag("${tagPrefix}settings_button"),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = stringResource(R.string.settings_button_description),
+                tint = fontColor.copy(alpha = 0.4f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
     }
 }
 

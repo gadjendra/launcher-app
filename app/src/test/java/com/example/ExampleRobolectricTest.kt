@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
@@ -110,10 +111,11 @@ class ExampleRobolectricTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `app name matches Russian Лаунчер`() {
+    fun `app name matches Void Home and package matches applicationId`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Лаунчер", appName)
+        assertEquals("Void Home", appName)
+        assertEquals("io.github.gadjendra.voidhome", context.packageName)
     }
 
     @Test
@@ -4650,6 +4652,128 @@ class ExampleRobolectricTest {
         assertEquals(false, streams.isScrubbing.value)
         assertEquals(82, streams.wifi.value.percent)
         composeRule.onNodeWithText("82%").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings button opens settings hub, hides empty donation row, returns from sub-dialogs, and preserves clock gesture`() {
+        val apps = listOf(
+            InstalledApp("Алиса", "com.alice", "Main"),
+            InstalledApp("Браузер", "com.browser", "Main"),
+        )
+        val fakeRepo = FakeAppsRepository(
+            apps = apps,
+            initialHomeKeys = apps.map { it.componentKey },
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectHomeIconStyle = viewModel::setHomeIconStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val buttonNode = composeRule.onNodeWithContentDescription("Настройки Void Home")
+        buttonNode.assertExists().assertIsDisplayed()
+        val buttonBounds = buttonNode.fetchSemanticsNode().boundsInRoot
+        val clockBounds = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
+        assertEquals("Settings button left edge should match clock left edge", clockBounds.left, buttonBounds.left, 1.5f)
+        val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
+        assertTrue("Settings button touch width should be <= 40dp", buttonBounds.width <= 40.5f * density)
+        assertTrue("Settings button touch height should be <= 40dp", buttonBounds.height <= 40.5f * density)
+
+        // Long press on settings button does nothing
+        buttonNode.performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_dialog").fetchSemanticsNodes().size)
+
+        // Single tap opens Settings Hub
+        buttonNode.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_hub_title").assertTextEquals("Настройки Void Home")
+
+        val fontRow = composeRule.onNodeWithTag("settings_hub_row_font").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val indRow = composeRule.onNodeWithTag("settings_hub_row_indicators").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val iconRow = composeRule.onNodeWithTag("settings_hub_row_icon_style").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val wallRow = composeRule.onNodeWithTag("settings_hub_row_wallpaper").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val aboutRow = composeRule.onNodeWithTag("settings_hub_row_about").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(fontRow.bottom <= indRow.top)
+        assertTrue(indRow.bottom <= iconRow.top)
+        assertTrue(iconRow.bottom <= wallRow.top)
+        assertTrue(wallRow.bottom <= aboutRow.top)
+        assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_row_support").fetchSemanticsNodes().size)
+
+        // Open Font dialog from hub -> close -> back to hub
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
+
+        // Open Indicators dialog from hub -> close -> back to hub
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("indicator_colors_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
+
+        // Open Icon Style dialog from hub -> select Monogram -> global style updates and returns to hub
+        composeRule.onNodeWithTag("settings_hub_row_icon_style").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("icon_style_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("icon_style_option_monogram").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(HomeIconStyle.MONOGRAM, viewModel.uiState.value.homeIconStyle)
+        composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
+
+        // Open Wallpaper panel from hub -> close -> back to hub
+        composeRule.onNodeWithTag("settings_hub_row_wallpaper").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
+
+        // Open About dialog from hub -> check name & version -> close -> back to hub
+        composeRule.onNodeWithTag("settings_hub_row_about").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("about_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_app_name").assertTextEquals("Void Home")
+        composeRule.onNodeWithTag("about_app_version").assertTextEquals("Версия ${BuildConfig.VERSION_NAME}")
+        composeRule.onNodeWithTag("about_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
+
+        // Close hub via X
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_dialog").fetchSemanticsNodes().size)
+
+        // Existing long-press on clock still opens Font dialog directly and returns to home screen
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_dialog").fetchSemanticsNodes().size)
     }
 
     private fun sampleStatus() = DeviceStatus(

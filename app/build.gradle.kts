@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.voidhome.xkqmpz"
+    applicationId = "io.github.gadjendra.voidhome"
     minSdk = 21
     targetSdk = 29
     versionCode = 1

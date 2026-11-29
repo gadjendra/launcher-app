@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Лаунчер</string>
+    <string name="app_name">Void Home</string>
     <string name="search_placeholder">Поиск</string>
     <string name="clear_search">Очистить поиск</string>
     <string name="empty_home_hint">Удерживайте приложение в списке по буквам справа, чтобы добавить на главный экран</string>
@@ -163,4 +163,14 @@
     <string name="alphabet_letter_size_label">Размер букв алфавита</string>
     <string name="alphabet_touch_width_label">Ширина зоны касания алфавита</string>
     <string name="alphabet_reset">Сбросить</string>
+    <string name="settings_button_description">Настройки Void Home</string>
+    <string name="settings_hub_title">Настройки Void Home</string>
+    <string name="settings_item_font_and_text">Шрифт и текст</string>
+    <string name="settings_item_indicators">Индикаторы</string>
+    <string name="settings_item_icon_style">Стиль значков</string>
+    <string name="settings_item_wallpaper">Обои</string>
+    <string name="settings_item_support_author">Поддержать автора</string>
+    <string name="settings_item_about">О программе</string>
+    <string name="about_dialog_title">О программе</string>
+    <string name="about_version_format">Версия %1$s</string>
 </resources>
