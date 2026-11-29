@@ -173,4 +173,10 @@
     <string name="settings_item_about">О программе</string>
     <string name="about_dialog_title">О программе</string>
     <string name="about_version_format">Версия %1$s</string>
+    <string name="clock_dialog_title">Часы</string>
+    <string name="clock_12_hour_label">12-часовой формат</string>
+    <string name="clock_show_seconds_label">Секунды</string>
+    <string name="clock_show_date_label">Дата рядом</string>
+    <string name="clock_reset">Сбросить</string>
+    <string name="clock_preview_date_fallback">ВС, 29 НОЯ</string>
 </resources>

@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppsRepository
 import com.example.data.BatteryIndicatorStyle
 import com.example.data.CitySearchResult
+import com.example.data.ClockSettings
+import com.example.data.ClockSettingsRepository
 import com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP
 import com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.FontSettingsRepository
@@ -27,6 +29,7 @@ import com.example.data.MAX_TEXT_STYLE_STRENGTH
 import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.MIN_TEXT_STYLE_STRENGTH
+import com.example.data.NoOpClockSettingsRepository
 import com.example.data.NoOpFontSettingsRepository
 import com.example.data.NoOpIndicatorColorRepository
 import com.example.data.NoOpWallpaperRepository
@@ -100,6 +103,7 @@ data class LauncherUiState(
     val wallpaperCropSession: WallpaperCropSession? = null,
     val indicatorColorSettings: IndicatorColorSettings = IndicatorColorSettings(),
     val fontSettings: LauncherFontSettings = LauncherFontSettings(),
+    val clockSettings: ClockSettings = ClockSettings(),
 ) {
     val canAddMoreHomeApps: Boolean
         get() = homeApps.size < MAX_HOME_APPS
@@ -111,6 +115,7 @@ class LauncherViewModel(
     private val wallpaperRepository: WallpaperRepository = NoOpWallpaperRepository,
     private val indicatorColorRepository: IndicatorColorRepository = NoOpIndicatorColorRepository,
     private val fontSettingsRepository: FontSettingsRepository = NoOpFontSettingsRepository,
+    private val clockSettingsRepository: ClockSettingsRepository = NoOpClockSettingsRepository,
 ) : ViewModel() {
 
     private val rawApps = MutableStateFlow<List<InstalledApp>>(emptyList())
@@ -267,7 +272,8 @@ class LauncherViewModel(
         fontSettingsRepository.settings,
         liveCustomIndicatorColors,
         liveFontOverridesBundle,
-    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet) ->
+        clockSettingsRepository.settings,
+    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet), clockSettings ->
         val effectiveIndicator = if (liveCustom != null) {
             indicatorColors.copy(
                 selectedPreset = IndicatorPalettePreset.CUSTOM,
@@ -282,7 +288,7 @@ class LauncherViewModel(
             alphabetTextSizeSp = liveAlphabet?.first ?: fontSettings.alphabetTextSizeSp,
             alphabetTouchWidthDp = liveAlphabet?.second ?: fontSettings.alphabetTouchWidthDp,
         )
-        Pair(effectiveIndicator, effectiveFont)
+        Triple(effectiveIndicator, effectiveFont, clockSettings)
     }
 
     val uiState: StateFlow<LauncherUiState> = combine(
@@ -291,7 +297,7 @@ class LauncherViewModel(
         metaUiState,
         wallpaperUiBundle,
         appearanceUiBundle,
-    ) { (base, filtered), query, meta, wallpaper, (indicatorColors, fontSettings) ->
+    ) { (base, filtered), query, meta, wallpaper, (indicatorColors, fontSettings, clockSettings) ->
         LauncherUiState(
             isLoading = base.loading,
             searchQuery = query,
@@ -312,6 +318,7 @@ class LauncherViewModel(
             wallpaperCropSession = wallpaper.cropSession,
             indicatorColorSettings = indicatorColors,
             fontSettings = fontSettings,
+            clockSettings = clockSettings,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -803,6 +810,30 @@ class LauncherViewModel(
         }
     }
 
+    fun onSetClock12Hour(enabled: Boolean) {
+        viewModelScope.launch {
+            clockSettingsRepository.set12Hour(enabled)
+        }
+    }
+
+    fun onSetClockShowSeconds(enabled: Boolean) {
+        viewModelScope.launch {
+            clockSettingsRepository.setShowSeconds(enabled)
+        }
+    }
+
+    fun onSetClockShowDateNearClock(enabled: Boolean) {
+        viewModelScope.launch {
+            clockSettingsRepository.setShowDateNearClock(enabled)
+        }
+    }
+
+    fun onResetClockSettings() {
+        viewModelScope.launch {
+            clockSettingsRepository.resetToDefault()
+        }
+    }
+
     fun dismissError() {
         launchErrorAppLabel.value = null
     }
@@ -1020,6 +1051,7 @@ class LauncherViewModel(
         private val wallpaperRepository: WallpaperRepository = NoOpWallpaperRepository,
         private val indicatorColorRepository: IndicatorColorRepository = NoOpIndicatorColorRepository,
         private val fontSettingsRepository: FontSettingsRepository = NoOpFontSettingsRepository,
+        private val clockSettingsRepository: ClockSettingsRepository = NoOpClockSettingsRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1029,6 +1061,7 @@ class LauncherViewModel(
                 wallpaperRepository = wallpaperRepository,
                 indicatorColorRepository = indicatorColorRepository,
                 fontSettingsRepository = fontSettingsRepository,
+                clockSettingsRepository = clockSettingsRepository,
             ) as T
         }
     }

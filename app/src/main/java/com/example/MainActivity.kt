@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.AndroidAppsRepository
+import com.example.data.DefaultClockSettingsRepository
 import com.example.data.DefaultFontSettingsRepository
 import com.example.data.DefaultIndicatorColorRepository
 import com.example.data.DefaultWallpaperRepository
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
             wallpaperRepository = DefaultWallpaperRepository(applicationContext),
             indicatorColorRepository = DefaultIndicatorColorRepository(applicationContext),
             fontSettingsRepository = DefaultFontSettingsRepository(applicationContext),
+            clockSettingsRepository = DefaultClockSettingsRepository(applicationContext),
         )
     }
 
@@ -153,6 +155,10 @@ class MainActivity : ComponentActivity() {
                     onResetFontSettings = viewModel::onResetFontSettings,
                     onUpdateAlphabetSettingsChange = viewModel::onUpdateAlphabetSettingsChange,
                     onResetAlphabetSettings = viewModel::onResetAlphabetSettings,
+                    onSetClock12Hour = viewModel::onSetClock12Hour,
+                    onSetClockShowSeconds = viewModel::onSetClockShowSeconds,
+                    onSetClockShowDateNearClock = viewModel::onSetClockShowDateNearClock,
+                    onResetClockSettings = viewModel::onResetClockSettings,
                 )
             }
         }

@@ -9,6 +9,8 @@ import android.location.LocationManager
 import android.net.wifi.WifiManager
 import android.os.Looper
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -2844,7 +2846,9 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
 
@@ -2883,6 +2887,8 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("font_dialog_close").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithText("19:45").assertIsDisplayed()
         composeRule.onNodeWithText("Google Play").assertIsDisplayed()
@@ -2897,7 +2903,9 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         // Reset restores NONE style and default font
-        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_reset_button").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -2907,7 +2915,7 @@ class ExampleRobolectricTest {
 
     @Config(qualifiers = "w360dp-h780dp-xhdpi")
     @Test
-    fun `long press clock opens Font dialog, updates monospace font and color without overlapping or left-truncating`() {
+    fun `font dialog updates monospace font and color without overlapping or left-truncating`() {
         val googlePlay = InstalledApp("Google Play", "com.android.vending", "Main")
         val veryLong = InstalledApp("Длинное Название Приложения Для Проверки", "com.long.app", "Main")
         val fakeAppsRepo = FakeAppsRepository(
@@ -2961,8 +2969,10 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // Long press clock opens "Шрифт" dialog
-        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        // Open "Шрифт" dialog via Settings Hub
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("font_preview_card").assertIsDisplayed()
@@ -2981,10 +2991,12 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.fontSettings.fontColor.green < 0.8f)
 
-        // Close dialog and inspect live launcher text geometry under monospace font
+        // Close dialog and hub, inspect live launcher text geometry under monospace font
         composeRule.onNodeWithTag("font_dialog_close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
+        composeRule.waitForIdle()
 
         // "Google Play" retains its full text (no left truncation "...ogle play") and sits right of icon
         composeRule.onNodeWithText("Google Play").assertIsDisplayed()
@@ -3004,8 +3016,10 @@ class ExampleRobolectricTest {
         assertTrue("Clock (${clockBounds.right}) must not overlap battery ring (${ringBounds.left})", clockBounds.right <= ringBounds.left)
         assertTrue("Wi-Fi percent (${wifiPercentBounds.right}) must not overlap battery ring (${ringBounds.left})", wifiPercentBounds.right <= ringBounds.left)
 
-        // Re-open dialog and Reset -> restores DEFAULT font and PureWhite color
-        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        // Re-open Font dialog via Settings Hub and Reset -> restores DEFAULT font and PureWhite color
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertIsEnabled().performClick()
         composeRule.waitForIdle()
@@ -3461,8 +3475,10 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Open "Шрифт" dialog
-        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        // 1. Open "Шрифт" dialog via Settings Hub
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
         val fontDialogBounds = composeRule.onNodeWithTag("font_dialog").fetchSemanticsNode().boundsInRoot
 
@@ -3514,6 +3530,8 @@ class ExampleRobolectricTest {
         assertTrue("Expected darkened color (< 0.65) after brightness tap, got maxChannel=$brightnessMaxChannel", brightnessMaxChannel in 0.20f..0.65f)
 
         composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
         composeRule.waitForIdle()
 
         // 2. Open "Цвета индикаторов" -> "Свои цвета" and verify its 14 swatches & unified hue slider
@@ -3699,7 +3717,9 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         // 2. Font dialog sliders (font_hue_slider + font_brightness_slider) stay put while dragging & after lift
-        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_hue_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.20f, centerY))
@@ -3716,6 +3736,8 @@ class ExampleRobolectricTest {
         assertTrue("Expected cyan/blue font color around 60% hue, got $fontCol", fontCol.blue > 0.35f)
         assertTrue("Expected lowered font brightness (< 0.75) after drag to 40%, got $fontCol", maxOf(fontCol.red, fontCol.green, fontCol.blue) < 0.75f)
         composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
         composeRule.waitForIdle()
 
         // 3. Indicator colors custom hue slider stays put while dragging & after lift
@@ -4275,8 +4297,10 @@ class ExampleRobolectricTest {
             1.5f * density,
         )
 
-        // Open Font Settings dialog and check Alphabet section defaults
-        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        // Open Font Settings dialog via Settings Hub and check Alphabet section defaults
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("alphabet_settings_section").performScrollTo().assertIsDisplayed()
@@ -4302,15 +4326,19 @@ class ExampleRobolectricTest {
         assertTrue("Expected touch width > 65dp, got ${editedSettings.alphabetTouchWidthDp}", editedSettings.alphabetTouchWidthDp > 65f)
         composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().assertIsEnabled()
 
-        // Close dialog and confirm live rail expanded strictly leftward (right edge unchanged)
+        // Close dialog and hub, confirm live rail expanded strictly leftward (right edge unchanged)
         composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
         composeRule.waitForIdle()
         val wideRailBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
         assertEquals(defaultRailBounds.right, wideRailBounds.right, 1.5f * density)
         assertTrue("Expected rail left edge to expand leftward", wideRailBounds.left < defaultRailBounds.left - 25f * density)
 
-        // Re-open dialog and Reset Alphabet -> restores 13 sp / 38 dp
-        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        // Re-open Font dialog via Settings Hub and Reset Alphabet -> restores 13 sp / 38 dp
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -4774,13 +4802,331 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_dialog").fetchSemanticsNodes().size)
 
-        // Existing long-press on clock still opens Font dialog directly and returns to home screen
+        // Long-press on clock opens the new "Часы" dialog (not Font dialog) and returns to home screen
         composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.onNodeWithTag("clock_dialog").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("font_dialog").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("clock_dialog_close").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_dialog").fetchSemanticsNodes().size)
+    }
+
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    @Test
+    fun `clock long press opens Clock dialog, toggles 12h AM-PM without leading zero, seconds, date near clock, and resets`() {
+        val sampleApps = listOf(
+            InstalledApp("Camera", "com.camera.app", "Main"),
+        )
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = sampleApps,
+            initialHomeKeys = listOf(sampleApps.first().componentKey),
+        )
+        val fakeClockRepo = FakeClockSettingsRepository()
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val streams = com.example.data.DeviceStatusStreams(
+            initial = sampleStatus().copy(
+                timeText = "14:05",
+                dateText = "ВС, 29 НОЯ",
+                operatorName = "MTS",
+                batteryPercent = 88,
+            ),
+        )
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            fontSettingsRepository = fakeFontRepo,
+            clockSettingsRepository = fakeClockRepo,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    statusStreams = streams,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSetClock12Hour = viewModel::onSetClock12Hour,
+                    onSetClockShowSeconds = viewModel::onSetClockShowSeconds,
+                    onSetClockShowDateNearClock = viewModel::onSetClockShowDateNearClock,
+                    onResetClockSettings = viewModel::onResetClockSettings,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
+        val initialClockContainerBounds = composeRule.onNodeWithTag("clock_container").fetchSemanticsNode().boundsInRoot
+        val initialOperatorBounds = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot
+
+        // Defaults match existing look: 24h time, no AM/PM, no seconds, no date near clock
+        composeRule.onNodeWithText("14:05").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_period").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_seconds").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_date").fetchSemanticsNodes().size)
+
+        // Single tap on clock does nothing
+        composeRule.onNodeWithTag("clock_text").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_dialog").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("font_dialog").fetchSemanticsNodes().size)
+
+        // Long press on clock opens "Часы" dialog and NOT "Шрифт"
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_dialog_title").assertTextEquals("Часы")
+        composeRule.onNodeWithTag("clock_preview_card").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("font_dialog").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("12-часовой формат").assertIsDisplayed()
+        composeRule.onNodeWithText("Секунды").assertIsDisplayed()
+        composeRule.onNodeWithText("Дата рядом").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_reset_button").assertIsNotEnabled()
+
+        // 1. Toggle 12-hour format: 14:05 -> "2:05" (no leading zero) + "PM"
+        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.clockSettings.is12Hour)
+        composeRule.onNodeWithTag("clock_reset_button").assertIsEnabled()
+        composeRule.onNodeWithTag("clock_preview_clock_digits", useUnmergedTree = true).assertTextEquals("2:05")
+        composeRule.onNodeWithTag("clock_preview_clock_period", useUnmergedTree = true).assertTextEquals("PM")
+        composeRule.onNodeWithTag("clock_digits", useUnmergedTree = true).assertTextEquals("2:05")
+        composeRule.onNodeWithTag("clock_period", useUnmergedTree = true).assertTextEquals("PM")
+
+        // Also check midnight "00:09" -> "12:09 AM" and morning "09:05" -> "9:05 AM"
+        streams.update(sampleStatus().copy(timeText = "00:09", dateText = "ВС, 29 НОЯ"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_digits", useUnmergedTree = true).assertTextEquals("12:09")
+        composeRule.onNodeWithTag("clock_period", useUnmergedTree = true).assertTextEquals("AM")
+        streams.update(sampleStatus().copy(timeText = "09:05", dateText = "ВС, 29 НОЯ"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_digits", useUnmergedTree = true).assertTextEquals("9:05")
+        composeRule.onNodeWithTag("clock_period", useUnmergedTree = true).assertTextEquals("AM")
+        streams.update(sampleStatus().copy(timeText = "23:58", dateText = "ВС, 29 НОЯ"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_digits", useUnmergedTree = true).assertTextEquals("11:58")
+        composeRule.onNodeWithTag("clock_period", useUnmergedTree = true).assertTextEquals("PM")
+
+        // 2. Toggle Date near clock ON (while Seconds is OFF) -> vertically centered next to clock
+        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.clockSettings.showDateNearClock)
+        composeRule.onNodeWithTag("clock_date", useUnmergedTree = true).assertTextEquals("ВС, 29 НОЯ")
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_seconds", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val clockRowWithDateOnly = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
+        val dateOnlyBounds = composeRule.onNodeWithTag("clock_date", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "Single active extra (date) should be vertically centered next to clock",
+            clockRowWithDateOnly.center.y,
+            dateOnlyBounds.center.y,
+            2.5f * density,
+        )
+
+        // 3. Turn Date OFF and Seconds ON -> seconds vertically centered next to clock
+        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_seconds_row").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_date", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val clockRowWithSecOnly = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
+        val secOnlyBounds = composeRule.onNodeWithTag("clock_seconds", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "Single active extra (seconds) should be vertically centered next to clock",
+            clockRowWithSecOnly.center.y,
+            secOnlyBounds.center.y,
+            2.5f * density,
+        )
+
+        // 4. Turn Date back ON with Seconds ON + 12h ON -> Date on top, Seconds below, no ring or operator overlap
+        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        val clockFullBounds = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
+        val periodFullBounds = composeRule.onNodeWithTag("clock_period", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val dateStackedBounds = composeRule.onNodeWithTag("clock_date", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val secStackedBounds = composeRule.onNodeWithTag("clock_seconds", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val ringBounds = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
+        val operatorBounds = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Date must sit to the right of AM/PM", dateStackedBounds.left >= periodFullBounds.right)
+        assertTrue("Seconds must sit to the right of AM/PM", secStackedBounds.left >= periodFullBounds.right)
+        assertTrue("Date must sit above seconds", dateStackedBounds.bottom <= secStackedBounds.top + 1f)
+        assertTrue(
+            "Clock with extras (${clockFullBounds.right}) must not overlap battery ring (${ringBounds.left})",
+            clockFullBounds.right <= ringBounds.left,
+        )
+        val clockContainerFullBounds = composeRule.onNodeWithTag("clock_container").fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "Operator position must not shift when clock extras are enabled",
+            initialOperatorBounds.top,
+            operatorBounds.top,
+            1.5f * density,
+        )
+        assertEquals(
+            "Clock container height must remain invariant at 58dp",
+            58f * density,
+            initialClockContainerBounds.height,
+            1.5f * density,
+        )
+        assertEquals(
+            "Clock container height and top must match default state",
+            initialClockContainerBounds,
+            clockContainerFullBounds,
+        )
+
+        // 5. Re-open Clock dialog and Reset -> restores all 3 defaults off
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_reset_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.clockSettings.isDefault)
+        composeRule.onNodeWithTag("clock_reset_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("clock_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("23:58").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_period").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_seconds").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_date").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `clock seconds ticker stops when screen off or paused, skips updates when off, and isolates recompositions`() {
+        val sampleApps = listOf(InstalledApp("Camera", "com.camera.app", "Main"))
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = sampleApps,
+            initialHomeKeys = listOf(sampleApps.first().componentKey),
+        )
+        val fakeClockRepo = FakeClockSettingsRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            clockSettingsRepository = fakeClockRepo,
+        )
+        val streams = com.example.data.DeviceStatusStreams(
+            initial = sampleStatus().copy(timeText = "14:25", dateText = "ВС, 29 НОЯ"),
+            initialIsScreenOn = true,
+        )
+
+        val testLifecycleOwner = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry(this).apply {
+                currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+            }
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+        }
+
+        var parentSlotRecomposeCount = 0
+
+        composeRule.setContent {
+            CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides testLifecycleOwner) {
+                VoidHomeTheme {
+                    val state by viewModel.uiState.collectAsState()
+                    androidx.compose.foundation.layout.Column {
+                        // Observe parent recompositions when LauncherScreen's inputs haven't changed
+                        androidx.compose.runtime.key(state.clockSettings) {
+                            SideEffect { parentSlotRecomposeCount += 1 }
+                        }
+                        LauncherScreen(
+                            uiState = state,
+                            statusStreams = streams,
+                            onSearchQueryChange = viewModel::onSearchQueryChange,
+                            onClearSearch = viewModel::clearSearch,
+                            onLaunchApp = viewModel::launchApp,
+                            onLaunchTopMatch = viewModel::launchTopMatch,
+                            onAddToHomeScreen = viewModel::addToHomeScreen,
+                            onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                            onOpenAppInfo = viewModel::openAppInfo,
+                            onUninstallApp = viewModel::uninstallApp,
+                            onSelectAppForMenu = viewModel::selectAppForMenu,
+                            onDismissError = viewModel::dismissError,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // When showSeconds is OFF: zero seconds nodes and advancing virtual clock causes zero recompositions
+        val baselineWhenOff = parentSlotRecomposeCount
+        composeRule.mainClock.advanceTimeBy(3_500L)
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("clock_seconds", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(baselineWhenOff, parentSlotRecomposeCount)
+
+        // Enable showSeconds ON while RESUMED and screenOn = true
+        viewModel.onSetClockShowSeconds(true)
+        composeRule.waitForIdle()
+        val baselineWhenOn = parentSlotRecomposeCount
+
+        fun currentSecondsText(): String =
+            composeRule.onNodeWithTag("clock_seconds", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+                .joinToString("") { it.text }
+
+        val t0 = currentSecondsText()
+        composeRule.mainClock.advanceTimeBy(1_200L)
+        composeRule.waitForIdle()
+        val t1 = currentSecondsText()
+        assertTrue("Expected seconds to tick forward from $t0 when visible and screen on, got $t1", t1 != t0)
+        // Parent/sibling composition count must stay untouched across ticks!
+        assertEquals("Seconds ticks must not recompose parent/siblings", baselineWhenOn, parentSlotRecomposeCount)
+
+        // Screen turns OFF -> ticks stop immediately
+        streams.updateScreenOn(false)
+        composeRule.waitForIdle()
+        val frozenScreenOff = currentSecondsText()
+        composeRule.mainClock.advanceTimeBy(3_500L)
+        composeRule.waitForIdle()
+        assertEquals("Seconds must stop updating when screen is off", frozenScreenOff, currentSecondsText())
+
+        // Screen back ON -> resumes ticking; then lifecycle PAUSED (STARTED) -> stops ticking
+        streams.updateScreenOn(true)
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(1_200L)
+        composeRule.waitForIdle()
+        assertTrue("Seconds should resume ticking when screen turns back on", currentSecondsText() != frozenScreenOff)
+
+        composeRule.runOnUiThread {
+            testLifecycleOwner.registry.currentState = androidx.lifecycle.Lifecycle.State.STARTED
+        }
+        composeRule.waitForIdle()
+        val frozenPaused = currentSecondsText()
+        composeRule.mainClock.advanceTimeBy(3_500L)
+        composeRule.waitForIdle()
+        assertEquals("Seconds must stop updating when launcher is paused", frozenPaused, currentSecondsText())
+    }
+
+    @Test
+    fun `DefaultClockSettingsRepository persists clock toggles in DataStore across instances`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo1 = com.example.data.DefaultClockSettingsRepository(context)
+        repo1.resetToDefault()
+        assertEquals(com.example.data.ClockSettings(), repo1.settings.first())
+
+        repo1.set12Hour(true)
+        repo1.setShowSeconds(true)
+        repo1.setShowDateNearClock(true)
+
+        val repo2 = com.example.data.DefaultClockSettingsRepository(context)
+        assertEquals(
+            com.example.data.ClockSettings(
+                is12Hour = true,
+                showSeconds = true,
+                showDateNearClock = true,
+            ),
+            repo2.settings.first(),
+        )
+
+        repo2.resetToDefault()
+        assertEquals(com.example.data.ClockSettings(), repo1.settings.first())
     }
 
     private fun sampleStatus() = DeviceStatus(
@@ -5120,6 +5466,27 @@ class ExampleRobolectricTest {
                 alphabetTextSizeSp = com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP,
                 alphabetTouchWidthDp = com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP,
             )
+        }
+    }
+
+    private class FakeClockSettingsRepository : com.example.data.ClockSettingsRepository {
+        private val state = MutableStateFlow(com.example.data.ClockSettings())
+        override val settings: Flow<com.example.data.ClockSettings> = state
+
+        override suspend fun set12Hour(enabled: Boolean) {
+            state.value = state.value.copy(is12Hour = enabled)
+        }
+
+        override suspend fun setShowSeconds(enabled: Boolean) {
+            state.value = state.value.copy(showSeconds = enabled)
+        }
+
+        override suspend fun setShowDateNearClock(enabled: Boolean) {
+            state.value = state.value.copy(showDateNearClock = enabled)
+        }
+
+        override suspend fun resetToDefault() {
+            state.value = com.example.data.ClockSettings()
         }
     }
 }

@@ -158,6 +158,7 @@ import com.example.data.BatteryIndicatorStyle
 import com.example.data.BatteryIndicatorStatus
 import com.example.data.CellularIndicatorStatus
 import com.example.data.CitySearchResult
+import com.example.data.ClockSettings
 import com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP
 import com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.DeviceStatus
@@ -253,6 +254,10 @@ fun LauncherScreen(
     onResetFontSettings: () -> Unit = {},
     onUpdateAlphabetSettingsChange: (Float?, Float?, Boolean) -> Unit = { _, _, _ -> },
     onResetAlphabetSettings: () -> Unit = {},
+    onSetClock12Hour: (Boolean) -> Unit = {},
+    onSetClockShowSeconds: (Boolean) -> Unit = {},
+    onSetClockShowDateNearClock: (Boolean) -> Unit = {},
+    onResetClockSettings: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -272,6 +277,7 @@ fun LauncherScreen(
     val batteryPreviewPercentState = remember { mutableStateOf<Int?>(null) }
     val signalPreviewPercentState = remember { mutableStateOf<Int?>(null) }
     var isFontDialogOpen by remember { mutableStateOf(false) }
+    var isClockDialogOpen by remember { mutableStateOf(false) }
     var isSettingsHubOpen by remember { mutableStateOf(false) }
     var isAboutDialogOpen by remember { mutableStateOf(false) }
 
@@ -283,6 +289,7 @@ fun LauncherScreen(
             batteryPreviewPercentState.value = null
             signalPreviewPercentState.value = null
             isFontDialogOpen = false
+            isClockDialogOpen = false
             isSettingsHubOpen = false
             isAboutDialogOpen = false
             onCancelWallpaperCrop()
@@ -301,6 +308,7 @@ fun LauncherScreen(
 
     BackHandler(
         enabled = isAboutDialogOpen ||
+            isClockDialogOpen ||
             isFontDialogOpen ||
             isIndicatorColorsDialogOpen ||
             isWallpaperDialogOpen ||
@@ -312,6 +320,7 @@ fun LauncherScreen(
     ) {
         when {
             isAboutDialogOpen -> isAboutDialogOpen = false
+            isClockDialogOpen -> isClockDialogOpen = false
             isFontDialogOpen -> isFontDialogOpen = false
             isIndicatorColorsDialogOpen -> {
                 isIndicatorColorsDialogOpen = false
@@ -364,7 +373,7 @@ fun LauncherScreen(
     val onClockLongPress = remember(focusManager) {
         {
             focusManager.clearFocus()
-            isFontDialogOpen = true
+            isClockDialogOpen = true
         }
     }
     val onOpenSettingsHub = remember(focusManager) {
@@ -630,6 +639,21 @@ fun LauncherScreen(
         )
     }
 
+    if (isClockDialogOpen) {
+        ClockSettingsDialog(
+            settings = uiState.clockSettings,
+            fontSettings = uiState.fontSettings,
+            clockFlow = activeStreams.clockText,
+            dateFlow = activeStreams.dateText,
+            screenOnFlow = activeStreams.isScreenOn,
+            onToggle12Hour = onSetClock12Hour,
+            onToggleShowSeconds = onSetClockShowSeconds,
+            onToggleShowDateNearClock = onSetClockShowDateNearClock,
+            onReset = onResetClockSettings,
+            onDismiss = { isClockDialogOpen = false },
+        )
+    }
+
     if (uiState.cityPickerState.isOpen) {
         CityPickerDialog(
             pickerState = uiState.cityPickerState,
@@ -644,6 +668,7 @@ fun LauncherScreen(
     }
 
     val showSettingsHub = isSettingsHubOpen &&
+        !isClockDialogOpen &&
         !isFontDialogOpen &&
         !isIndicatorColorsDialogOpen &&
         !isIconStyleDialogOpen &&
@@ -744,6 +769,7 @@ internal fun LauncherHomeContent(
         ) {
             TopLeftStatusCluster(
                 streams = activeStreams,
+                clockSettings = uiState.clockSettings,
                 signalStyle = uiState.indicatorColorSettings.signalStyle,
                 signalPreviewPercentState = signalPreviewPercentState,
                 paletteColors = indicatorColors,
@@ -2041,6 +2067,7 @@ private fun TopLeftStatusCluster(
     tagPrefix: String,
     onLongClickClock: () -> Unit,
     modifier: Modifier = Modifier,
+    clockSettings: ClockSettings = ClockSettings(),
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     Column(
@@ -2049,6 +2076,9 @@ private fun TopLeftStatusCluster(
     ) {
         ClockTextSlot(
             clockFlow = streams.clockText,
+            dateFlow = streams.dateText,
+            screenOnFlow = streams.isScreenOn,
+            clockSettings = clockSettings,
             fontColor = fontColor,
             textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
@@ -2098,6 +2128,9 @@ private fun TopLeftStatusCluster(
 @Composable
 private fun ClockTextSlot(
     clockFlow: StateFlow<String>,
+    dateFlow: StateFlow<String>,
+    screenOnFlow: StateFlow<Boolean>,
+    clockSettings: ClockSettings,
     fontColor: Color,
     textMeasurer: TextMeasurer,
     interactive: Boolean,
@@ -2106,30 +2139,30 @@ private fun ClockTextSlot(
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val timeText by clockFlow.collectAsStateWithLifecycle()
-    AutoFitEndEllipsisText(
-        text = timeText,
-        baseStyle = MaterialTheme.typography.displayLarge,
-        color = fontColor,
-        textRenderSpec = textRenderSpec,
-        minScale = 0.65f,
-        contentAlignment = Alignment.CenterStart,
-        textMeasurer = textMeasurer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(58.dp),
-        textModifier = Modifier
-            .then(
-                if (interactive) {
-                    Modifier.pointerInput(onLongClickClock) {
-                        detectTapGestures(
-                            onLongPress = { onLongClickClock() },
-                        )
-                    }
-                } else {
-                    Modifier
-                },
+    val gestureModifier = if (interactive) {
+        Modifier.pointerInput(onLongClickClock) {
+            detectTapGestures(
+                onLongPress = { onLongClickClock() },
             )
-            .testTag("${tagPrefix}clock_text"),
+        }
+    } else {
+        Modifier
+    }
+    ClockDisplayContent(
+        time24Text = timeText,
+        clockSettings = clockSettings,
+        dateFlow = dateFlow,
+        screenOnFlow = screenOnFlow,
+        fontColor = fontColor,
+        textRenderSpec = textRenderSpec,
+        textMeasurer = textMeasurer,
+        interactive = interactive,
+        tagPrefix = tagPrefix,
+        containerModifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .testTag("${tagPrefix}clock_container"),
+        gestureModifier = gestureModifier,
     )
 }
 
@@ -2920,7 +2953,7 @@ internal fun computeAutoFitTextStyle(
     return resolved
 }
 
-private fun scaledTextStyle(baseStyle: TextStyle, scale: Float): TextStyle {
+internal fun scaledTextStyle(baseStyle: TextStyle, scale: Float): TextStyle {
     val scaledSize = (baseStyle.fontSize.value * scale).sp
     val scaledLineHeight = if (baseStyle.lineHeight != TextUnit.Unspecified) {
         (baseStyle.lineHeight.value * scale).sp
