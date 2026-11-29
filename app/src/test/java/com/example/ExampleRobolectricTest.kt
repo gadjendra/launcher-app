@@ -4690,20 +4690,27 @@ class ExampleRobolectricTest {
 
         val buttonNode = composeRule.onNodeWithContentDescription("Настройки Void Home")
         buttonNode.assertExists().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_button").assertExists().assertIsDisplayed()
         val buttonBounds = buttonNode.fetchSemanticsNode().boundsInRoot
-        val clockBounds = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
-        assertEquals("Settings button left edge should match clock left edge", clockBounds.left, buttonBounds.left, 1.5f)
+        val weatherBounds = composeRule.onNodeWithTag("weather_block").fetchSemanticsNode().boundsInRoot
+        val searchBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
         val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
-        assertTrue("Settings button touch width should be <= 40dp", buttonBounds.width <= 40.5f * density)
-        assertTrue("Settings button touch height should be <= 40dp", buttonBounds.height <= 40.5f * density)
+        assertEquals("Settings button width should be 48dp", 48f * density, buttonBounds.width, 1.5f * density)
+        assertEquals("Settings button height should be 48dp", 48f * density, buttonBounds.height, 1.5f * density)
+        assertEquals("Settings button should be vertically centered in bottom row", searchBounds.center.y, buttonBounds.center.y, 1.5f * density)
+        assertEquals("Expected ~4dp gap after weather block", 4f * density, buttonBounds.left - weatherBounds.right, 1.5f * density)
+        assertEquals("Expected ~4dp gap before search field", 4f * density, searchBounds.left - buttonBounds.right, 1.5f * density)
+        assertTrue("Settings button must not touch alphabet rail", buttonBounds.top >= railBounds.bottom - 1f)
+        assertTrue("Search field should stay >= 120dp", searchBounds.width >= 119f * density)
 
-        // Long press on settings button does nothing
-        buttonNode.performTouchInput { longClick() }
+        // Single tap on settings button does nothing
+        buttonNode.performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_dialog").fetchSemanticsNodes().size)
 
-        // Single tap opens Settings Hub
-        buttonNode.performClick()
+        // Long press opens Settings Hub
+        buttonNode.performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_hub_title").assertTextEquals("Настройки Void Home")

@@ -720,15 +720,11 @@ internal fun LauncherHomeContent(
     var maxNameWidthDp by remember { mutableStateOf(260.dp) }
     val densityForWidth = LocalDensity.current
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .padding(systemBarsPadding)
-            .then(if (interactive) Modifier.imePadding() else Modifier),
-    ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
+            .then(if (interactive) Modifier.imePadding() else Modifier)
             .onSizeChanged { size ->
                 if (size.width > 0) {
                     val widthDp = with(densityForWidth) { size.width.toDp() }
@@ -1215,14 +1211,14 @@ internal fun LauncherHomeContent(
                 .fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 12.dp),
         ) {
-            val minSearchWidth = 132.dp.coerceAtMost(maxWidth * 0.44f)
-            val maxWeatherWidth = (maxWidth - 12.dp - minSearchWidth).coerceAtLeast(96.dp)
+            val gearSlotWidth = 4.dp + 48.dp + 4.dp
+            val minSearchWidth = 120.dp.coerceAtMost(maxWidth * 0.44f)
+            val maxWeatherWidth = (maxWidth - gearSlotWidth - minSearchWidth).coerceAtLeast(96.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 BottomLeftDateAndWeather(
                     dateTextFlow = activeStreams.dateText,
@@ -1233,10 +1229,37 @@ internal fun LauncherHomeContent(
                     interactive = interactive,
                     tagPrefix = tagPrefix,
                     onLongClickWeather = onLongClickWeather,
-                    modifier = Modifier
-                        .widthIn(max = maxWeatherWidth)
-                        .padding(end = 12.dp),
+                    modifier = Modifier.widthIn(max = maxWeatherWidth),
                 )
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (interactive) {
+                                Modifier.combinedClickable(
+                                    onClick = {},
+                                    onLongClick = onOpenSettingsHub,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .testTag("${tagPrefix}settings_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = stringResource(R.string.settings_button_description),
+                        tint = fontColor.copy(alpha = 0.5f),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
 
                 MinimalSearchBar(
                     query = if (interactive) uiState.searchQuery else "",
@@ -1250,40 +1273,11 @@ internal fun LauncherHomeContent(
                     onSearchAction = onSearchAction,
                     modifier = Modifier
                         .weight(1f)
+                        .widthIn(min = minSearchWidth)
                         .height(48.dp),
                 )
             }
         }
-    }
-
-    if (!isTemplatePreview) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 20.dp)
-                .size(40.dp)
-                .clip(CircleShape)
-                .then(
-                    if (interactive) {
-                        Modifier.combinedClickable(
-                            onClick = onOpenSettingsHub,
-                            onLongClick = {},
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
-                .testTag("${tagPrefix}settings_button"),
-            contentAlignment = Alignment.TopStart,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = stringResource(R.string.settings_button_description),
-                tint = fontColor.copy(alpha = 0.4f),
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
     }
 }
 
