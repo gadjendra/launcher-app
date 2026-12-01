@@ -1,8 +1,6 @@
 package com.example.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -10,6 +8,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.rememberUpdatedState
@@ -18,15 +19,94 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.IndicatorPaletteColors
 import com.example.data.SignalIndicatorStyle
 import com.example.data.indicatorColorForPercent
+import com.example.ui.theme.AshGray
 import com.example.ui.theme.DimTrack
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.VoidBlack
+import kotlin.math.roundToInt
+
+private val DimOutlineColor = AshGray.copy(alpha = 0.65f)
+
+internal fun signalDiscreteStep(percent: Float): Int {
+    val clamped = percent.coerceIn(0f, 100f)
+    return if (clamped <= 0f) 0 else (clamped / 25f).roundToInt().coerceIn(1, 4)
+}
+
+internal val SIGNAL_ICON_COLUMN_WIDTH = 16.dp
+internal val SIGNAL_COLUMN_GAP = 8.dp
+internal val SIGNAL_HORIZONTAL_BAR_MAX_WIDTH = 96.dp
+internal val SIGNAL_RIGHT_LABEL_MIN_WIDTH = 44.dp
+
+internal fun computeSharedSignalBarWidth(availableRowWidth: Dp): Dp {
+    val availableForBar = (
+        availableRowWidth -
+            SIGNAL_ICON_COLUMN_WIDTH -
+            SIGNAL_COLUMN_GAP -
+            SIGNAL_COLUMN_GAP -
+            SIGNAL_RIGHT_LABEL_MIN_WIDTH
+        ).coerceAtLeast(32.dp)
+    return minOf(SIGNAL_HORIZONTAL_BAR_MAX_WIDTH, availableForBar)
+}
+
+@Composable
+internal fun CellularSignalIconGlyph(
+    percentState: State<Float>,
+    paletteColors: IndicatorPaletteColors,
+    modifier: Modifier = Modifier,
+) {
+    Spacer(
+        modifier = modifier
+            .size(SIGNAL_ICON_COLUMN_WIDTH)
+            .drawWithCache {
+                val padX = 1.5.dp.toPx()
+                val padY = 2.dp.toPx()
+                val drawW = (size.width - padX * 2f).coerceAtLeast(4f)
+                val drawH = (size.height - padY * 2f).coerceAtLeast(4f)
+                val barCount = 4
+                val gap = 1.5.dp.toPx()
+                val barW = ((drawW - gap * (barCount - 1)) / barCount).coerceAtLeast(1f)
+                val corner = CornerRadius(barW * 0.45f, barW * 0.45f)
+                val bottomY = size.height - padY
+                val barTopLefts = Array(barCount) { i ->
+                    val frac = (i + 1) / barCount.toFloat()
+                    val h = drawH * (0.30f + 0.70f * frac)
+                    Offset(padX + i * (barW + gap), bottomY - h)
+                }
+                val barSizes = Array(barCount) { i ->
+                    val frac = (i + 1) / barCount.toFloat()
+                    Size(barW, drawH * (0.30f + 0.70f * frac))
+                }
+                onDrawBehind {
+                    val currentPercent = percentState.value.coerceIn(0f, 100f)
+                    val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                    val filledCount = if (currentPercent <= 0f) {
+                        0
+                    } else {
+                        (currentPercent / 25f).roundToInt().coerceIn(1, barCount)
+                    }
+                    for (i in 0 until barCount) {
+                        drawRoundRect(
+                            color = if (i < filledCount) activeColor else DimTrack,
+                            topLeft = barTopLefts[i],
+                            size = barSizes[i],
+                            cornerRadius = corner,
+                        )
+                    }
+                }
+            },
+    )
+}
 
 @Composable
 internal fun CellularStyledSignalIndicator(
@@ -34,10 +114,15 @@ internal fun CellularStyledSignalIndicator(
     signalPercentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    barWidth: Dp = SIGNAL_HORIZONTAL_BAR_MAX_WIDTH,
+    displayedPercent: Int = signalPercentState.value.roundToInt().coerceIn(0, 100),
+    isSignalLost: Boolean = displayedPercent <= 0,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     when (style) {
-        SignalIndicatorStyle.DEFAULT,
+        SignalIndicatorStyle.CLASSIC,
         SignalIndicatorStyle.STEPS,
+        SignalIndicatorStyle.ARCS,
         -> SignalStepsCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
@@ -51,8 +136,8 @@ internal fun CellularStyledSignalIndicator(
             paletteColors = paletteColors,
             showBorder = true,
             modifier = modifier
-                .width(30.dp)
-                .height(6.dp),
+                .width(barWidth)
+                .height(5.dp),
         )
 
         SignalIndicatorStyle.SEGMENTS_4 -> SignalSegmentsCanvas(
@@ -60,7 +145,7 @@ internal fun CellularStyledSignalIndicator(
             percentState = signalPercentState,
             paletteColors = paletteColors,
             modifier = modifier
-                .width(30.dp)
+                .width(barWidth)
                 .height(7.dp),
         )
 
@@ -69,7 +154,7 @@ internal fun CellularStyledSignalIndicator(
             percentState = signalPercentState,
             paletteColors = paletteColors,
             modifier = modifier
-                .width(34.dp)
+                .width(barWidth)
                 .height(7.dp),
         )
 
@@ -78,7 +163,7 @@ internal fun CellularStyledSignalIndicator(
             percentState = signalPercentState,
             paletteColors = paletteColors,
             modifier = modifier
-                .width(34.dp)
+                .width(barWidth)
                 .height(10.dp),
         )
 
@@ -90,21 +175,45 @@ internal fun CellularStyledSignalIndicator(
                 .height(16.dp),
         )
 
-        SignalIndicatorStyle.ARCS -> SignalArcsCanvas(
-            percentState = signalPercentState,
-            paletteColors = paletteColors,
-            modifier = modifier
-                .width(22.dp)
-                .height(16.dp),
-        )
-
         SignalIndicatorStyle.SLASHES -> SignalSlashesCanvas(
             slashCount = 5,
             percentState = signalPercentState,
             paletteColors = paletteColors,
             modifier = modifier
-                .width(30.dp)
+                .width(barWidth)
                 .height(14.dp),
+        )
+
+        SignalIndicatorStyle.DIGITS -> {
+            val clampedPercent = displayedPercent.coerceIn(0, 100)
+            val textColor = if (isSignalLost || clampedPercent <= 0) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                indicatorColorForPercent(signalPercentState.value, paletteColors)
+            }
+            LauncherStyledText(
+                text = "$clampedPercent%",
+                style = MaterialTheme.typography.labelMedium,
+                color = textColor,
+                textRenderSpec = textRenderSpec,
+                maxLines = 1,
+                softWrap = false,
+                modifier = modifier
+                    .widthIn(min = 20.dp)
+                    .wrapContentHeight(Alignment.CenterVertically),
+            )
+        }
+
+        SignalIndicatorStyle.CUBE -> SignalCubeCanvas(
+            percentState = signalPercentState,
+            paletteColors = paletteColors,
+            modifier = modifier.size(20.dp),
+        )
+
+        SignalIndicatorStyle.MOON -> SignalMoonCanvas(
+            percentState = signalPercentState,
+            paletteColors = paletteColors,
+            modifier = modifier.size(20.dp),
         )
     }
 }
@@ -115,15 +224,16 @@ internal fun WifiStyledSignalIndicator(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    barWidth: Dp = SIGNAL_HORIZONTAL_BAR_MAX_WIDTH,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     when (style) {
-        SignalIndicatorStyle.DEFAULT -> SignalHorizontalBarCanvas(
+        SignalIndicatorStyle.CLASSIC -> SignalHorizontalBarCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
             showBorder = false,
             modifier = modifier
-                .widthIn(max = 96.dp)
-                .fillMaxWidth()
+                .width(barWidth)
                 .height(5.dp),
         )
 
@@ -132,8 +242,7 @@ internal fun WifiStyledSignalIndicator(
             paletteColors = paletteColors,
             showBorder = true,
             modifier = modifier
-                .widthIn(max = 96.dp)
-                .fillMaxWidth()
+                .width(barWidth)
                 .height(5.dp),
         )
 
@@ -142,8 +251,7 @@ internal fun WifiStyledSignalIndicator(
             percentState = percentState,
             paletteColors = paletteColors,
             modifier = modifier
-                .widthIn(max = 96.dp)
-                .fillMaxWidth()
+                .width(barWidth)
                 .height(7.dp),
         )
 
@@ -152,8 +260,7 @@ internal fun WifiStyledSignalIndicator(
             percentState = percentState,
             paletteColors = paletteColors,
             modifier = modifier
-                .widthIn(max = 96.dp)
-                .fillMaxWidth()
+                .width(barWidth)
                 .height(7.dp),
         )
 
@@ -170,7 +277,7 @@ internal fun WifiStyledSignalIndicator(
             percentState = percentState,
             paletteColors = paletteColors,
             modifier = modifier
-                .width(56.dp)
+                .width(barWidth)
                 .height(10.dp),
         )
 
@@ -195,8 +302,33 @@ internal fun WifiStyledSignalIndicator(
             percentState = percentState,
             paletteColors = paletteColors,
             modifier = modifier
-                .width(44.dp)
+                .width(barWidth)
                 .height(14.dp),
+        )
+
+        SignalIndicatorStyle.DIGITS -> {
+            val pct = percentState.value.roundToInt().coerceIn(0, 100)
+            LauncherStyledText(
+                text = "$pct%",
+                style = MaterialTheme.typography.labelMedium,
+                color = indicatorColorForPercent(percentState.value, paletteColors),
+                textRenderSpec = textRenderSpec,
+                maxLines = 1,
+                softWrap = false,
+                modifier = modifier.wrapContentHeight(Alignment.CenterVertically),
+            )
+        }
+
+        SignalIndicatorStyle.CUBE -> SignalCubeCanvas(
+            percentState = percentState,
+            paletteColors = paletteColors,
+            modifier = modifier.size(20.dp),
+        )
+
+        SignalIndicatorStyle.MOON -> SignalMoonCanvas(
+            percentState = percentState,
+            paletteColors = paletteColors,
+            modifier = modifier.size(20.dp),
         )
     }
 }
@@ -207,6 +339,7 @@ internal fun SignalStylePreviewThumbnail(
     percent: Int,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    dimZeroPercent: Boolean = false,
 ) {
     val percentState = rememberUpdatedState(percent.coerceIn(0, 100).toFloat())
     Box(
@@ -214,31 +347,15 @@ internal fun SignalStylePreviewThumbnail(
         contentAlignment = Alignment.Center,
     ) {
         when (style) {
-            SignalIndicatorStyle.DEFAULT -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    SignalStepsCanvas(
-                        percentState = percentState,
-                        paletteColors = paletteColors,
-                        modifier = Modifier
-                            .width(18.dp)
-                            .height(13.dp),
-                    )
-                    SignalHorizontalBarCanvas(
-                        percentState = percentState,
-                        paletteColors = paletteColors,
-                        showBorder = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp),
-                    )
-                }
-            }
+            SignalIndicatorStyle.CLASSIC -> SignalHorizontalBarCanvas(
+                percentState = percentState,
+                paletteColors = paletteColors,
+                showBorder = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .height(5.dp),
+            )
 
             SignalIndicatorStyle.BAR -> SignalHorizontalBarCanvas(
                 percentState = percentState,
@@ -309,6 +426,34 @@ internal fun SignalStylePreviewThumbnail(
                 modifier = Modifier
                     .width(34.dp)
                     .height(16.dp),
+            )
+
+            SignalIndicatorStyle.DIGITS -> {
+                val clamped = percent.coerceIn(0, 100)
+                val color = if (dimZeroPercent && clamped <= 0) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    indicatorColorForPercent(clamped, paletteColors)
+                }
+                Text(
+                    text = "$clamped%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = color,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+
+            SignalIndicatorStyle.CUBE -> SignalCubeCanvas(
+                percentState = percentState,
+                paletteColors = paletteColors,
+                modifier = Modifier.size(24.dp),
+            )
+
+            SignalIndicatorStyle.MOON -> SignalMoonCanvas(
+                percentState = percentState,
+                paletteColors = paletteColors,
+                modifier = Modifier.size(24.dp),
             )
         }
     }
@@ -667,6 +812,190 @@ private fun SignalSlashesCanvas(
                             strokeWidth = strokePx,
                             cap = StrokeCap.Round,
                         )
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SignalCubeCanvas(
+    percentState: State<Float>,
+    paletteColors: IndicatorPaletteColors,
+    modifier: Modifier = Modifier,
+) {
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val outlineStrokePx = minOf(size.minDimension * 0.08f, 1.5.dp.toPx()).coerceAtLeast(1.1f)
+            val seamStrokePx = minOf(size.minDimension * 0.07f, 1.3.dp.toPx()).coerceAtLeast(1.0f)
+            val outlineStroke = Stroke(width = outlineStrokePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
+            val seamStroke = Stroke(width = seamStrokePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val radius = (size.minDimension * 0.5f - outlineStrokePx * 0.75f).coerceAtLeast(3f)
+            val cos30 = 0.8660254f
+            val dx = radius * cos30
+            val dy = radius * 0.5f
+
+            val top = Offset(cx, cy - radius)
+            val topRight = Offset(cx + dx, cy - dy)
+            val bottomRight = Offset(cx + dx, cy + dy)
+            val bottom = Offset(cx, cy + radius)
+            val bottomLeft = Offset(cx - dx, cy + dy)
+            val topLeft = Offset(cx - dx, cy - dy)
+            val center = Offset(cx, cy)
+
+            val outerHex = Path().apply {
+                moveTo(top.x, top.y)
+                lineTo(topRight.x, topRight.y)
+                lineTo(bottomRight.x, bottomRight.y)
+                lineTo(bottom.x, bottom.y)
+                lineTo(bottomLeft.x, bottomLeft.y)
+                lineTo(topLeft.x, topLeft.y)
+                close()
+            }
+            val topFace = Path().apply {
+                moveTo(top.x, top.y)
+                lineTo(topRight.x, topRight.y)
+                lineTo(center.x, center.y)
+                lineTo(topLeft.x, topLeft.y)
+                close()
+            }
+            val leftFace = Path().apply {
+                moveTo(topLeft.x, topLeft.y)
+                lineTo(center.x, center.y)
+                lineTo(bottom.x, bottom.y)
+                lineTo(bottomLeft.x, bottomLeft.y)
+                close()
+            }
+            val rightFace = Path().apply {
+                moveTo(center.x, center.y)
+                lineTo(topRight.x, topRight.y)
+                lineTo(bottomRight.x, bottomRight.y)
+                lineTo(bottom.x, bottom.y)
+                close()
+            }
+            val seamColor = VoidBlack.copy(alpha = 0.88f)
+
+            onDrawBehind {
+                val currentPercent = percentState.value.coerceIn(0f, 100f)
+                val step = signalDiscreteStep(currentPercent)
+                if (step == 0) {
+                    drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
+                    return@onDrawBehind
+                }
+
+                val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                when (step) {
+                    1 -> {
+                        drawPath(path = topFace, color = DimTrack)
+                        drawPath(path = rightFace, color = DimTrack)
+                        drawPath(path = leftFace, color = activeColor)
+                        drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
+                    }
+
+                    2 -> {
+                        drawPath(path = topFace, color = DimTrack)
+                        drawPath(path = leftFace, color = activeColor)
+                        drawPath(path = rightFace, color = activeColor)
+                        drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
+                    }
+
+                    3 -> {
+                        val dimFill = activeColor.copy(alpha = 0.58f)
+                        drawPath(path = topFace, color = dimFill)
+                        drawPath(path = leftFace, color = dimFill)
+                        drawPath(path = rightFace, color = dimFill)
+                    }
+
+                    else -> {
+                        drawPath(path = topFace, color = activeColor)
+                        drawPath(path = leftFace, color = activeColor)
+                        drawPath(path = rightFace, color = activeColor)
+                    }
+                }
+
+                // Clear edges separating the three faces
+                drawLine(color = seamColor, start = center, end = topLeft, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+                drawLine(color = seamColor, start = center, end = topRight, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+                drawLine(color = seamColor, start = center, end = bottom, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+            }
+        },
+    )
+}
+
+@Composable
+private fun SignalMoonCanvas(
+    percentState: State<Float>,
+    paletteColors: IndicatorPaletteColors,
+    modifier: Modifier = Modifier,
+) {
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val strokePx = minOf(size.minDimension * 0.08f, 1.5.dp.toPx()).coerceAtLeast(1.1f)
+            val outlineStroke = Stroke(width = strokePx)
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val center = Offset(cx, cy)
+            val radius = (size.minDimension * 0.5f - strokePx * 0.75f).coerceAtLeast(3f)
+            val circleRect = Rect(cx - radius, cy - radius, cx + radius, cy + radius)
+
+            val crescentRx = radius * 0.54f
+            val crescentInnerRect = Rect(cx - crescentRx, cy - radius, cx + crescentRx, cy + radius)
+            val crescentPath = Path().apply {
+                moveTo(cx, cy - radius)
+                arcTo(circleRect, startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false)
+                arcTo(crescentInnerRect, startAngleDegrees = 90f, sweepAngleDegrees = -180f, forceMoveTo = false)
+                close()
+            }
+
+            val halfPath = Path().apply {
+                moveTo(cx, cy - radius)
+                arcTo(circleRect, startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false)
+                lineTo(cx, cy - radius)
+                close()
+            }
+
+            val gibbousRx = radius * 0.50f
+            val gibbousInnerRect = Rect(cx - gibbousRx, cy - radius, cx + gibbousRx, cy + radius)
+            val gibbousPath = Path().apply {
+                moveTo(cx, cy - radius)
+                arcTo(circleRect, startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false)
+                arcTo(gibbousInnerRect, startAngleDegrees = 90f, sweepAngleDegrees = 180f, forceMoveTo = false)
+                close()
+            }
+
+            onDrawBehind {
+                val currentPercent = percentState.value.coerceIn(0f, 100f)
+                val step = signalDiscreteStep(currentPercent)
+                if (step == 0) {
+                    drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                    return@onDrawBehind
+                }
+
+                val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                when (step) {
+                    1 -> {
+                        drawCircle(color = DimTrack, radius = radius, center = center)
+                        drawPath(path = crescentPath, color = activeColor)
+                        drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                    }
+
+                    2 -> {
+                        drawCircle(color = DimTrack, radius = radius, center = center)
+                        drawPath(path = halfPath, color = activeColor)
+                        drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                    }
+
+                    3 -> {
+                        drawCircle(color = DimTrack, radius = radius, center = center)
+                        drawPath(path = gibbousPath, color = activeColor)
+                        drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                    }
+
+                    else -> {
+                        drawCircle(color = activeColor, radius = radius, center = center)
                     }
                 }
             }

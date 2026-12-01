@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -245,7 +246,8 @@ fun LauncherScreen(
     onUpdateCustomIndicatorColorsChange: ((IndicatorPaletteColors, Boolean) -> Unit)? = null,
     onResetIndicatorColors: () -> Unit = {},
     onSelectBatteryStyle: (BatteryIndicatorStyle) -> Unit = {},
-    onSelectSignalStyle: (SignalIndicatorStyle) -> Unit = {},
+    onSelectWifiStyle: (SignalIndicatorStyle) -> Unit = {},
+    onSelectMobileSignalStyle: (SignalIndicatorStyle) -> Unit = {},
     onSelectFont: (LauncherFontOption) -> Unit = {},
     onUpdateFontColor: (Color) -> Unit = {},
     onUpdateFontColorChange: ((Color, Boolean) -> Unit)? = null,
@@ -275,7 +277,8 @@ fun LauncherScreen(
     var isWallpaperDialogOpen by remember { mutableStateOf(false) }
     var isIndicatorColorsDialogOpen by remember { mutableStateOf(false) }
     val batteryPreviewPercentState = remember { mutableStateOf<Int?>(null) }
-    val signalPreviewPercentState = remember { mutableStateOf<Int?>(null) }
+    val wifiPreviewPercentState = remember { mutableStateOf<Int?>(null) }
+    val mobilePreviewPercentState = remember { mutableStateOf<Int?>(null) }
     var isFontDialogOpen by remember { mutableStateOf(false) }
     var isClockDialogOpen by remember { mutableStateOf(false) }
     var isSettingsHubOpen by remember { mutableStateOf(false) }
@@ -287,7 +290,8 @@ fun LauncherScreen(
             isIconStyleDialogOpen = false
             isIndicatorColorsDialogOpen = false
             batteryPreviewPercentState.value = null
-            signalPreviewPercentState.value = null
+            wifiPreviewPercentState.value = null
+            mobilePreviewPercentState.value = null
             isFontDialogOpen = false
             isClockDialogOpen = false
             isSettingsHubOpen = false
@@ -325,7 +329,8 @@ fun LauncherScreen(
             isIndicatorColorsDialogOpen -> {
                 isIndicatorColorsDialogOpen = false
                 batteryPreviewPercentState.value = null
-                signalPreviewPercentState.value = null
+                wifiPreviewPercentState.value = null
+                mobilePreviewPercentState.value = null
             }
             isWallpaperDialogOpen -> {
                 isWallpaperDialogOpen = false
@@ -470,7 +475,8 @@ fun LauncherScreen(
                     listState = listState,
                     selectedBucketState = selectedBucketState,
                     batteryPreviewPercentState = batteryPreviewPercentState,
-                    signalPreviewPercentState = signalPreviewPercentState,
+                    wifiPreviewPercentState = wifiPreviewPercentState,
+                    mobilePreviewPercentState = mobilePreviewPercentState,
                     textMeasurer = sharedTextMeasurer,
                     getCachedAppIcon = getCachedAppIcon,
                     getCachedAppColor = getCachedAppColor,
@@ -590,19 +596,23 @@ fun LauncherScreen(
         val realBattery by activeStreams.battery.collectAsStateWithLifecycle()
         val realCellular by activeStreams.cellular.collectAsStateWithLifecycle()
         val realWifi by activeStreams.wifi.collectAsStateWithLifecycle()
-        val realSignalPreviewPercent = if (realWifi.isConnected) {
+        val realWifiPreviewPercent = if (realWifi.isConnected) {
             realWifi.percent.coerceIn(0, 100)
         } else {
-            (realCellular.bars.coerceIn(0, 4) * 25).coerceIn(0, 100)
+            0
         }
+        val realMobilePreviewPercent = (realCellular.bars.coerceIn(0, 4) * 25).coerceIn(0, 100)
         IndicatorColorsDialog(
             settings = uiState.indicatorColorSettings,
             realBatteryPercent = realBattery.percent,
             previewPercentOverride = batteryPreviewPercentState.value,
             onPreviewPercentChange = { batteryPreviewPercentState.value = it },
-            realSignalPercent = realSignalPreviewPercent,
-            signalPreviewPercentOverride = signalPreviewPercentState.value,
-            onSignalPreviewPercentChange = { signalPreviewPercentState.value = it },
+            realWifiPercent = realWifiPreviewPercent,
+            wifiPreviewPercentOverride = wifiPreviewPercentState.value,
+            onWifiPreviewPercentChange = { wifiPreviewPercentState.value = it },
+            realMobilePercent = realMobilePreviewPercent,
+            mobilePreviewPercentOverride = mobilePreviewPercentState.value,
+            onMobilePreviewPercentChange = { mobilePreviewPercentState.value = it },
             fontFamily = fontOption.fontFamily,
             isMonospace = fontOption.isMonospace,
             fontColor = fontColor,
@@ -613,11 +623,13 @@ fun LauncherScreen(
             },
             onResetToClassic = onResetIndicatorColors,
             onSelectBatteryStyle = onSelectBatteryStyle,
-            onSelectSignalStyle = onSelectSignalStyle,
+            onSelectWifiStyle = onSelectWifiStyle,
+            onSelectMobileSignalStyle = onSelectMobileSignalStyle,
             onDismiss = {
                 isIndicatorColorsDialogOpen = false
                 batteryPreviewPercentState.value = null
-                signalPreviewPercentState.value = null
+                wifiPreviewPercentState.value = null
+                mobilePreviewPercentState.value = null
             },
         )
     }
@@ -706,7 +718,8 @@ internal fun LauncherHomeContent(
     systemBarsPadding: PaddingValues,
     isTemplatePreview: Boolean,
     batteryPreviewPercentState: State<Int?> = remember { mutableStateOf(null) },
-    signalPreviewPercentState: State<Int?> = remember { mutableStateOf(null) },
+    wifiPreviewPercentState: State<Int?> = remember { mutableStateOf(null) },
+    mobilePreviewPercentState: State<Int?> = remember { mutableStateOf(null) },
     onAppClick: (InstalledApp) -> Unit = {},
     onAppLongClick: (InstalledApp) -> Unit = {},
     onBucketSelected: (Char) -> Unit = {},
@@ -770,8 +783,10 @@ internal fun LauncherHomeContent(
             TopLeftStatusCluster(
                 streams = activeStreams,
                 clockSettings = uiState.clockSettings,
-                signalStyle = uiState.indicatorColorSettings.signalStyle,
-                signalPreviewPercentState = signalPreviewPercentState,
+                wifiStyle = uiState.indicatorColorSettings.wifiStyle,
+                mobileSignalStyle = uiState.indicatorColorSettings.mobileSignalStyle,
+                wifiPreviewPercentState = wifiPreviewPercentState,
+                mobilePreviewPercentState = mobilePreviewPercentState,
                 paletteColors = indicatorColors,
                 fontOption = fontOption,
                 fontColor = fontColor,
@@ -2056,8 +2071,10 @@ private fun NiagaraPopupAppRow(
 @Composable
 private fun TopLeftStatusCluster(
     streams: DeviceStatusStreams,
-    signalStyle: SignalIndicatorStyle,
-    signalPreviewPercentState: State<Int?>,
+    wifiStyle: SignalIndicatorStyle,
+    mobileSignalStyle: SignalIndicatorStyle,
+    wifiPreviewPercentState: State<Int?>,
+    mobilePreviewPercentState: State<Int?>,
     paletteColors: IndicatorPaletteColors,
     fontOption: LauncherFontOption,
     fontColor: Color,
@@ -2089,19 +2106,21 @@ private fun TopLeftStatusCluster(
         Spacer(modifier = Modifier.height(2.dp))
         OperatorTextSlot(
             operatorFlow = streams.operatorName,
+            isMobileDataActiveFlow = streams.isMobileDataActive,
+            screenOnFlow = streams.isScreenOn,
+            isScrubbingFlow = streams.isScrubbing,
+            paletteColors = paletteColors,
             secondaryFontColor = secondaryFontColor,
             textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
+            disableAnimations = !interactive,
             tagPrefix = tagPrefix,
         )
         Spacer(modifier = Modifier.height(6.dp))
         CellularAndTrafficRow(
             cellularFlow = streams.cellular,
-            isMobileDataActiveFlow = streams.isMobileDataActive,
-            screenOnFlow = streams.isScreenOn,
-            isScrubbingFlow = streams.isScrubbing,
-            signalStyle = signalStyle,
-            signalPreviewPercentState = signalPreviewPercentState,
+            mobileSignalStyle = mobileSignalStyle,
+            mobilePreviewPercentState = mobilePreviewPercentState,
             paletteColors = paletteColors,
             fontOption = fontOption,
             fontColor = fontColor,
@@ -2113,8 +2132,8 @@ private fun TopLeftStatusCluster(
         Spacer(modifier = Modifier.height(6.dp))
         WifiStatusRow(
             wifiFlow = streams.wifi,
-            signalStyle = signalStyle,
-            signalPreviewPercentState = signalPreviewPercentState,
+            wifiStyle = wifiStyle,
+            wifiPreviewPercentState = wifiPreviewPercentState,
             paletteColors = paletteColors,
             fontColor = fontColor,
             textRenderSpec = textRenderSpec,
@@ -2169,36 +2188,69 @@ private fun ClockTextSlot(
 @Composable
 private fun OperatorTextSlot(
     operatorFlow: StateFlow<String>,
+    isMobileDataActiveFlow: StateFlow<Boolean>,
+    screenOnFlow: StateFlow<Boolean>,
+    isScrubbingFlow: StateFlow<Boolean>,
+    paletteColors: IndicatorPaletteColors,
     secondaryFontColor: Color,
     textMeasurer: TextMeasurer,
+    disableAnimations: Boolean,
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val operatorName by operatorFlow.collectAsStateWithLifecycle()
     val operatorDisplay = operatorName.ifEmpty { stringResource(R.string.no_operator) }
-    AutoFitEndEllipsisText(
-        text = operatorDisplay,
-        baseStyle = MaterialTheme.typography.bodyMedium,
-        color = secondaryFontColor,
-        textRenderSpec = textRenderSpec,
-        minScale = 0.70f,
-        contentAlignment = Alignment.CenterStart,
-        textMeasurer = textMeasurer,
+    val operatorStyle = MaterialTheme.typography.bodyMedium
+    val density = LocalDensity.current
+    val plateSize = remember(operatorStyle.lineHeight, density) {
+        val lineHeightPx = with(density) { operatorStyle.lineHeight.toPx() }
+        with(density) { (lineHeightPx * 1.8f).toDp() }.coerceIn(24.dp, 38.dp)
+    }
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(20.dp),
-        textModifier = Modifier.testTag("${tagPrefix}operator_text"),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AutoFitEndEllipsisText(
+            text = operatorDisplay,
+            baseStyle = operatorStyle,
+            color = secondaryFontColor,
+            textRenderSpec = textRenderSpec,
+            minScale = 0.70f,
+            contentAlignment = Alignment.CenterStart,
+            textMeasurer = textMeasurer,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .fillMaxHeight(),
+            textModifier = Modifier.testTag("${tagPrefix}operator_text"),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .width(plateSize)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) {
+            MobileDataTrafficSlot(
+                isActiveFlow = isMobileDataActiveFlow,
+                screenOnFlow = screenOnFlow,
+                isScrubbingFlow = isScrubbingFlow,
+                activeColor = paletteColors.high,
+                plateSize = plateSize,
+                disableAnimations = disableAnimations,
+                tagPrefix = tagPrefix,
+            )
+        }
+    }
 }
 
 @Composable
 private fun CellularAndTrafficRow(
     cellularFlow: StateFlow<CellularIndicatorStatus>,
-    isMobileDataActiveFlow: StateFlow<Boolean>,
-    screenOnFlow: StateFlow<Boolean>,
-    isScrubbingFlow: StateFlow<Boolean>,
-    signalStyle: SignalIndicatorStyle,
-    signalPreviewPercentState: State<Int?>,
+    mobileSignalStyle: SignalIndicatorStyle,
+    mobilePreviewPercentState: State<Int?>,
     paletteColors: IndicatorPaletteColors,
     fontOption: LauncherFontOption,
     fontColor: Color,
@@ -2207,44 +2259,28 @@ private fun CellularAndTrafficRow(
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
-    Row(
+    CellularStatusPart(
+        cellularFlow = cellularFlow,
+        mobileSignalStyle = mobileSignalStyle,
+        mobilePreviewPercentState = mobilePreviewPercentState,
+        paletteColors = paletteColors,
+        fontOption = fontOption,
+        fontColor = fontColor,
+        textRenderSpec = textRenderSpec,
+        textMeasurer = textMeasurer,
+        disableAnimations = disableAnimations,
+        tagPrefix = tagPrefix,
         modifier = Modifier
             .fillMaxWidth()
             .height(24.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CellularStatusPart(
-            cellularFlow = cellularFlow,
-            signalStyle = signalStyle,
-            signalPreviewPercentState = signalPreviewPercentState,
-            paletteColors = paletteColors,
-            fontOption = fontOption,
-            fontColor = fontColor,
-            textRenderSpec = textRenderSpec,
-            textMeasurer = textMeasurer,
-            disableAnimations = disableAnimations,
-            tagPrefix = tagPrefix,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .fillMaxHeight(),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        MobileDataTrafficSlot(
-            isActiveFlow = isMobileDataActiveFlow,
-            screenOnFlow = screenOnFlow,
-            isScrubbingFlow = isScrubbingFlow,
-            activeColor = paletteColors.high,
-            disableAnimations = disableAnimations,
-            tagPrefix = tagPrefix,
-        )
-    }
+    )
 }
 
 @Composable
 private fun CellularStatusPart(
     cellularFlow: StateFlow<CellularIndicatorStatus>,
-    signalStyle: SignalIndicatorStyle,
-    signalPreviewPercentState: State<Int?>,
+    mobileSignalStyle: SignalIndicatorStyle,
+    mobilePreviewPercentState: State<Int?>,
     paletteColors: IndicatorPaletteColors,
     fontOption: LauncherFontOption,
     fontColor: Color,
@@ -2255,7 +2291,7 @@ private fun CellularStatusPart(
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val cellular by cellularFlow.collectAsStateWithLifecycle()
-    val previewPercent = if (disableAnimations) null else signalPreviewPercentState.value
+    val previewPercent = if (disableAnimations) null else mobilePreviewPercentState.value
     val targetPercent = (previewPercent ?: (cellular.bars.coerceIn(0, 4) * 25)).coerceIn(0, 100).toFloat()
     val isSignalLost = previewPercent == null && cellular.bars <= 0
     val signalAnim = remember { Animatable(targetPercent) }
@@ -2280,30 +2316,71 @@ private fun CellularStatusPart(
         )
     }
 
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CellularStyledSignalIndicator(
-            style = signalStyle,
-            signalPercentState = signalAnim.asState(),
-            paletteColors = paletteColors,
-            modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        AutoFitEndEllipsisText(
-            text = networkDisplay,
-            baseStyle = networkStyle,
-            color = fontColor,
-            textRenderSpec = textRenderSpec,
-            minScale = 0.70f,
-            contentAlignment = Alignment.CenterStart,
-            textMeasurer = textMeasurer,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .fillMaxHeight(),
-            textModifier = Modifier.testTag("${tagPrefix}network_type_text"),
-        )
+    BoxWithConstraints(modifier = modifier) {
+        val barWidth = computeSharedSignalBarWidth(maxWidth)
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val displayedPercent = kotlin.math.round(targetPercent).toInt().coerceIn(0, 100)
+            if (mobileSignalStyle.isHorizontal) {
+                CellularSignalIconGlyph(
+                    percentState = signalAnim.asState(),
+                    paletteColors = paletteColors,
+                    modifier = Modifier.testTag("${tagPrefix}cellular_leading_icon"),
+                )
+                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+                CellularStyledSignalIndicator(
+                    style = mobileSignalStyle,
+                    signalPercentState = signalAnim.asState(),
+                    paletteColors = paletteColors,
+                    barWidth = barWidth,
+                    displayedPercent = displayedPercent,
+                    isSignalLost = isSignalLost,
+                    textRenderSpec = textRenderSpec,
+                    modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
+                )
+                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+                AutoFitEndEllipsisText(
+                    text = networkDisplay,
+                    baseStyle = networkStyle,
+                    color = fontColor,
+                    textRenderSpec = textRenderSpec,
+                    minScale = 0.70f,
+                    contentAlignment = Alignment.CenterStart,
+                    textMeasurer = textMeasurer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    textModifier = Modifier.testTag("${tagPrefix}network_type_text"),
+                )
+            } else {
+                CellularStyledSignalIndicator(
+                    style = mobileSignalStyle,
+                    signalPercentState = signalAnim.asState(),
+                    paletteColors = paletteColors,
+                    barWidth = barWidth,
+                    displayedPercent = displayedPercent,
+                    isSignalLost = isSignalLost,
+                    textRenderSpec = textRenderSpec,
+                    modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
+                )
+                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+                AutoFitEndEllipsisText(
+                    text = networkDisplay,
+                    baseStyle = networkStyle,
+                    color = fontColor,
+                    textRenderSpec = textRenderSpec,
+                    minScale = 0.70f,
+                    contentAlignment = Alignment.CenterStart,
+                    textMeasurer = textMeasurer,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxHeight(),
+                    textModifier = Modifier.testTag("${tagPrefix}network_type_text"),
+                )
+            }
+        }
     }
 }
 
@@ -2313,6 +2390,7 @@ private fun MobileDataTrafficSlot(
     screenOnFlow: StateFlow<Boolean>,
     isScrubbingFlow: StateFlow<Boolean>,
     activeColor: Color,
+    plateSize: Dp,
     disableAnimations: Boolean,
     tagPrefix: String,
 ) {
@@ -2320,6 +2398,7 @@ private fun MobileDataTrafficSlot(
     MobileDataTrafficIndicator(
         isActive = isActive,
         activeColor = activeColor,
+        plateSize = plateSize,
         screenOnFlow = screenOnFlow,
         isScrubbingFlow = isScrubbingFlow,
         disableAnimations = disableAnimations,
@@ -2330,8 +2409,8 @@ private fun MobileDataTrafficSlot(
 @Composable
 private fun WifiStatusRow(
     wifiFlow: StateFlow<WifiIndicatorStatus>,
-    signalStyle: SignalIndicatorStyle,
-    signalPreviewPercentState: State<Int?>,
+    wifiStyle: SignalIndicatorStyle,
+    wifiPreviewPercentState: State<Int?>,
     paletteColors: IndicatorPaletteColors,
     fontColor: Color,
     textMeasurer: TextMeasurer,
@@ -2340,7 +2419,7 @@ private fun WifiStatusRow(
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val wifi by wifiFlow.collectAsStateWithLifecycle()
-    val previewPercent = if (disableAnimations) null else signalPreviewPercentState.value
+    val previewPercent = if (disableAnimations) null else wifiPreviewPercentState.value
     val displayedWifiPercent = (previewPercent ?: if (wifi.isConnected) wifi.percent else 0).coerceIn(0, 100)
     val isWifiLost = previewPercent == null && !wifi.isConnected
     val wifiAnim = remember { Animatable(displayedWifiPercent.toFloat()) }
@@ -2357,40 +2436,66 @@ private fun WifiStatusRow(
     }
     val wifiDescription = stringResource(R.string.wifi_strength_description, displayedWifiPercent)
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(18.dp)
             .semantics { contentDescription = wifiDescription },
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Wifi,
-            contentDescription = null,
-            tint = if (wifi.isConnected) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        WifiStyledSignalIndicator(
-            style = signalStyle,
-            percentState = wifiAnim.asState(),
-            paletteColors = paletteColors,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .testTag("${tagPrefix}wifi_strength_bar"),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        AutoFitEndEllipsisText(
-            text = "${displayedWifiPercent}%",
-            baseStyle = MaterialTheme.typography.labelMedium,
-            color = fontColor,
-            textRenderSpec = textRenderSpec,
-            minScale = 0.70f,
-            contentAlignment = Alignment.CenterStart,
-            textMeasurer = textMeasurer,
-            modifier = Modifier.fillMaxHeight(),
-            textModifier = Modifier.testTag("${tagPrefix}wifi_percent_text"),
-        )
+        val barWidth = computeSharedSignalBarWidth(maxWidth)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Wifi,
+                contentDescription = null,
+                tint = if (wifi.isConnected) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(SIGNAL_ICON_COLUMN_WIDTH)
+                    .testTag("${tagPrefix}wifi_leading_icon"),
+            )
+            Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+            if (wifiStyle == SignalIndicatorStyle.DIGITS) {
+                val digitsColor = indicatorColorForPercent(wifiAnim.value, paletteColors)
+                AutoFitEndEllipsisText(
+                    text = "${displayedWifiPercent}%",
+                    baseStyle = MaterialTheme.typography.labelMedium,
+                    color = digitsColor,
+                    textRenderSpec = textRenderSpec,
+                    minScale = 0.70f,
+                    contentAlignment = Alignment.CenterStart,
+                    textMeasurer = textMeasurer,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxHeight(),
+                    textModifier = Modifier.testTag("${tagPrefix}wifi_percent_text"),
+                )
+            } else {
+                WifiStyledSignalIndicator(
+                    style = wifiStyle,
+                    percentState = wifiAnim.asState(),
+                    paletteColors = paletteColors,
+                    barWidth = barWidth,
+                    textRenderSpec = textRenderSpec,
+                    modifier = Modifier.testTag("${tagPrefix}wifi_strength_bar"),
+                )
+                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+                AutoFitEndEllipsisText(
+                    text = "${displayedWifiPercent}%",
+                    baseStyle = MaterialTheme.typography.labelMedium,
+                    color = fontColor,
+                    textRenderSpec = textRenderSpec,
+                    minScale = 0.70f,
+                    contentAlignment = Alignment.CenterStart,
+                    textMeasurer = textMeasurer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    textModifier = Modifier.testTag("${tagPrefix}wifi_percent_text"),
+                )
+            }
+        }
     }
 }
 
@@ -2413,6 +2518,7 @@ internal fun MobileDataTrafficIndicator(
     isActive: Boolean,
     activeColor: Color,
     modifier: Modifier = Modifier,
+    plateSize: Dp = 34.dp,
     screenOnFlow: StateFlow<Boolean>? = null,
     isScrubbingFlow: StateFlow<Boolean>? = null,
     disableAnimations: Boolean = false,
@@ -2458,77 +2564,107 @@ internal fun MobileDataTrafficIndicator(
 
     Spacer(
         modifier = modifier
-            .size(18.dp)
+            .requiredSize(plateSize)
             .semantics { contentDescription = description }
             .testTag(testTagName)
             .graphicsLayer {
                 alpha = if (!disableAnimations && isActive) pulseAlpha.value else 1f
             }
             .drawWithCache {
-                val w = size.width
-                val h = size.height
-                val strokePx = 1.8.dp.toPx()
-                val strokeStyle = Stroke(
-                    width = strokePx,
+                val side = size.minDimension
+                val cornerRadiusPx = side * 0.27f
+                val plateRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx)
+                val borderWidthPx = 1.dp.toPx()
+                val borderInset = borderWidthPx * 0.5f
+                val borderStroke = Stroke(width = borderWidthPx)
+                val activePlateColor = Color(0xFF103A22)
+                val idleArrowColor = Color(0xFFBEBEC3)
+                val plateColor = if (isActive) activePlateColor else DimTrack
+                val iconColor = if (isActive) activeColor else idleArrowColor
+
+                val arrowArea = side * 0.68f
+                val arrowLeft = (size.width - arrowArea) * 0.5f
+                val arrowTop = (size.height - arrowArea) * 0.5f
+                val arrowStrokePx = (arrowArea * 0.10f).coerceIn(1.3.dp.toPx(), 2.2.dp.toPx())
+                val arrowStrokeStyle = Stroke(
+                    width = arrowStrokePx,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
                 )
-                val iconColor = if (isActive) activeColor else MutedSilver
 
-                val upStemX = w * 0.30f
-                val upStart = Offset(upStemX, h * 0.84f)
-                val upEnd = Offset(upStemX, h * 0.16f)
+                val upStemX = arrowLeft + arrowArea * 0.30f
+                val upStart = Offset(upStemX, arrowTop + arrowArea * 0.84f)
+                val upEnd = Offset(upStemX, arrowTop + arrowArea * 0.16f)
                 val upHead = Path().apply {
-                    moveTo(w * 0.12f, h * 0.36f)
-                    lineTo(upStemX, h * 0.16f)
-                    lineTo(w * 0.48f, h * 0.36f)
+                    moveTo(arrowLeft + arrowArea * 0.12f, arrowTop + arrowArea * 0.36f)
+                    lineTo(upStemX, arrowTop + arrowArea * 0.16f)
+                    lineTo(arrowLeft + arrowArea * 0.48f, arrowTop + arrowArea * 0.36f)
                 }
 
-                val downStemX = w * 0.70f
-                val downStart = Offset(downStemX, h * 0.16f)
-                val downEnd = Offset(downStemX, h * 0.84f)
+                val downStemX = arrowLeft + arrowArea * 0.70f
+                val downStart = Offset(downStemX, arrowTop + arrowArea * 0.16f)
+                val downEnd = Offset(downStemX, arrowTop + arrowArea * 0.84f)
                 val downHead = Path().apply {
-                    moveTo(w * 0.52f, h * 0.64f)
-                    lineTo(downStemX, h * 0.84f)
-                    lineTo(w * 0.88f, h * 0.64f)
+                    moveTo(arrowLeft + arrowArea * 0.52f, arrowTop + arrowArea * 0.64f)
+                    lineTo(downStemX, arrowTop + arrowArea * 0.84f)
+                    lineTo(arrowLeft + arrowArea * 0.88f, arrowTop + arrowArea * 0.64f)
                 }
 
-                val slashStart = Offset(w * 0.12f, h * 0.88f)
-                val slashEnd = Offset(w * 0.88f, h * 0.12f)
-                val slashMaskWidth = strokePx * 1.8f
+                val slashStrokePx = (arrowArea * 0.08f).coerceIn(1.1.dp.toPx(), 1.6.dp.toPx())
+                val slashMaskWidth = slashStrokePx * 2.0f
+                val slashStart = Offset(arrowLeft + arrowArea * 0.10f, arrowTop + arrowArea * 0.90f)
+                val slashEnd = Offset(arrowLeft + arrowArea * 0.90f, arrowTop + arrowArea * 0.10f)
 
                 onDrawBehind {
+                    drawRoundRect(
+                        color = plateColor,
+                        size = size,
+                        cornerRadius = plateRadius,
+                    )
+                    if (isActive) {
+                        drawRoundRect(
+                            color = activeColor,
+                            topLeft = Offset(borderInset, borderInset),
+                            size = Size(size.width - borderWidthPx, size.height - borderWidthPx),
+                            cornerRadius = CornerRadius(
+                                (cornerRadiusPx - borderInset).coerceAtLeast(0f),
+                                (cornerRadiusPx - borderInset).coerceAtLeast(0f),
+                            ),
+                            style = borderStroke,
+                        )
+                    }
+
                     drawLine(
                         color = iconColor,
                         start = upStart,
                         end = upEnd,
-                        strokeWidth = strokePx,
+                        strokeWidth = arrowStrokePx,
                         cap = StrokeCap.Round,
                     )
-                    drawPath(path = upHead, color = iconColor, style = strokeStyle)
+                    drawPath(path = upHead, color = iconColor, style = arrowStrokeStyle)
 
                     drawLine(
                         color = iconColor,
                         start = downStart,
                         end = downEnd,
-                        strokeWidth = strokePx,
+                        strokeWidth = arrowStrokePx,
                         cap = StrokeCap.Round,
                     )
-                    drawPath(path = downHead, color = iconColor, style = strokeStyle)
+                    drawPath(path = downHead, color = iconColor, style = arrowStrokeStyle)
 
                     if (!isActive) {
                         drawLine(
-                            color = VoidBlack,
+                            color = DimTrack,
                             start = slashStart,
                             end = slashEnd,
                             strokeWidth = slashMaskWidth,
                             cap = StrokeCap.Round,
                         )
                         drawLine(
-                            color = MutedSilver,
+                            color = idleArrowColor,
                             start = slashStart,
                             end = slashEnd,
-                            strokeWidth = strokePx,
+                            strokeWidth = slashStrokePx,
                             cap = StrokeCap.Round,
                         )
                     }

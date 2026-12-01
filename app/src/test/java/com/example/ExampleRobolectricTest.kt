@@ -41,6 +41,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -73,8 +74,10 @@ import com.example.data.calculateInSampleSize
 import com.example.data.parseCurrentWeatherJson
 import com.example.data.parseGeocodingJson
 import com.example.data.parseNominatimReverseJson
+import androidx.datastore.preferences.core.edit
 import com.example.data.extractPrimaryIconColor
 import com.example.data.extractPrimaryIconColorArgb
+import com.example.data.launcherDataStore
 import com.example.model.HomeIconStyle
 import com.example.model.InstalledApp
 import com.example.model.toStableList
@@ -1181,12 +1184,21 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        val networkBounds = composeRule.onNodeWithTag("network_type_text").fetchSemanticsNode().boundsInRoot
+        val operatorBounds = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot
         val indicatorNode = composeRule.onNodeWithTag("mobile_data_indicator")
         indicatorNode.assertIsDisplayed()
         indicatorNode.assertContentDescriptionEquals("Мобильный интернет: простой")
         val indicatorBounds = indicatorNode.fetchSemanticsNode().boundsInRoot
-        assertTrue("Mobile indicator must be placed right of 4G label", indicatorBounds.left > networkBounds.right)
+        assertTrue(
+            "Mobile indicator must be placed right of operator name (${indicatorBounds.left} > ${operatorBounds.right})",
+            indicatorBounds.left > operatorBounds.right,
+        )
+        assertEquals(
+            "Mobile indicator must be vertically centered on operator line",
+            operatorBounds.center.y,
+            indicatorBounds.center.y,
+            2.5f,
+        )
 
         statusFlow.value = sampleStatus().copy(isMobileDataActive = true)
         composeRule.waitForIdle()
@@ -2573,25 +2585,146 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `SignalIndicatorStyle persistence and fromId fallback work across instances`(): Unit = runBlocking {
-        assertEquals(9, com.example.data.SignalIndicatorStyle.entries.size)
-        assertEquals(com.example.data.SignalIndicatorStyle.DEFAULT, com.example.data.SignalIndicatorStyle.fromId(null))
-        assertEquals(com.example.data.SignalIndicatorStyle.DEFAULT, com.example.data.SignalIndicatorStyle.fromId("unknown"))
+    fun `wifi and mobile signal styles persist independently and fromId fallback works across instances`(): Unit = runBlocking {
+        assertEquals(10, com.example.data.SignalIndicatorStyle.wifiStyles.size)
+        assertEquals(10, com.example.data.SignalIndicatorStyle.mobileStyles.size)
+        assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, com.example.data.SignalIndicatorStyle.wifiStyles.last())
+        assertEquals(
+            listOf(
+                com.example.data.SignalIndicatorStyle.STEPS,
+                com.example.data.SignalIndicatorStyle.BAR,
+                com.example.data.SignalIndicatorStyle.SEGMENTS_4,
+                com.example.data.SignalIndicatorStyle.SEGMENTS_5,
+                com.example.data.SignalIndicatorStyle.DOTS_5,
+                com.example.data.SignalIndicatorStyle.VERTICAL_BAR,
+                com.example.data.SignalIndicatorStyle.SLASHES,
+                com.example.data.SignalIndicatorStyle.DIGITS,
+                com.example.data.SignalIndicatorStyle.CUBE,
+                com.example.data.SignalIndicatorStyle.MOON,
+            ),
+            com.example.data.SignalIndicatorStyle.mobileStyles,
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.wifiFromId(null),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.wifiFromId("unknown"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.DIGITS,
+            com.example.data.SignalIndicatorStyle.wifiFromId("digits"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.wifiFromId("cube"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.STEPS,
+            com.example.data.SignalIndicatorStyle.mobileFromId(null),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.STEPS,
+            com.example.data.SignalIndicatorStyle.mobileFromId("arcs"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.DIGITS,
+            com.example.data.SignalIndicatorStyle.mobileFromId("digits"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.CUBE,
+            com.example.data.SignalIndicatorStyle.mobileFromId("cube"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.MOON,
+            com.example.data.SignalIndicatorStyle.mobileFromId("moon"),
+        )
 
         val context = ApplicationProvider.getApplicationContext<Context>()
+        context.launcherDataStore.edit { it.clear() }
         val repo1 = com.example.data.DefaultIndicatorColorRepository(context)
-        assertEquals(com.example.data.SignalIndicatorStyle.DEFAULT, repo1.settings.first().signalStyle)
+        val initial = repo1.settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.CLASSIC, initial.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, initial.mobileSignalStyle)
 
-        com.example.data.SignalIndicatorStyle.entries.forEach { style ->
-            repo1.selectSignalStyle(style)
-            val repo2 = com.example.data.DefaultIndicatorColorRepository(context)
-            assertEquals(style, repo2.settings.first().signalStyle)
+        repo1.selectWifiStyle(com.example.data.SignalIndicatorStyle.DIGITS)
+        repo1.selectMobileSignalStyle(com.example.data.SignalIndicatorStyle.CUBE)
+
+        val repo2 = com.example.data.DefaultIndicatorColorRepository(context)
+        val updated = repo2.settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, updated.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.CUBE, updated.mobileSignalStyle)
+
+        val lastWifi = com.example.data.SignalIndicatorStyle.wifiStyles.last()
+        com.example.data.SignalIndicatorStyle.wifiStyles.forEach { wifiStyle ->
+            repo1.selectWifiStyle(wifiStyle)
+            val readBack = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+            assertEquals(wifiStyle, readBack.wifiStyle)
+            assertEquals(com.example.data.SignalIndicatorStyle.CUBE, readBack.mobileSignalStyle)
         }
+        com.example.data.SignalIndicatorStyle.mobileStyles.forEach { mobileStyle ->
+            repo1.selectMobileSignalStyle(mobileStyle)
+            val readBack = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+            assertEquals(lastWifi, readBack.wifiStyle)
+            assertEquals(mobileStyle, readBack.mobileSignalStyle)
+        }
+        context.launcherDataStore.edit { it.clear() }
         Unit
     }
 
     @Test
-    fun `Indicator Colors dialog lets user pick any of 9 signal styles and preview signal temporarily without changing real signal`() {
+    fun `legacy signal_indicator_style migrates once for default, arcs, and dots_5 then ignores old key`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val legacyKey = androidx.datastore.preferences.core.stringPreferencesKey("signal_indicator_style")
+        val dataStore = context.launcherDataStore
+
+        suspend fun seedLegacy(legacyValue: String) {
+            dataStore.edit { prefs ->
+                prefs.clear()
+                prefs[legacyKey] = legacyValue
+            }
+        }
+
+        // Case 1: "default" ("Как сейчас") -> Wi-Fi CLASSIC, Mobile STEPS
+        seedLegacy("default")
+        val afterDefault = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.CLASSIC, afterDefault.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, afterDefault.mobileSignalStyle)
+
+        // Mutating old key after migration must be ignored
+        dataStore.edit { prefs ->
+            prefs[legacyKey] = "slashes"
+        }
+        val ignoredAfterDefault = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.CLASSIC, ignoredAfterDefault.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, ignoredAfterDefault.mobileSignalStyle)
+
+        // Case 2: "arcs" ("Дуги") -> Wi-Fi ARCS, Mobile STEPS
+        seedLegacy("arcs")
+        val afterArcs = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, afterArcs.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, afterArcs.mobileSignalStyle)
+
+        // Case 3: "dots_5" ("Точки") -> both Wi-Fi DOTS_5 and Mobile DOTS_5
+        seedLegacy("dots_5")
+        val afterDots = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.DOTS_5, afterDots.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.DOTS_5, afterDots.mobileSignalStyle)
+
+        // Old key remains ignored even if changed again afterwards
+        dataStore.edit { prefs ->
+            prefs[legacyKey] = "bar"
+        }
+        val ignoredAfterDots = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.DOTS_5, ignoredAfterDots.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.DOTS_5, ignoredAfterDots.mobileSignalStyle)
+        dataStore.edit { it.clear() }
+        Unit
+    }
+
+    @Test
+    fun `Indicator Colors dialog lets user pick independent Wi-Fi and mobile signal styles with separate preview sliders`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
         val fakeIndicatorRepo = FakeIndicatorColorRepository()
         val viewModel = LauncherViewModel(
@@ -2625,53 +2758,78 @@ class ExampleRobolectricTest {
                     onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
                     onResetIndicatorColors = viewModel::onResetIndicatorColors,
                     onSelectBatteryStyle = viewModel::onSelectBatteryStyle,
-                    onSelectSignalStyle = viewModel::onSelectSignalStyle,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
                 )
             }
         }
         composeRule.waitForIdle()
 
-        assertEquals(com.example.data.SignalIndicatorStyle.DEFAULT, viewModel.uiState.value.indicatorColorSettings.signalStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.CLASSIC, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("64%")
 
-        // Long press battery indicator opens dialog with "Стиль индикаторов сети и Wi-Fi"
+        // Long press battery indicator opens dialog with "Стиль индикаторов сети и Wi-Fi" -> Wi-Fi and Мобильная сеть
         composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("signal_style_section").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("signal_preview_level_value").performScrollTo().assertTextEquals("64%")
+        composeRule.onNodeWithTag("wifi_style_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("64%")
+        composeRule.onNodeWithTag("mobile_style_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("75%")
 
-        // Signal preview slider overrides both dialog preview and live Wi-Fi readout without modifying realStatus
-        composeRule.onNodeWithTag("signal_preview_level_slider").performScrollTo()
+        // Wi-Fi preview slider overrides only Wi-Fi preview and Wi-Fi percentage, leaving mobile preview untouched
+        composeRule.onNodeWithTag("wifi_preview_level_slider").performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(28f) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("signal_preview_level_value").assertTextEquals("28%")
+        composeRule.onNodeWithTag("wifi_preview_level_value").assertTextEquals("28%")
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("28%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("75%")
         assertEquals(64, realStatus.wifiPercent)
         assertEquals(3, realStatus.cellularBars)
 
-        // All 9 style tiles exist in the grid and selecting persists immediately
-        com.example.data.SignalIndicatorStyle.entries.forEach { style ->
-            composeRule.onNodeWithTag("signal_style_${style.id}").performScrollTo().assertIsDisplayed()
+        // Mobile preview slider overrides only mobile preview without altering Wi-Fi preview
+        composeRule.onNodeWithTag("mobile_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mobile_preview_level_value").assertTextEquals("40%")
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("28%")
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("28%")
+
+        // All 9 Wi-Fi tiles and 7 Mobile tiles exist (no Дуги or Классика in Mobile)
+        com.example.data.SignalIndicatorStyle.wifiStyles.forEach { style ->
+            composeRule.onNodeWithTag("wifi_style_${style.id}").performScrollTo().assertIsDisplayed()
         }
-        composeRule.onNodeWithTag("signal_style_arcs").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.signalStyle)
+        com.example.data.SignalIndicatorStyle.mobileStyles.forEach { style ->
+            composeRule.onNodeWithTag("mobile_style_${style.id}").performScrollTo().assertIsDisplayed()
+        }
+        assertEquals(0, composeRule.onAllNodesWithTag("mobile_style_arcs").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("mobile_style_classic").fetchSemanticsNodes().size)
 
-        composeRule.onNodeWithTag("signal_style_slashes").performScrollTo().performClick()
+        // Selecting a Wi-Fi style leaves Mobile style unchanged and vice versa
+        composeRule.onNodeWithTag("wifi_style_arcs").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.signalStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
 
-        // Closing dialog restores real Wi-Fi & cellular signal while keeping selected style
+        composeRule.onNodeWithTag("mobile_style_slashes").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
+
+        // Closing dialog restores real Wi-Fi signal while keeping both chosen styles
         composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("indicator_colors_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("64%")
-        assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.signalStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
     }
 
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
     @Test
-    fun `all 9 signal styles render without shifting surrounding elements and handle signal loss cleanly`() {
+    fun `horizontal mobile and Wi-Fi rows align exactly, compact mobile styles keep compact size, and signal loss works`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
         val fakeIndicatorRepo = FakeIndicatorColorRepository()
         val viewModel = LauncherViewModel(
@@ -2697,7 +2855,8 @@ class ExampleRobolectricTest {
                     onUninstallApp = viewModel::uninstallApp,
                     onSelectAppForMenu = viewModel::selectAppForMenu,
                     onDismissError = viewModel::dismissError,
-                    onSelectSignalStyle = viewModel::onSelectSignalStyle,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
                 )
             }
         }
@@ -2707,35 +2866,323 @@ class ExampleRobolectricTest {
         val initialOperatorTop = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.top
         val initialRingLeft = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot.left
 
-        com.example.data.SignalIndicatorStyle.entries.forEach { style ->
-            viewModel.onSelectSignalStyle(style)
+        // Check horizontal alignment across all horizontal Wi-Fi and mobile style pairs
+        val horizontalWifiStyles = com.example.data.SignalIndicatorStyle.wifiStyles.filter { it.isHorizontal }
+        val horizontalMobileStyles = com.example.data.SignalIndicatorStyle.mobileStyles.filter { it.isHorizontal }
+        viewModel.onSelectWifiStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
+        composeRule.waitForIdle()
+        val classicWifiBar = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val classicWifiIcon = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val classicWifiPercent = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        horizontalMobileStyles.forEach { mobileStyle ->
+            viewModel.onSelectMobileSignalStyle(mobileStyle)
             composeRule.waitForIdle()
 
-            val cellularBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true)
-                .fetchSemanticsNode().boundsInRoot
-            val wifiBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true)
-                .fetchSemanticsNode().boundsInRoot
-            val wifiPercentBounds = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
-                .fetchSemanticsNode().boundsInRoot
-            val networkTypeBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
-                .fetchSemanticsNode().boundsInRoot
-            val clockTop = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot.top
-            val operatorTop = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.top
-            val ringLeft = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot.left
+            val cellularIcon = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val cellularBar = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val networkType = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
-            assertTrue("Cellular indicator must be visible for ${style.id}", cellularBounds.width > 0f && cellularBounds.height > 0f)
-            assertTrue("Wi-Fi indicator must be visible for ${style.id}", wifiBounds.width > 0f && wifiBounds.height > 0f)
-            assertTrue("Cellular indicator must sit left of network type for ${style.id}", cellularBounds.right <= networkTypeBounds.left)
-            assertTrue("Wi-Fi indicator must sit left of percent for ${style.id}", wifiBounds.right <= wifiPercentBounds.left)
-            assertEquals("Clock top must stay invariant for ${style.id}", initialClockTop, clockTop, 1.5f)
-            assertEquals("Operator top must stay invariant for ${style.id}", initialOperatorTop, operatorTop, 1.5f)
-            assertEquals("Battery ring left must stay invariant for ${style.id}", initialRingLeft, ringLeft, 1.5f)
+            assertEquals("Cellular icon left must match Wi-Fi icon left for ${mobileStyle.id}", classicWifiIcon.left, cellularIcon.left, 1.5f)
+            assertEquals("Cellular bar left must match Wi-Fi bar left for ${mobileStyle.id}", classicWifiBar.left, cellularBar.left, 1.5f)
+            assertEquals("Cellular bar right must match Wi-Fi bar right for ${mobileStyle.id}", classicWifiBar.right, cellularBar.right, 1.5f)
+            assertEquals("Cellular bar width must match Wi-Fi bar width for ${mobileStyle.id}", classicWifiBar.width, cellularBar.width, 1.5f)
+            assertEquals("Network type left must match Wi-Fi percent left for ${mobileStyle.id}", classicWifiPercent.left, networkType.left, 1.5f)
+        }
+
+        // Verify all horizontal Wi-Fi styles also share exact bar start, end, and width
+        horizontalWifiStyles.forEach { wifiStyle ->
+            viewModel.onSelectWifiStyle(wifiStyle)
+            composeRule.waitForIdle()
+            val wifiBar = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val wifiPercent = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals("Wi-Fi bar left must align for ${wifiStyle.id}", classicWifiBar.left, wifiBar.left, 1.5f)
+            assertEquals("Wi-Fi bar right must align for ${wifiStyle.id}", classicWifiBar.right, wifiBar.right, 1.5f)
+            assertEquals("Wi-Fi bar width must align for ${wifiStyle.id}", classicWifiBar.width, wifiBar.width, 1.5f)
+            assertEquals("Wi-Fi percent left must align for ${wifiStyle.id}", classicWifiPercent.left, wifiPercent.left, 1.5f)
+        }
+
+        // Compact mobile styles (STEPS, VERTICAL_BAR, DIGITS, CUBE, MOON) keep compact size and start in left icon column without moving neighbors
+        listOf(
+            com.example.data.SignalIndicatorStyle.STEPS,
+            com.example.data.SignalIndicatorStyle.VERTICAL_BAR,
+            com.example.data.SignalIndicatorStyle.DIGITS,
+            com.example.data.SignalIndicatorStyle.CUBE,
+            com.example.data.SignalIndicatorStyle.MOON,
+        ).forEach { compactStyle ->
+            viewModel.onSelectMobileSignalStyle(compactStyle)
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNodes().size)
+            val cellularBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals("Compact mobile indicator starts in left icon column", classicWifiIcon.left, cellularBounds.left, 1.5f)
+            assertTrue("Compact mobile indicator keeps compact width", cellularBounds.width < classicWifiBar.width * 0.5f)
+            assertTrue("Network type label sits right of compact indicator", networkBounds.left > cellularBounds.right)
+            assertEquals(initialClockTop, composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot.top, 1.5f)
+            assertEquals(initialOperatorTop, composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.top, 1.5f)
+            assertEquals(initialRingLeft, composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot.left, 1.5f)
         }
 
         // Loss of signal updates immediately to 0%
         statusFlow.value = sampleStatus().copy(cellularBars = 0, wifiPercent = 0, isWifiConnected = false)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("0%")
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `new Wi-Fi DIGITS and mobile DIGITS, CUBE, MOON styles follow signal levels, palettes, and dialog previews`() {
+        assertEquals(0, com.example.ui.signalDiscreteStep(0f))
+        assertEquals(1, com.example.ui.signalDiscreteStep(25f))
+        assertEquals(2, com.example.ui.signalDiscreteStep(50f))
+        assertEquals(3, com.example.ui.signalDiscreteStep(75f))
+        assertEquals(4, com.example.ui.signalDiscreteStep(100f))
+
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                cellularBars = 3,
+                networkType = "5G",
+                wifiPercent = 82,
+                isWifiConnected = true,
+            ),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = composeRule.density
+        val baselineWifiBarBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val baselineWifiIconBounds = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val baselineOperatorHeight = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.height
+        val baselineCellularRowBottom = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
+
+        // Measure baseline labelMedium fontSize from standard Wi-Fi percent label
+        val baselineResults = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(baselineResults) }
+        val baselineFontSize = baselineResults.first().layoutInput.style.fontSize
+
+        // Select Wi-Fi DIGITS and Mobile DIGITS inside dialog and verify independent sliders/previews
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wifi_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(28f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_style_digits").performScrollTo().assertTextContains("28%")
+        composeRule.onNodeWithTag("wifi_style_digits").performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+
+        composeRule.onNodeWithTag("mobile_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(45f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mobile_style_digits").performScrollTo().assertTextContains("45%")
+        composeRule.onNodeWithTag("mobile_style_cube").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mobile_style_moon").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mobile_style_digits").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+
+        // Close dialog to verify real values on home screen
+        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // Wi-Fi DIGITS: no bar, icon stays on left, number starts where bar started, compact width, same font size, level color
+        assertEquals(0, composeRule.onAllNodesWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val digitsWifiIconBounds = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val digitsWifiTextBounds = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(baselineWifiIconBounds.left, digitsWifiIconBounds.left, 1.5f)
+        assertEquals("Wi-Fi digits must start at bar X", baselineWifiBarBounds.left, digitsWifiTextBounds.left, 1.5f)
+        assertTrue("Wi-Fi digits must be compact (not stretched to barWidth)", digitsWifiTextBounds.width < baselineWifiBarBounds.width * 0.5f)
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("82%")
+
+        val wifiDigitsLayout82 = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(wifiDigitsLayout82) }
+        assertEquals(baselineFontSize, wifiDigitsLayout82.first().layoutInput.style.fontSize)
+        assertEquals(
+            com.example.data.indicatorColorForPercent(82f, com.example.data.IndicatorPalettePreset.CLASSIC.colors),
+            wifiDigitsLayout82.first().layoutInput.style.color,
+        )
+
+        // Palette change updates Wi-Fi DIGITS color, and level drop updates value + color
+        viewModel.onSelectIndicatorPreset(com.example.data.IndicatorPalettePreset.COOL)
+        statusFlow.value = statusFlow.value.copy(wifiPercent = 15)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("15%")
+        val wifiDigitsLayout15 = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(wifiDigitsLayout15) }
+        assertEquals(
+            com.example.data.indicatorColorForPercent(15f, com.example.data.IndicatorPalettePreset.COOL.colors),
+            wifiDigitsLayout15.first().layoutInput.style.color,
+        )
+
+        // Mobile DIGITS: starts at left edge, 8dp gap to network type, maps bars 0..4 to 0/25/50/75/100%, dim color at 0%
+        assertEquals(0, composeRule.onAllNodesWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val mobileDigitsBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(baselineWifiIconBounds.left, mobileDigitsBounds.left, 1.5f)
+        assertEquals(with(density) { 8.dp.toPx() }, networkBounds.left - mobileDigitsBounds.right, 2.5f)
+        composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).assertTextEquals("75%")
+
+        val mobileLayout75 = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(mobileLayout75) }
+        assertEquals(baselineFontSize, mobileLayout75.first().layoutInput.style.fontSize)
+        assertEquals(
+            com.example.data.indicatorColorForPercent(75f, com.example.data.IndicatorPalettePreset.COOL.colors),
+            mobileLayout75.first().layoutInput.style.color,
+        )
+
+        listOf(1 to "25%", 2 to "50%", 4 to "100%").forEach { (bars, expectedText) ->
+            statusFlow.value = statusFlow.value.copy(cellularBars = bars)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).assertTextEquals(expectedText)
+        }
+
+        // No network -> 0% in dim inactive color
+        statusFlow.value = statusFlow.value.copy(cellularBars = 0, networkType = "")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).assertTextEquals("0%")
+        val mobileLayout0 = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(mobileLayout0) }
+        assertEquals(com.example.ui.theme.AshGray, mobileLayout0.first().layoutInput.style.color)
+
+        // Select Mobile CUBE and MOON via dialog, confirm compact 20dp square, 8dp gap, and preserved row heights
+        listOf(
+            "mobile_style_cube" to com.example.data.SignalIndicatorStyle.CUBE,
+            "mobile_style_moon" to com.example.data.SignalIndicatorStyle.MOON,
+        ).forEach { (tileTag, style) ->
+            composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(tileTag).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertEquals(style, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
+            composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+            composeRule.waitForIdle()
+
+            assertEquals(0, composeRule.onAllNodesWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNodes().size)
+            val bounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val netBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(baselineWifiIconBounds.left, bounds.left, 1.5f)
+            assertEquals(with(density) { 20.dp.toPx() }, bounds.width, 1.5f)
+            assertEquals(with(density) { 20.dp.toPx() }, bounds.height, 1.5f)
+            assertEquals(with(density) { 8.dp.toPx() }, netBounds.left - bounds.right, 2.5f)
+            assertEquals(baselineOperatorHeight, composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.height, 1.5f)
+            assertEquals(baselineCellularRowBottom, netBounds.bottom, 1.5f)
+        }
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `mobile data plate sits in operator row, ellipsizes long operator before battery ring, and preserves row heights`() {
+        val sampleApps = listOf(
+            InstalledApp("Alfa", "com.alfa", "Main"),
+            InstalledApp("Beta", "com.beta", "Main"),
+        )
+        val fakeAppsRepo = FakeAppsRepository(
+            apps = sampleApps,
+            initialHomeKeys = sampleApps.map { it.componentKey },
+        )
+        val viewModel = LauncherViewModel(fakeAppsRepo)
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                operatorName = "МТС",
+                isMobileDataActive = false,
+            ),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = composeRule.density
+        val clockBounds = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
+        val operatorBounds = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot
+        val cellularBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val wifiBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val firstAppTop = composeRule.onNodeWithTag("home_item_com.alfa", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        val ringBounds = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
+        val plateBounds = composeRule.onNodeWithTag("mobile_data_indicator").fetchSemanticsNode().boundsInRoot
+
+        composeRule.onNodeWithTag("mobile_data_indicator")
+            .assertContentDescriptionEquals("Мобильный интернет: простой")
+        assertEquals("Plate must be square", plateBounds.width, plateBounds.height, 1.5f)
+        val expectedPlatePx = with(density) { (19.dp.toPx() * 1.8f) }
+        assertEquals("Plate size should be ~1.8x operator text line height", expectedPlatePx, plateBounds.height, 4.0f)
+        assertEquals("Plate gap after operator text should be ~8dp", with(density) { 8.dp.toPx() }, plateBounds.left - operatorBounds.right, 3.0f)
+        assertEquals("Plate center Y matches operator line center Y", operatorBounds.center.y, plateBounds.center.y, 2.0f)
+
+        // Long operator name must ellipsize and push plate right without overlapping battery ring or shifting clock/cellular/wifi/apps
+        statusFlow.value = sampleStatus().copy(
+            operatorName = "Очень длинное название оператора мобильной связи России",
+            isMobileDataActive = true,
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("mobile_data_indicator")
+            .assertContentDescriptionEquals("Мобильный интернет: идёт трафик")
+        val longOperatorBounds = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot
+        val longPlateBounds = composeRule.onNodeWithTag("mobile_data_indicator").fetchSemanticsNode().boundsInRoot
+        val longRingBounds = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Long operator text must stay left of plate", longOperatorBounds.right <= longPlateBounds.left)
+        assertTrue("Plate must never overlap battery ring (${longPlateBounds.right} < ${longRingBounds.left})", longPlateBounds.right < longRingBounds.left)
+        assertEquals(clockBounds.top, composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot.top, 1.0f)
+        assertEquals(cellularBounds.top, composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top, 1.0f)
+        assertEquals(wifiBounds.top, composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top, 1.0f)
+        assertEquals(firstAppTop, composeRule.onNodeWithTag("home_item_com.alfa", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top, 1.0f)
+        assertEquals(ringBounds.left, longRingBounds.left, 1.0f)
     }
 
     @Test
@@ -5409,8 +5856,12 @@ class ExampleRobolectricTest {
             state.value = state.value.copy(batteryStyle = style)
         }
 
-        override suspend fun selectSignalStyle(style: com.example.data.SignalIndicatorStyle) {
-            state.value = state.value.copy(signalStyle = style)
+        override suspend fun selectWifiStyle(style: com.example.data.SignalIndicatorStyle) {
+            state.value = state.value.copy(wifiStyle = style)
+        }
+
+        override suspend fun selectMobileSignalStyle(style: com.example.data.SignalIndicatorStyle) {
+            state.value = state.value.copy(mobileSignalStyle = style)
         }
     }
 

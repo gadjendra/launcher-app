@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -102,9 +103,12 @@ internal fun IndicatorColorsDialog(
     realBatteryPercent: Int = 100,
     previewPercentOverride: Int? = null,
     onPreviewPercentChange: (Int?) -> Unit = {},
-    realSignalPercent: Int = 100,
-    signalPreviewPercentOverride: Int? = null,
-    onSignalPreviewPercentChange: (Int?) -> Unit = {},
+    realWifiPercent: Int = 100,
+    wifiPreviewPercentOverride: Int? = null,
+    onWifiPreviewPercentChange: (Int?) -> Unit = {},
+    realMobilePercent: Int = 100,
+    mobilePreviewPercentOverride: Int? = null,
+    onMobilePreviewPercentChange: (Int?) -> Unit = {},
     fontFamily: FontFamily = FontFamily.Default,
     isMonospace: Boolean = false,
     fontColor: Color = PureWhite,
@@ -112,13 +116,15 @@ internal fun IndicatorColorsDialog(
     onUpdateCustomColors: (IndicatorPaletteColors, Boolean) -> Unit,
     onResetToClassic: () -> Unit,
     onSelectBatteryStyle: (BatteryIndicatorStyle) -> Unit = {},
-    onSelectSignalStyle: (SignalIndicatorStyle) -> Unit = {},
+    onSelectWifiStyle: (SignalIndicatorStyle) -> Unit = {},
+    onSelectMobileSignalStyle: (SignalIndicatorStyle) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var editingSlot by remember { mutableIntStateOf(0) } // 0 = high, 1 = medium, 2 = low
     val activeColors = settings.activeColors
     val effectivePreviewPercent = (previewPercentOverride ?: realBatteryPercent).coerceIn(0, 100)
-    val effectiveSignalPreviewPercent = (signalPreviewPercentOverride ?: realSignalPercent).coerceIn(0, 100)
+    val effectiveWifiPreviewPercent = (wifiPreviewPercentOverride ?: realWifiPercent).coerceIn(0, 100)
+    val effectiveMobilePreviewPercent = (mobilePreviewPercentOverride ?: realMobilePercent).coerceIn(0, 100)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -258,11 +264,15 @@ internal fun IndicatorColorsDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 SignalStyleSelectionSection(
-                    selectedStyle = settings.signalStyle,
-                    previewPercent = effectiveSignalPreviewPercent,
+                    selectedWifiStyle = settings.wifiStyle,
+                    selectedMobileStyle = settings.mobileSignalStyle,
+                    wifiPreviewPercent = effectiveWifiPreviewPercent,
+                    mobilePreviewPercent = effectiveMobilePreviewPercent,
                     palette = activeColors,
-                    onPreviewPercentChange = onSignalPreviewPercentChange,
-                    onSelectStyle = onSelectSignalStyle,
+                    onWifiPreviewPercentChange = onWifiPreviewPercentChange,
+                    onMobilePreviewPercentChange = onMobilePreviewPercentChange,
+                    onSelectWifiStyle = onSelectWifiStyle,
+                    onSelectMobileStyle = onSelectMobileSignalStyle,
                 )
             }
         }
@@ -439,11 +449,15 @@ private fun batteryStyleTitle(style: BatteryIndicatorStyle): String = when (styl
 
 @Composable
 private fun SignalStyleSelectionSection(
-    selectedStyle: SignalIndicatorStyle,
-    previewPercent: Int,
+    selectedWifiStyle: SignalIndicatorStyle,
+    selectedMobileStyle: SignalIndicatorStyle,
+    wifiPreviewPercent: Int,
+    mobilePreviewPercent: Int,
     palette: IndicatorPaletteColors,
-    onPreviewPercentChange: (Int?) -> Unit,
-    onSelectStyle: (SignalIndicatorStyle) -> Unit,
+    onWifiPreviewPercentChange: (Int?) -> Unit,
+    onMobilePreviewPercentChange: (Int?) -> Unit,
+    onSelectWifiStyle: (SignalIndicatorStyle) -> Unit,
+    onSelectMobileStyle: (SignalIndicatorStyle) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -460,7 +474,75 @@ private fun SignalStyleSelectionSection(
             color = PureWhite,
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        SignalStyleSubsection(
+            title = stringResource(R.string.signal_wifi_section_title),
+            styles = SignalIndicatorStyle.wifiStyles,
+            selectedStyle = selectedWifiStyle,
+            previewPercent = wifiPreviewPercent,
+            palette = palette,
+            dimZeroPercent = false,
+            onPreviewPercentChange = onWifiPreviewPercentChange,
+            onSelectStyle = onSelectWifiStyle,
+            sectionTag = "wifi_style_section",
+            gridTag = "wifi_style_grid",
+            sliderTag = "wifi_preview_level_slider",
+            valueTag = "wifi_preview_level_value",
+            tileTagPrefix = "wifi_style_",
+        )
+
+        HorizontalDivider(
+            color = HairlineBorder,
+            modifier = Modifier.padding(vertical = 12.dp),
+        )
+
+        SignalStyleSubsection(
+            title = stringResource(R.string.signal_mobile_section_title),
+            styles = SignalIndicatorStyle.mobileStyles,
+            selectedStyle = selectedMobileStyle,
+            previewPercent = mobilePreviewPercent,
+            palette = palette,
+            dimZeroPercent = true,
+            onPreviewPercentChange = onMobilePreviewPercentChange,
+            onSelectStyle = onSelectMobileStyle,
+            sectionTag = "mobile_style_section",
+            gridTag = "mobile_style_grid",
+            sliderTag = "mobile_preview_level_slider",
+            valueTag = "mobile_preview_level_value",
+            tileTagPrefix = "mobile_style_",
+        )
+    }
+}
+
+@Composable
+private fun SignalStyleSubsection(
+    title: String,
+    styles: List<SignalIndicatorStyle>,
+    selectedStyle: SignalIndicatorStyle,
+    previewPercent: Int,
+    palette: IndicatorPaletteColors,
+    dimZeroPercent: Boolean,
+    onPreviewPercentChange: (Int?) -> Unit,
+    onSelectStyle: (SignalIndicatorStyle) -> Unit,
+    sectionTag: String,
+    gridTag: String,
+    sliderTag: String,
+    valueTag: String,
+    tileTagPrefix: String,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(sectionTag),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = PureWhite,
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         val previewLabel = stringResource(R.string.signal_preview_level_label)
         Row(
@@ -477,13 +559,13 @@ private fun SignalStyleSelectionSection(
                 text = "$previewPercent%",
                 style = MaterialTheme.typography.labelMedium,
                 color = PureWhite,
-                modifier = Modifier.testTag("signal_preview_level_value"),
+                modifier = Modifier.testTag(valueTag),
             )
         }
         AppTouchSlider(
             value = previewPercent.toFloat(),
             valueRange = 0f..100f,
-            contentDescription = previewLabel,
+            contentDescription = "$title: $previewLabel",
             thumbColor = indicatorColorForPercent(previewPercent, palette),
             onValueChange = { raw ->
                 onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
@@ -491,16 +573,16 @@ private fun SignalStyleSelectionSection(
             onValueChangeFinished = { raw ->
                 onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
             },
-            modifier = Modifier.testTag("signal_preview_level_slider"),
+            modifier = Modifier.testTag(sliderTag),
         )
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        val rows = remember { SignalIndicatorStyle.entries.chunked(3) }
+        val rows = remember(styles) { styles.chunked(3) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("signal_style_grid"),
+                .testTag(gridTag),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             rows.forEach { rowStyles ->
@@ -515,8 +597,10 @@ private fun SignalStyleSelectionSection(
                             title = signalStyleTitle(style),
                             previewPercent = previewPercent,
                             palette = palette,
+                            dimZeroPercent = dimZeroPercent,
                             selected = isSelected,
                             onClick = { onSelectStyle(style) },
+                            tileTag = "$tileTagPrefix${style.id}",
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -535,8 +619,10 @@ private fun SignalStyleGridTile(
     title: String,
     previewPercent: Int,
     palette: IndicatorPaletteColors,
+    dimZeroPercent: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
+    tileTag: String,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -551,7 +637,7 @@ private fun SignalStyleGridTile(
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 8.dp)
-            .testTag("signal_style_${style.id}"),
+            .testTag(tileTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -559,6 +645,7 @@ private fun SignalStyleGridTile(
             style = style,
             percent = previewPercent,
             paletteColors = palette,
+            dimZeroPercent = dimZeroPercent,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(30.dp),
@@ -578,7 +665,7 @@ private fun SignalStyleGridTile(
 
 @Composable
 private fun signalStyleTitle(style: SignalIndicatorStyle): String = when (style) {
-    SignalIndicatorStyle.DEFAULT -> stringResource(R.string.signal_style_default)
+    SignalIndicatorStyle.CLASSIC -> stringResource(R.string.signal_style_classic)
     SignalIndicatorStyle.BAR -> stringResource(R.string.signal_style_bar)
     SignalIndicatorStyle.SEGMENTS_4 -> stringResource(R.string.signal_style_segments_4)
     SignalIndicatorStyle.SEGMENTS_5 -> stringResource(R.string.signal_style_segments_5)
@@ -587,6 +674,9 @@ private fun signalStyleTitle(style: SignalIndicatorStyle): String = when (style)
     SignalIndicatorStyle.VERTICAL_BAR -> stringResource(R.string.signal_style_vertical_bar)
     SignalIndicatorStyle.ARCS -> stringResource(R.string.signal_style_arcs)
     SignalIndicatorStyle.SLASHES -> stringResource(R.string.signal_style_slashes)
+    SignalIndicatorStyle.DIGITS -> stringResource(R.string.signal_style_digits)
+    SignalIndicatorStyle.CUBE -> stringResource(R.string.signal_style_cube)
+    SignalIndicatorStyle.MOON -> stringResource(R.string.signal_style_moon)
 }
 
 @Composable

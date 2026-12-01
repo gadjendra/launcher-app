@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp as lerpRgb
 import androidx.compose.ui.graphics.toArgb
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -12,6 +13,8 @@ import com.example.ui.theme.BatteryHighGreen
 import com.example.ui.theme.BatteryLowRed
 import com.example.ui.theme.BatteryMediumYellow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
@@ -103,7 +106,7 @@ enum class BatteryIndicatorStyle(val id: String) {
 }
 
 enum class SignalIndicatorStyle(val id: String) {
-    DEFAULT("default"),
+    CLASSIC("classic"),
     BAR("bar"),
     SEGMENTS_4("segments_4"),
     SEGMENTS_5("segments_5"),
@@ -111,11 +114,56 @@ enum class SignalIndicatorStyle(val id: String) {
     DOTS_5("dots_5"),
     VERTICAL_BAR("vertical_bar"),
     ARCS("arcs"),
-    SLASHES("slashes");
+    SLASHES("slashes"),
+    DIGITS("digits"),
+    CUBE("cube"),
+    MOON("moon");
+
+    val isHorizontal: Boolean
+        get() = when (this) {
+            CLASSIC, BAR, SEGMENTS_4, SEGMENTS_5, DOTS_5, SLASHES -> true
+            STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON -> false
+        }
 
     companion object {
-        fun fromId(id: String?): SignalIndicatorStyle =
-            entries.firstOrNull { it.id == id } ?: DEFAULT
+        val wifiStyles: List<SignalIndicatorStyle> = listOf(
+            CLASSIC,
+            BAR,
+            SEGMENTS_4,
+            SEGMENTS_5,
+            STEPS,
+            DOTS_5,
+            VERTICAL_BAR,
+            ARCS,
+            SLASHES,
+            DIGITS,
+        )
+
+        val mobileStyles: List<SignalIndicatorStyle> = listOf(
+            STEPS,
+            BAR,
+            SEGMENTS_4,
+            SEGMENTS_5,
+            DOTS_5,
+            VERTICAL_BAR,
+            SLASHES,
+            DIGITS,
+            CUBE,
+            MOON,
+        )
+
+        fun wifiFromId(id: String?): SignalIndicatorStyle =
+            wifiStyles.firstOrNull { it.id == id } ?: CLASSIC
+
+        fun mobileFromId(id: String?): SignalIndicatorStyle =
+            mobileStyles.firstOrNull { it.id == id } ?: STEPS
+
+        fun migrateLegacy(oldId: String?): Pair<SignalIndicatorStyle, SignalIndicatorStyle> =
+            when (oldId) {
+                null, "default", "classic" -> CLASSIC to STEPS
+                "arcs" -> ARCS to STEPS
+                else -> wifiFromId(oldId) to mobileFromId(oldId)
+            }
     }
 }
 
@@ -124,7 +172,8 @@ data class IndicatorColorSettings(
     val selectedPreset: IndicatorPalettePreset = IndicatorPalettePreset.CLASSIC,
     val customColors: IndicatorPaletteColors = IndicatorPalettePreset.CLASSIC.colors,
     val batteryStyle: BatteryIndicatorStyle = BatteryIndicatorStyle.RING,
-    val signalStyle: SignalIndicatorStyle = SignalIndicatorStyle.DEFAULT,
+    val wifiStyle: SignalIndicatorStyle = SignalIndicatorStyle.CLASSIC,
+    val mobileSignalStyle: SignalIndicatorStyle = SignalIndicatorStyle.STEPS,
 ) {
     val activeColors: IndicatorPaletteColors
         get() = if (selectedPreset == IndicatorPalettePreset.CUSTOM) {
@@ -140,7 +189,8 @@ interface IndicatorColorRepository {
     suspend fun updateCustomColors(colors: IndicatorPaletteColors)
     suspend fun resetToClassic()
     suspend fun selectBatteryStyle(style: BatteryIndicatorStyle) {}
-    suspend fun selectSignalStyle(style: SignalIndicatorStyle) {}
+    suspend fun selectWifiStyle(style: SignalIndicatorStyle) {}
+    suspend fun selectMobileSignalStyle(style: SignalIndicatorStyle) {}
 }
 
 object NoOpIndicatorColorRepository : IndicatorColorRepository {
@@ -149,7 +199,8 @@ object NoOpIndicatorColorRepository : IndicatorColorRepository {
     override suspend fun updateCustomColors(colors: IndicatorPaletteColors) {}
     override suspend fun resetToClassic() {}
     override suspend fun selectBatteryStyle(style: BatteryIndicatorStyle) {}
-    override suspend fun selectSignalStyle(style: SignalIndicatorStyle) {}
+    override suspend fun selectWifiStyle(style: SignalIndicatorStyle) {}
+    override suspend fun selectMobileSignalStyle(style: SignalIndicatorStyle) {}
 }
 
 class DefaultIndicatorColorRepository(
@@ -161,26 +212,53 @@ class DefaultIndicatorColorRepository(
     private val customMediumKey = intPreferencesKey("indicator_custom_medium")
     private val customLowKey = intPreferencesKey("indicator_custom_low")
     private val batteryStyleKey = stringPreferencesKey("battery_indicator_style")
-    private val signalStyleKey = stringPreferencesKey("signal_indicator_style")
+    private val wifiStyleKey = stringPreferencesKey("wifi_indicator_style")
+    private val mobileSignalStyleKey = stringPreferencesKey("mobile_indicator_style")
+    private val signalStyleMigratedKey = booleanPreferencesKey("signal_indicator_style_migrated")
+    private val legacySignalStyleKey = stringPreferencesKey("signal_indicator_style")
 
-    override val settings: Flow<IndicatorColorSettings> =
-        context.launcherDataStore.data.map { prefs ->
-            val preset = IndicatorPalettePreset.fromId(prefs[presetKey])
-            val defaults = IndicatorPalettePreset.CLASSIC.colors
-            val customColors = IndicatorPaletteColors(
-                high = prefs[customHighKey]?.let(::Color) ?: defaults.high,
-                medium = prefs[customMediumKey]?.let(::Color) ?: defaults.medium,
-                low = prefs[customLowKey]?.let(::Color) ?: defaults.low,
-            )
-            val batteryStyle = BatteryIndicatorStyle.fromId(prefs[batteryStyleKey])
-            val signalStyle = SignalIndicatorStyle.fromId(prefs[signalStyleKey])
-            IndicatorColorSettings(
-                selectedPreset = preset,
-                customColors = customColors,
-                batteryStyle = batteryStyle,
-                signalStyle = signalStyle,
-            )
+    private suspend fun migrateLegacySignalStyleIfNeeded() {
+        context.launcherDataStore.edit { prefs ->
+            val alreadyMigrated = prefs[signalStyleMigratedKey] == true ||
+                (prefs[wifiStyleKey] != null && prefs[mobileSignalStyleKey] != null)
+            if (!alreadyMigrated) {
+                val (migratedWifi, migratedMobile) =
+                    SignalIndicatorStyle.migrateLegacy(prefs[legacySignalStyleKey])
+                if (prefs[wifiStyleKey] == null) {
+                    prefs[wifiStyleKey] = migratedWifi.id
+                }
+                if (prefs[mobileSignalStyleKey] == null) {
+                    prefs[mobileSignalStyleKey] = migratedMobile.id
+                }
+                prefs[signalStyleMigratedKey] = true
+            }
         }
+    }
+
+    override val settings: Flow<IndicatorColorSettings> = flow {
+        migrateLegacySignalStyleIfNeeded()
+        emitAll(
+            context.launcherDataStore.data.map { prefs ->
+                val preset = IndicatorPalettePreset.fromId(prefs[presetKey])
+                val defaults = IndicatorPalettePreset.CLASSIC.colors
+                val customColors = IndicatorPaletteColors(
+                    high = prefs[customHighKey]?.let(::Color) ?: defaults.high,
+                    medium = prefs[customMediumKey]?.let(::Color) ?: defaults.medium,
+                    low = prefs[customLowKey]?.let(::Color) ?: defaults.low,
+                )
+                val batteryStyle = BatteryIndicatorStyle.fromId(prefs[batteryStyleKey])
+                val wifiStyle = SignalIndicatorStyle.wifiFromId(prefs[wifiStyleKey])
+                val mobileSignalStyle = SignalIndicatorStyle.mobileFromId(prefs[mobileSignalStyleKey])
+                IndicatorColorSettings(
+                    selectedPreset = preset,
+                    customColors = customColors,
+                    batteryStyle = batteryStyle,
+                    wifiStyle = wifiStyle,
+                    mobileSignalStyle = mobileSignalStyle,
+                )
+            },
+        )
+    }
 
     override suspend fun selectPreset(preset: IndicatorPalettePreset) {
         context.launcherDataStore.edit { prefs ->
@@ -209,9 +287,27 @@ class DefaultIndicatorColorRepository(
         }
     }
 
-    override suspend fun selectSignalStyle(style: SignalIndicatorStyle) {
+    override suspend fun selectWifiStyle(style: SignalIndicatorStyle) {
+        val resolved = if (style in SignalIndicatorStyle.wifiStyles) style else SignalIndicatorStyle.CLASSIC
         context.launcherDataStore.edit { prefs ->
-            prefs[signalStyleKey] = style.id
+            if (prefs[signalStyleMigratedKey] != true && prefs[mobileSignalStyleKey] == null) {
+                val (_, migratedMobile) = SignalIndicatorStyle.migrateLegacy(prefs[legacySignalStyleKey])
+                prefs[mobileSignalStyleKey] = migratedMobile.id
+            }
+            prefs[wifiStyleKey] = resolved.id
+            prefs[signalStyleMigratedKey] = true
+        }
+    }
+
+    override suspend fun selectMobileSignalStyle(style: SignalIndicatorStyle) {
+        val resolved = if (style in SignalIndicatorStyle.mobileStyles) style else SignalIndicatorStyle.STEPS
+        context.launcherDataStore.edit { prefs ->
+            if (prefs[signalStyleMigratedKey] != true && prefs[wifiStyleKey] == null) {
+                val (migratedWifi, _) = SignalIndicatorStyle.migrateLegacy(prefs[legacySignalStyleKey])
+                prefs[wifiStyleKey] = migratedWifi.id
+            }
+            prefs[mobileSignalStyleKey] = resolved.id
+            prefs[signalStyleMigratedKey] = true
         }
     }
 }

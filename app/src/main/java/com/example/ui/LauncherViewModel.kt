@@ -714,9 +714,15 @@ class LauncherViewModel(
         }
     }
 
-    fun onSelectSignalStyle(style: SignalIndicatorStyle) {
+    fun onSelectWifiStyle(style: SignalIndicatorStyle) {
         viewModelScope.launch {
-            indicatorColorRepository.selectSignalStyle(style)
+            indicatorColorRepository.selectWifiStyle(style)
+        }
+    }
+
+    fun onSelectMobileSignalStyle(style: SignalIndicatorStyle) {
+        viewModelScope.launch {
+            indicatorColorRepository.selectMobileSignalStyle(style)
         }
     }
 
