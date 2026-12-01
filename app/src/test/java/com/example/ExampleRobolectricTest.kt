@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -2452,10 +2453,33 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `BatteryIndicatorStyle persistence, litStepCount math, and fromId fallback work correctly`(): Unit = runBlocking {
+    fun `BatteryIndicatorStyle persistence, litStepCount math, and removed style fallback work correctly`(): Unit = runBlocking {
+        assertEquals(
+            listOf(
+                com.example.data.BatteryIndicatorStyle.RING,
+                com.example.data.BatteryIndicatorStyle.LIQUID_LEVEL,
+                com.example.data.BatteryIndicatorStyle.HORIZONTAL_BAR,
+                com.example.data.BatteryIndicatorStyle.SEGMENTS_10,
+                com.example.data.BatteryIndicatorStyle.VERTICAL_BAR,
+                com.example.data.BatteryIndicatorStyle.DOTS_10,
+                com.example.data.BatteryIndicatorStyle.RAYS_20,
+                com.example.data.BatteryIndicatorStyle.HONEYCOMB_12,
+                com.example.data.BatteryIndicatorStyle.LEVEL_DIGITS,
+                com.example.data.BatteryIndicatorStyle.CUBE,
+                com.example.data.BatteryIndicatorStyle.MOON,
+                com.example.data.BatteryIndicatorStyle.VORTEX,
+            ),
+            com.example.data.BatteryIndicatorStyle.entries,
+        )
         assertEquals(12, com.example.data.BatteryIndicatorStyle.entries.size)
         assertEquals(com.example.data.BatteryIndicatorStyle.RING, com.example.data.BatteryIndicatorStyle.fromId(null))
         assertEquals(com.example.data.BatteryIndicatorStyle.RING, com.example.data.BatteryIndicatorStyle.fromId("unknown"))
+
+        val removedIds = listOf("semicircle", "arc_270", "digits", "battery_icon")
+        removedIds.forEach { removedId ->
+            assertTrue(com.example.data.BatteryIndicatorStyle.entries.none { it.id == removedId })
+            assertEquals(com.example.data.BatteryIndicatorStyle.RING, com.example.data.BatteryIndicatorStyle.fromId(removedId))
+        }
 
         assertEquals(0, com.example.ui.litStepCount(0f, 20))
         assertEquals(14, com.example.ui.litStepCount(72f, 20))
@@ -2465,37 +2489,56 @@ class ExampleRobolectricTest {
         assertEquals(12, com.example.ui.litStepCount(100f, 12))
 
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val dataStore = context.launcherDataStore
+        val batteryStyleKey = androidx.datastore.preferences.core.stringPreferencesKey("battery_indicator_style")
+
         val repo1 = com.example.data.DefaultIndicatorColorRepository(context)
-        assertEquals(com.example.data.BatteryIndicatorStyle.RING, repo1.settings.first().batteryStyle)
+        repo1.selectPreset(com.example.data.IndicatorPalettePreset.NEON)
+        repo1.selectWifiStyle(com.example.data.SignalIndicatorStyle.ARCS)
+        repo1.selectMobileSignalStyle(com.example.data.SignalIndicatorStyle.CUBE)
+
+        // Saved removed battery styles must fall back to RING without touching other settings
+        removedIds.forEach { removedId ->
+            dataStore.edit { prefs -> prefs[batteryStyleKey] = removedId }
+            val settings = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+            assertEquals(com.example.data.BatteryIndicatorStyle.RING, settings.batteryStyle)
+            assertEquals(com.example.data.IndicatorPalettePreset.NEON, settings.selectedPreset)
+            assertEquals(com.example.data.SignalIndicatorStyle.ARCS, settings.wifiStyle)
+            assertEquals(com.example.data.SignalIndicatorStyle.CUBE, settings.mobileSignalStyle)
+        }
 
         com.example.data.BatteryIndicatorStyle.entries.forEach { style ->
             repo1.selectBatteryStyle(style)
             val repo2 = com.example.data.DefaultIndicatorColorRepository(context)
             assertEquals(style, repo2.settings.first().batteryStyle)
         }
+        dataStore.edit { it.clear() }
         Unit
     }
 
     @Test
-    fun `Indicator Colors dialog lets user pick any of 12 battery styles and preview level temporarily without changing real battery`() {
+    fun `Indicator Colors dialog lets user pick any of 12 battery styles including Digits, Cube, Moon and excludes removed styles`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
         val fakeIndicatorRepo = FakeIndicatorColorRepository()
         val viewModel = LauncherViewModel(
             repository = fakeAppsRepo,
             indicatorColorRepository = fakeIndicatorRepo,
         )
-        val realStatus = sampleStatus().copy(
-            batteryPercent = 72,
-            isBatteryCharging = true,
-            isMobileDataActive = true,
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                batteryPercent = 72,
+                isBatteryCharging = true,
+                isMobileDataActive = true,
+            ),
         )
 
         composeRule.setContent {
             VoidHomeTheme {
                 val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
                 LauncherScreen(
                     uiState = state,
-                    deviceStatus = realStatus,
+                    deviceStatus = status,
                     onSearchQueryChange = viewModel::onSearchQueryChange,
                     onClearSearch = viewModel::clearSearch,
                     onLaunchApp = viewModel::launchApp,
@@ -2533,26 +2576,65 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("battery_preview_level_value").assertTextEquals("18%")
         composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("18%")
-        assertEquals(72, realStatus.batteryPercent)
+        assertEquals(72, statusFlow.value.batteryPercent)
 
-        // All 12 style tiles exist in the grid and selecting persists immediately
+        // Removed styles must not appear in grid; all 12 current styles must appear
+        listOf(
+            "battery_style_semicircle",
+            "battery_style_arc_270",
+            "battery_style_digits",
+            "battery_style_battery_icon",
+        ).forEach { removedTag ->
+            assertEquals(0, composeRule.onAllNodesWithTag(removedTag).fetchSemanticsNodes().size)
+        }
         com.example.data.BatteryIndicatorStyle.entries.forEach { style ->
             composeRule.onNodeWithTag("battery_style_${style.id}").performScrollTo().assertIsDisplayed()
         }
-        composeRule.onNodeWithTag("battery_style_rays_20").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(com.example.data.BatteryIndicatorStyle.RAYS_20, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
 
-        composeRule.onNodeWithTag("battery_style_honeycomb_12").performScrollTo().performClick()
+        // Selecting new styles Куб, Луна, Вихрь, Цифры updates state
+        composeRule.onNodeWithTag("battery_style_cube").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(com.example.data.BatteryIndicatorStyle.HONEYCOMB_12, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+        assertEquals(com.example.data.BatteryIndicatorStyle.CUBE, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+
+        composeRule.onNodeWithTag("battery_style_moon").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.BatteryIndicatorStyle.MOON, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+
+        composeRule.onNodeWithTag("battery_style_vortex").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.BatteryIndicatorStyle.VORTEX, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+
+        composeRule.onNodeWithTag("battery_style_level_digits").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.BatteryIndicatorStyle.LEVEL_DIGITS, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
 
         // Closing dialog restores real battery percentage on home screen while keeping selected style
         composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("indicator_colors_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("72%")
-        assertEquals(com.example.data.BatteryIndicatorStyle.HONEYCOMB_12, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+        assertEquals(com.example.data.BatteryIndicatorStyle.LEVEL_DIGITS, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+
+        // LEVEL_DIGITS uses indicatorColorForPercent with current palette and reacts to level/palette changes
+        val classicLayout72 = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("battery_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(classicLayout72) }
+        assertEquals(
+            com.example.data.indicatorColorForPercent(72f, com.example.data.IndicatorPalettePreset.CLASSIC.colors),
+            classicLayout72.first().layoutInput.style.color,
+        )
+
+        viewModel.onSelectIndicatorPreset(com.example.data.IndicatorPalettePreset.COOL)
+        statusFlow.value = statusFlow.value.copy(batteryPercent = 15)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("15%")
+        val coolLayout15 = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("battery_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(coolLayout15) }
+        assertEquals(
+            com.example.data.indicatorColorForPercent(15f, com.example.data.IndicatorPalettePreset.COOL.colors),
+            coolLayout15.first().layoutInput.style.color,
+        )
     }
 
     @Test
@@ -2584,26 +2666,101 @@ class ExampleRobolectricTest {
         }
     }
 
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test
+    fun `moon phase path lights the right side at 25, 50, and 75 percent (waxing Northern Hemisphere)`() {
+        fun renderPhaseBitmap(percent: Float): android.graphics.Bitmap {
+            val step = com.example.ui.signalDiscreteStep(percent)
+            val path = com.example.ui.buildSignalMoonPhasePath(
+                step = step,
+                cx = 100f,
+                cy = 100f,
+                radius = 80f,
+            ) ?: error("Expected non-null moon path for $percent%")
+            val bitmap = android.graphics.Bitmap.createBitmap(200, 200, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            val paint = android.graphics.Paint().apply {
+                color = android.graphics.Color.WHITE
+                style = android.graphics.Paint.Style.FILL
+                isAntiAlias = false
+            }
+            canvas.drawPath(path.asAndroidPath(), paint)
+            return bitmap
+        }
+
+        // Outer-left = (38, 100), inner-left = (80, 100), center = (100, 100), inner-right = (120, 100), outer-right = (162, 100)
+        // 25%: thin crescent lit on the RIGHT edge only
+        val p25 = renderPhaseBitmap(25f)
+        assertEquals(android.graphics.Color.BLACK, p25.getPixel(38, 100))
+        assertEquals(android.graphics.Color.BLACK, p25.getPixel(80, 100))
+        assertEquals(android.graphics.Color.BLACK, p25.getPixel(100, 100))
+        assertEquals(android.graphics.Color.BLACK, p25.getPixel(120, 100))
+        assertEquals(android.graphics.Color.WHITE, p25.getPixel(162, 100))
+
+        // 50%: RIGHT half of the disc lit, left half dark
+        val p50 = renderPhaseBitmap(50f)
+        assertEquals(android.graphics.Color.BLACK, p50.getPixel(38, 100))
+        assertEquals(android.graphics.Color.BLACK, p50.getPixel(80, 100))
+        assertEquals(android.graphics.Color.WHITE, p50.getPixel(120, 100))
+        assertEquals(android.graphics.Color.WHITE, p50.getPixel(162, 100))
+
+        // 75%: gibbous (right half + central-left lit), dark crescent stays on the LEFT
+        val p75 = renderPhaseBitmap(75f)
+        assertEquals(android.graphics.Color.BLACK, p75.getPixel(38, 100))
+        assertEquals(android.graphics.Color.WHITE, p75.getPixel(80, 100))
+        assertEquals(android.graphics.Color.WHITE, p75.getPixel(100, 100))
+        assertEquals(android.graphics.Color.WHITE, p75.getPixel(120, 100))
+        assertEquals(android.graphics.Color.WHITE, p75.getPixel(162, 100))
+    }
+
     @Test
     fun `wifi and mobile signal styles persist independently and fromId fallback works across instances`(): Unit = runBlocking {
-        assertEquals(10, com.example.data.SignalIndicatorStyle.wifiStyles.size)
-        assertEquals(10, com.example.data.SignalIndicatorStyle.mobileStyles.size)
-        assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, com.example.data.SignalIndicatorStyle.wifiStyles.last())
+        assertEquals(12, com.example.data.SignalIndicatorStyle.wifiStyles.size)
+        assertEquals(12, com.example.data.SignalIndicatorStyle.mobileStyles.size)
         assertEquals(
             listOf(
-                com.example.data.SignalIndicatorStyle.STEPS,
-                com.example.data.SignalIndicatorStyle.BAR,
+                com.example.data.SignalIndicatorStyle.CLASSIC,
                 com.example.data.SignalIndicatorStyle.SEGMENTS_4,
-                com.example.data.SignalIndicatorStyle.SEGMENTS_5,
+                com.example.data.SignalIndicatorStyle.STEPS,
                 com.example.data.SignalIndicatorStyle.DOTS_5,
                 com.example.data.SignalIndicatorStyle.VERTICAL_BAR,
+                com.example.data.SignalIndicatorStyle.ARCS,
                 com.example.data.SignalIndicatorStyle.SLASHES,
                 com.example.data.SignalIndicatorStyle.DIGITS,
                 com.example.data.SignalIndicatorStyle.CUBE,
                 com.example.data.SignalIndicatorStyle.MOON,
+                com.example.data.SignalIndicatorStyle.VORTEX,
+                com.example.data.SignalIndicatorStyle.HONEYCOMB,
+            ),
+            com.example.data.SignalIndicatorStyle.wifiStyles,
+        )
+        assertEquals(
+            listOf(
+                com.example.data.SignalIndicatorStyle.STEPS,
+                com.example.data.SignalIndicatorStyle.CLASSIC,
+                com.example.data.SignalIndicatorStyle.SEGMENTS_4,
+                com.example.data.SignalIndicatorStyle.DOTS_5,
+                com.example.data.SignalIndicatorStyle.VERTICAL_BAR,
+                com.example.data.SignalIndicatorStyle.SLASHES,
+                com.example.data.SignalIndicatorStyle.ARCS,
+                com.example.data.SignalIndicatorStyle.DIGITS,
+                com.example.data.SignalIndicatorStyle.CUBE,
+                com.example.data.SignalIndicatorStyle.MOON,
+                com.example.data.SignalIndicatorStyle.VORTEX,
+                com.example.data.SignalIndicatorStyle.HONEYCOMB,
             ),
             com.example.data.SignalIndicatorStyle.mobileStyles,
         )
+        // Both lists contain the identical set of style IDs and omit segments_5
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.wifiStyles.map { it.id }.toSet(),
+            com.example.data.SignalIndicatorStyle.mobileStyles.map { it.id }.toSet(),
+        )
+        assertTrue(com.example.data.SignalIndicatorStyle.wifiStyles.none { it.id == "segments_5" })
+        assertTrue(com.example.data.SignalIndicatorStyle.mobileStyles.none { it.id == "segments_5" })
+        assertTrue(com.example.data.SignalIndicatorStyle.entries.none { it.id == "segments_5" })
+
         assertEquals(
             com.example.data.SignalIndicatorStyle.CLASSIC,
             com.example.data.SignalIndicatorStyle.wifiFromId(null),
@@ -2613,20 +2770,52 @@ class ExampleRobolectricTest {
             com.example.data.SignalIndicatorStyle.wifiFromId("unknown"),
         )
         assertEquals(
+            com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.wifiFromId("bar"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.wifiFromId("segments_5"),
+        )
+        assertEquals(
             com.example.data.SignalIndicatorStyle.DIGITS,
             com.example.data.SignalIndicatorStyle.wifiFromId("digits"),
         )
         assertEquals(
-            com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.CUBE,
             com.example.data.SignalIndicatorStyle.wifiFromId("cube"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.MOON,
+            com.example.data.SignalIndicatorStyle.wifiFromId("moon"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.VORTEX,
+            com.example.data.SignalIndicatorStyle.wifiFromId("vortex"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.HONEYCOMB,
+            com.example.data.SignalIndicatorStyle.wifiFromId("honeycomb"),
         )
         assertEquals(
             com.example.data.SignalIndicatorStyle.STEPS,
             com.example.data.SignalIndicatorStyle.mobileFromId(null),
         )
         assertEquals(
-            com.example.data.SignalIndicatorStyle.STEPS,
+            com.example.data.SignalIndicatorStyle.ARCS,
             com.example.data.SignalIndicatorStyle.mobileFromId("arcs"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.STEPS,
+            com.example.data.SignalIndicatorStyle.mobileFromId("bar"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.STEPS,
+            com.example.data.SignalIndicatorStyle.mobileFromId("segments_5"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.mobileFromId("classic"),
         )
         assertEquals(
             com.example.data.SignalIndicatorStyle.DIGITS,
@@ -2640,6 +2829,14 @@ class ExampleRobolectricTest {
             com.example.data.SignalIndicatorStyle.MOON,
             com.example.data.SignalIndicatorStyle.mobileFromId("moon"),
         )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.VORTEX,
+            com.example.data.SignalIndicatorStyle.mobileFromId("vortex"),
+        )
+        assertEquals(
+            com.example.data.SignalIndicatorStyle.HONEYCOMB,
+            com.example.data.SignalIndicatorStyle.mobileFromId("honeycomb"),
+        )
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.launcherDataStore.edit { it.clear() }
@@ -2648,6 +2845,8 @@ class ExampleRobolectricTest {
         assertEquals(com.example.data.SignalIndicatorStyle.CLASSIC, initial.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.STEPS, initial.mobileSignalStyle)
 
+        repo1.selectPreset(com.example.data.IndicatorPalettePreset.NEON)
+        repo1.selectBatteryStyle(com.example.data.BatteryIndicatorStyle.MOON)
         repo1.selectWifiStyle(com.example.data.SignalIndicatorStyle.DIGITS)
         repo1.selectMobileSignalStyle(com.example.data.SignalIndicatorStyle.CUBE)
 
@@ -2669,6 +2868,30 @@ class ExampleRobolectricTest {
             assertEquals(lastWifi, readBack.wifiStyle)
             assertEquals(mobileStyle, readBack.mobileSignalStyle)
         }
+
+        // Saved removed signal IDs ("segments_5", "bar") fall back to list defaults without touching other saved settings
+        val wifiKey = androidx.datastore.preferences.core.stringPreferencesKey("wifi_indicator_style")
+        val mobileKey = androidx.datastore.preferences.core.stringPreferencesKey("mobile_indicator_style")
+        context.launcherDataStore.edit { prefs ->
+            prefs[wifiKey] = "segments_5"
+            prefs[mobileKey] = "segments_5"
+        }
+        val fallback1 = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.CLASSIC, fallback1.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, fallback1.mobileSignalStyle)
+        assertEquals(com.example.data.IndicatorPalettePreset.NEON, fallback1.selectedPreset)
+        assertEquals(com.example.data.BatteryIndicatorStyle.MOON, fallback1.batteryStyle)
+
+        context.launcherDataStore.edit { prefs ->
+            prefs[wifiKey] = "bar"
+            prefs[mobileKey] = "bar"
+        }
+        val fallback2 = com.example.data.DefaultIndicatorColorRepository(context).settings.first()
+        assertEquals(com.example.data.SignalIndicatorStyle.CLASSIC, fallback2.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, fallback2.mobileSignalStyle)
+        assertEquals(com.example.data.IndicatorPalettePreset.NEON, fallback2.selectedPreset)
+        assertEquals(com.example.data.BatteryIndicatorStyle.MOON, fallback2.batteryStyle)
+
         context.launcherDataStore.edit { it.clear() }
         Unit
     }
@@ -2797,21 +3020,38 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("28%")
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("28%")
 
-        // All 9 Wi-Fi tiles and 7 Mobile tiles exist (no Дуги or Классика in Mobile)
+        // All 12 Wi-Fi tiles and 12 Mobile tiles exist; removed styles absent from both
         com.example.data.SignalIndicatorStyle.wifiStyles.forEach { style ->
             composeRule.onNodeWithTag("wifi_style_${style.id}").performScrollTo().assertIsDisplayed()
         }
         com.example.data.SignalIndicatorStyle.mobileStyles.forEach { style ->
             composeRule.onNodeWithTag("mobile_style_${style.id}").performScrollTo().assertIsDisplayed()
         }
-        assertEquals(0, composeRule.onAllNodesWithTag("mobile_style_arcs").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("mobile_style_classic").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("wifi_style_bar").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("wifi_style_segments_5").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("mobile_style_bar").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("mobile_style_segments_5").fetchSemanticsNodes().size)
 
-        // Selecting a Wi-Fi style leaves Mobile style unchanged and vice versa
+        // Selecting a Wi-Fi style leaves Mobile style unchanged and vice versa (including Honeycomb, Arcs, and Vortex)
+        composeRule.onNodeWithTag("wifi_style_honeycomb").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.HONEYCOMB, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.STEPS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
+
         composeRule.onNodeWithTag("wifi_style_arcs").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.STEPS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
+
+        composeRule.onNodeWithTag("mobile_style_honeycomb").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.HONEYCOMB, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
+
+        composeRule.onNodeWithTag("mobile_style_arcs").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
 
         composeRule.onNodeWithTag("mobile_style_slashes").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -2902,13 +3142,16 @@ class ExampleRobolectricTest {
             assertEquals("Wi-Fi percent left must align for ${wifiStyle.id}", classicWifiPercent.left, wifiPercent.left, 1.5f)
         }
 
-        // Compact mobile styles (STEPS, VERTICAL_BAR, DIGITS, CUBE, MOON) keep compact size and start in left icon column without moving neighbors
+        // Compact mobile styles (STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON, VORTEX, HONEYCOMB) keep compact size and start in left icon column without moving neighbors
         listOf(
             com.example.data.SignalIndicatorStyle.STEPS,
             com.example.data.SignalIndicatorStyle.VERTICAL_BAR,
+            com.example.data.SignalIndicatorStyle.ARCS,
             com.example.data.SignalIndicatorStyle.DIGITS,
             com.example.data.SignalIndicatorStyle.CUBE,
             com.example.data.SignalIndicatorStyle.MOON,
+            com.example.data.SignalIndicatorStyle.VORTEX,
+            com.example.data.SignalIndicatorStyle.HONEYCOMB,
         ).forEach { compactStyle ->
             viewModel.onSelectMobileSignalStyle(compactStyle)
             composeRule.waitForIdle()
@@ -3103,6 +3346,257 @@ class ExampleRobolectricTest {
             assertEquals(baselineOperatorHeight, composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.height, 1.5f)
             assertEquals(baselineCellularRowBottom, netBounds.bottom, 1.5f)
         }
+    }
+
+    @Test
+    fun `preview sliders stay isolated from live signal updates while home indicators update live`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                batteryPercent = 72,
+                cellularBars = 3,
+                wifiPercent = 64,
+                isWifiConnected = true,
+            ),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onSelectBatteryStyle = viewModel::onSelectBatteryStyle,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open Indicators dialog; sliders start at real values (72%, 64%, 75%)
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("72%")
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("64%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("75%")
+
+        // Live updates fluctuate while dialog is open -> sliders must NOT jump, home indicators stay live
+        statusFlow.value = statusFlow.value.copy(
+            batteryPercent = 41,
+            cellularBars = 2,
+            wifiPercent = 31,
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("72%")
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("64%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("75%")
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("41%")
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("31%")
+
+        statusFlow.value = statusFlow.value.copy(cellularBars = 3)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("75%")
+
+        // Dragging mobile slider sets preview override and stays locked against further live signal changes
+        composeRule.onNodeWithTag("mobile_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(15f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mobile_preview_level_value").assertTextEquals("15%")
+
+        statusFlow.value = statusFlow.value.copy(cellularBars = 4, wifiPercent = 88)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("15%")
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("64%")
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("88%")
+
+        // Closing dialog and reopening re-initializes slider snapshot from live phone status
+        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("41%")
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("88%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("100%")
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test
+    fun `spiral vortex geometry never overlaps or self-intersects at 100 percent`() {
+        assertEquals(0f, com.example.ui.signalVortexActiveTurns(0f), 0.001f)
+        assertEquals(1.0f, com.example.ui.signalVortexActiveTurns(25f), 0.001f)
+        assertEquals(1.7f, com.example.ui.signalVortexActiveTurns(50f), 0.001f)
+        assertEquals(2.2f, com.example.ui.signalVortexActiveTurns(75f), 0.001f)
+        assertEquals(2.6f, com.example.ui.signalVortexActiveTurns(100f), 0.001f)
+
+        // Strictly monotonic turn growth
+        var prevTurn = -1f
+        for (p in 0..100) {
+            val turn = com.example.ui.signalVortexActiveTurns(p.toFloat())
+            assertTrue("Turns must increase monotonically at $p%", turn >= prevTurn)
+            prevTurn = turn
+        }
+
+        val density = 3.0f
+        val strokeLimitPx = 1.8f * density
+        listOf(20f, 22f, 24f, 42f).forEach { slotDp ->
+            val sizePx = slotDp * density
+            val params = com.example.ui.computeSignalVortexStrokeParams(sizePx, strokeLimitPx)
+            val clearGapPx = params.radialPitchPx - params.strokePx
+            assertTrue(
+                "Spiral pitch (${params.radialPitchPx}) must exceed 2x stroke (${params.strokePx}) for ${slotDp}dp",
+                params.radialPitchPx > params.strokePx * 2f,
+            )
+            assertTrue(
+                "Clear gap ($clearGapPx) between adjacent windings must exceed stroke width (${params.strokePx}) for ${slotDp}dp",
+                clearGapPx > params.strokePx,
+            )
+
+            val points = com.example.ui.computeSignalVortexPoints(
+                cx = sizePx * 0.5f,
+                cy = sizePx * 0.5f,
+                maxRadius = params.maxRadiusPx,
+                startTurn = 0f,
+                endTurn = com.example.ui.SIGNAL_VORTEX_MAX_TURNS,
+            )
+            assertTrue(points.size > 200)
+
+            // Non-adjacent polyline segments must never intersect (segments only share vertex with immediate neighbors)
+            fun segmentsIntersect(
+                a: androidx.compose.ui.geometry.Offset,
+                b: androidx.compose.ui.geometry.Offset,
+                c: androidx.compose.ui.geometry.Offset,
+                d: androidx.compose.ui.geometry.Offset,
+            ): Boolean {
+                fun ccw(
+                    p1: androidx.compose.ui.geometry.Offset,
+                    p2: androidx.compose.ui.geometry.Offset,
+                    p3: androidx.compose.ui.geometry.Offset,
+                ): Float = (p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x)
+                val d1 = ccw(a, b, c)
+                val d2 = ccw(a, b, d)
+                val d3 = ccw(c, d, a)
+                val d4 = ccw(c, d, b)
+                return ((d1 > 0f && d2 < 0f) || (d1 < 0f && d2 > 0f)) &&
+                    ((d3 > 0f && d4 < 0f) || (d3 < 0f && d4 > 0f))
+            }
+
+            for (i in 0 until points.size - 1) {
+                for (j in i + 2 until points.size - 1) {
+                    assertTrue(
+                        "Spiral segments $i and $j must not intersect at ${slotDp}dp",
+                        !segmentsIntersect(points[i], points[i + 1], points[j], points[j + 1]),
+                    )
+                }
+            }
+        }
+
+        // Rasterize the 20dp (60x60px) 100% spiral path via Android Canvas and verify dark gap pixels between windings along +X ray
+        val sizePx = 60f
+        val cx = 30f
+        val cy = 30f
+        val params = com.example.ui.computeSignalVortexStrokeParams(sizePx, strokeLimitPx)
+        val fullPath = com.example.ui.buildSignalVortexPath(
+            cx = cx,
+            cy = cy,
+            maxRadius = params.maxRadiusPx,
+            startTurn = 0f,
+            endTurn = com.example.ui.SIGNAL_VORTEX_MAX_TURNS,
+        ) ?: error("Expected non-null 100% spiral path")
+
+        val bitmap = android.graphics.Bitmap.createBitmap(60, 60, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.drawColor(android.graphics.Color.BLACK)
+        val strokePaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.GREEN
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = params.strokePx
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+            isAntiAlias = false
+        }
+        canvas.drawPath(fullPath.asAndroidPath(), strokePaint)
+        val dotPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.GREEN
+            style = android.graphics.Paint.Style.FILL
+            isAntiAlias = false
+        }
+        canvas.drawCircle(cx, cy, params.dotRadiusPx, dotPaint)
+
+        // Along +X horizontal ray from x=30..59 at y=30, count transitions BLACK <-> GREEN:
+        // center dot + 2 outward crossings -> at least 2 distinct BLACK gaps separating windings
+        var transitionsToBlack = 0
+        var wasLit = bitmap.getPixel(30, 30) != android.graphics.Color.BLACK
+        assertTrue("Center dot must be lit at 100%", wasLit)
+        for (x in 31 until 59) {
+            val isLit = bitmap.getPixel(x, 30) != android.graphics.Color.BLACK
+            if (wasLit && !isLit) {
+                transitionsToBlack++
+            }
+            wasLit = isLit
+        }
+        assertTrue("100% spiral must have visible dark gaps between windings (found $transitionsToBlack gaps)", transitionsToBlack >= 2)
+    }
+
+    @Test
+    fun `mobile leading icon uses fixed white and inactive gray without signal level tinting`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        viewModel.onSelectIndicatorPreset(com.example.data.IndicatorPalettePreset.NEON)
+        viewModel.onSelectMobileSignalStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
+
+        // Unit verification across signal levels
+        assertEquals(PureWhite, com.example.ui.cellularLeadingIconColor(25f, com.example.ui.theme.AshGray))
+        assertEquals(PureWhite, com.example.ui.cellularLeadingIconColor(50f, com.example.ui.theme.AshGray))
+        assertEquals(PureWhite, com.example.ui.cellularLeadingIconColor(75f, com.example.ui.theme.AshGray))
+        assertEquals(PureWhite, com.example.ui.cellularLeadingIconColor(100f, com.example.ui.theme.AshGray))
+        assertEquals(com.example.ui.theme.AshGray, com.example.ui.cellularLeadingIconColor(0f, com.example.ui.theme.AshGray))
+
+        val statusFlow = MutableStateFlow(sampleStatus().copy(cellularBars = 1, isWifiConnected = true))
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Config(qualifiers = "w360dp-h640dp-xhdpi")

@@ -88,16 +88,16 @@ enum class IndicatorPalettePreset(
 enum class BatteryIndicatorStyle(val id: String) {
     RING("ring"),
     LIQUID_LEVEL("liquid_level"),
-    ARC_270("arc_270"),
-    SEMICIRCLE("semicircle"),
     HORIZONTAL_BAR("horizontal_bar"),
     SEGMENTS_10("segments_10"),
     VERTICAL_BAR("vertical_bar"),
-    BATTERY_ICON("battery_icon"),
     DOTS_10("dots_10"),
-    DIGITS("digits"),
     RAYS_20("rays_20"),
-    HONEYCOMB_12("honeycomb_12");
+    HONEYCOMB_12("honeycomb_12"),
+    LEVEL_DIGITS("level_digits"),
+    CUBE("cube"),
+    MOON("moon"),
+    VORTEX("vortex");
 
     companion object {
         fun fromId(id: String?): BatteryIndicatorStyle =
@@ -107,9 +107,7 @@ enum class BatteryIndicatorStyle(val id: String) {
 
 enum class SignalIndicatorStyle(val id: String) {
     CLASSIC("classic"),
-    BAR("bar"),
     SEGMENTS_4("segments_4"),
-    SEGMENTS_5("segments_5"),
     STEPS("steps"),
     DOTS_5("dots_5"),
     VERTICAL_BAR("vertical_bar"),
@@ -117,39 +115,45 @@ enum class SignalIndicatorStyle(val id: String) {
     SLASHES("slashes"),
     DIGITS("digits"),
     CUBE("cube"),
-    MOON("moon");
+    MOON("moon"),
+    VORTEX("vortex"),
+    HONEYCOMB("honeycomb");
 
     val isHorizontal: Boolean
         get() = when (this) {
-            CLASSIC, BAR, SEGMENTS_4, SEGMENTS_5, DOTS_5, SLASHES -> true
-            STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON -> false
+            CLASSIC, SEGMENTS_4, DOTS_5, SLASHES -> true
+            STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON, VORTEX, HONEYCOMB -> false
         }
 
     companion object {
         val wifiStyles: List<SignalIndicatorStyle> = listOf(
             CLASSIC,
-            BAR,
             SEGMENTS_4,
-            SEGMENTS_5,
             STEPS,
             DOTS_5,
             VERTICAL_BAR,
             ARCS,
             SLASHES,
             DIGITS,
+            CUBE,
+            MOON,
+            VORTEX,
+            HONEYCOMB,
         )
 
         val mobileStyles: List<SignalIndicatorStyle> = listOf(
             STEPS,
-            BAR,
+            CLASSIC,
             SEGMENTS_4,
-            SEGMENTS_5,
             DOTS_5,
             VERTICAL_BAR,
             SLASHES,
+            ARCS,
             DIGITS,
             CUBE,
             MOON,
+            VORTEX,
+            HONEYCOMB,
         )
 
         fun wifiFromId(id: String?): SignalIndicatorStyle =

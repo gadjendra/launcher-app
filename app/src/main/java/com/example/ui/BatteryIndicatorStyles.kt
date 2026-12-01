@@ -270,44 +270,6 @@ internal fun BatteryStyledIndicator(
             )
         }
 
-        BatteryIndicatorStyle.ARC_270 -> {
-            Arc270BatteryContent(
-                modifier = containerModifier,
-                displayedPercent = displayedPercent,
-                animatedPercentState = animatedPercentState,
-                paletteColors = paletteColors,
-                fontColor = fontColor,
-                textStyle = if (isPreview) miniPercentStyle else standardPercentStyle,
-                isCharging = !isPreview && isCharging,
-                indicatorAlpha = indicatorAlpha,
-                percentAlpha = percentAlpha,
-                boltAlpha = boltAlpha,
-                staticVisuals = staticVisuals,
-                isPreview = isPreview,
-                tagPrefix = tagPrefix,
-                textRenderSpec = textRenderSpec,
-            )
-        }
-
-        BatteryIndicatorStyle.SEMICIRCLE -> {
-            SemicircleBatteryContent(
-                modifier = containerModifier,
-                displayedPercent = displayedPercent,
-                animatedPercentState = animatedPercentState,
-                paletteColors = paletteColors,
-                fontColor = fontColor,
-                textStyle = if (isPreview) miniPercentStyle else compactPercentStyle,
-                isCharging = !isPreview && isCharging,
-                indicatorAlpha = indicatorAlpha,
-                percentAlpha = percentAlpha,
-                boltAlpha = boltAlpha,
-                staticVisuals = staticVisuals,
-                isPreview = isPreview,
-                tagPrefix = tagPrefix,
-                textRenderSpec = textRenderSpec,
-            )
-        }
-
         BatteryIndicatorStyle.HORIZONTAL_BAR -> {
             HorizontalBarBatteryContent(
                 modifier = containerModifier,
@@ -365,25 +327,6 @@ internal fun BatteryStyledIndicator(
             )
         }
 
-        BatteryIndicatorStyle.BATTERY_ICON -> {
-            BatteryIconBatteryContent(
-                modifier = containerModifier,
-                displayedPercent = displayedPercent,
-                animatedPercentState = animatedPercentState,
-                paletteColors = paletteColors,
-                fontColor = fontColor,
-                textStyle = if (isPreview) miniPercentStyle else compactPercentStyle,
-                isCharging = !isPreview && isCharging,
-                indicatorAlpha = indicatorAlpha,
-                percentAlpha = percentAlpha,
-                boltAlpha = boltAlpha,
-                staticVisuals = staticVisuals,
-                isPreview = isPreview,
-                tagPrefix = tagPrefix,
-                textRenderSpec = textRenderSpec,
-            )
-        }
-
         BatteryIndicatorStyle.DOTS_10 -> {
             Dots10BatteryContent(
                 modifier = containerModifier,
@@ -392,25 +335,6 @@ internal fun BatteryStyledIndicator(
                 paletteColors = paletteColors,
                 fontColor = fontColor,
                 textStyle = if (isPreview) miniPercentStyle else standardPercentStyle,
-                isCharging = !isPreview && isCharging,
-                indicatorAlpha = indicatorAlpha,
-                percentAlpha = percentAlpha,
-                boltAlpha = boltAlpha,
-                staticVisuals = staticVisuals,
-                isPreview = isPreview,
-                tagPrefix = tagPrefix,
-                textRenderSpec = textRenderSpec,
-            )
-        }
-
-        BatteryIndicatorStyle.DIGITS -> {
-            DigitsBatteryContent(
-                modifier = containerModifier,
-                displayedPercent = displayedPercent,
-                animatedPercentState = animatedPercentState,
-                paletteColors = paletteColors,
-                fontColor = fontColor,
-                textStyle = if (isPreview) miniLargeDigitsStyle else largeDigitsStyle,
                 isCharging = !isPreview && isCharging,
                 indicatorAlpha = indicatorAlpha,
                 percentAlpha = percentAlpha,
@@ -449,6 +373,80 @@ internal fun BatteryStyledIndicator(
                 paletteColors = paletteColors,
                 fontColor = fontColor,
                 textStyle = if (isPreview) miniPercentStyle else compactPercentStyle,
+                isCharging = !isPreview && isCharging,
+                indicatorAlpha = indicatorAlpha,
+                percentAlpha = percentAlpha,
+                boltAlpha = boltAlpha,
+                staticVisuals = staticVisuals,
+                isPreview = isPreview,
+                tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
+            )
+        }
+
+        BatteryIndicatorStyle.LEVEL_DIGITS -> {
+            LevelDigitsBatteryContent(
+                modifier = containerModifier,
+                displayedPercent = displayedPercent,
+                animatedPercentState = animatedPercentState,
+                paletteColors = paletteColors,
+                textStyle = if (isPreview) miniLargeDigitsStyle else largeDigitsStyle,
+                isCharging = !isPreview && isCharging,
+                percentAlpha = percentAlpha,
+                boltAlpha = boltAlpha,
+                staticVisuals = staticVisuals,
+                isPreview = isPreview,
+                tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
+            )
+        }
+
+        BatteryIndicatorStyle.CUBE -> {
+            CubeBatteryContent(
+                modifier = containerModifier,
+                displayedPercent = displayedPercent,
+                animatedPercentState = animatedPercentState,
+                paletteColors = paletteColors,
+                fontColor = fontColor,
+                textStyle = if (isPreview) miniPercentStyle else standardPercentStyle,
+                isCharging = !isPreview && isCharging,
+                indicatorAlpha = indicatorAlpha,
+                percentAlpha = percentAlpha,
+                boltAlpha = boltAlpha,
+                staticVisuals = staticVisuals,
+                isPreview = isPreview,
+                tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
+            )
+        }
+
+        BatteryIndicatorStyle.MOON -> {
+            MoonBatteryContent(
+                modifier = containerModifier,
+                displayedPercent = displayedPercent,
+                animatedPercentState = animatedPercentState,
+                paletteColors = paletteColors,
+                fontColor = fontColor,
+                textStyle = if (isPreview) miniPercentStyle else standardPercentStyle,
+                isCharging = !isPreview && isCharging,
+                indicatorAlpha = indicatorAlpha,
+                percentAlpha = percentAlpha,
+                boltAlpha = boltAlpha,
+                staticVisuals = staticVisuals,
+                isPreview = isPreview,
+                tagPrefix = tagPrefix,
+                textRenderSpec = textRenderSpec,
+            )
+        }
+
+        BatteryIndicatorStyle.VORTEX -> {
+            VortexBatteryContent(
+                modifier = containerModifier,
+                displayedPercent = displayedPercent,
+                animatedPercentState = animatedPercentState,
+                paletteColors = paletteColors,
+                fontColor = fontColor,
+                textStyle = if (isPreview) miniPercentStyle else standardPercentStyle,
                 isCharging = !isPreview && isCharging,
                 indicatorAlpha = indicatorAlpha,
                 percentAlpha = percentAlpha,
@@ -751,261 +749,6 @@ private fun LiquidLevelBatteryContent(
     }
 }
 
-@Composable
-private fun Arc270BatteryContent(
-    modifier: Modifier,
-    displayedPercent: Int,
-    animatedPercentState: State<Float>,
-    paletteColors: IndicatorPaletteColors,
-    fontColor: Color,
-    textStyle: TextStyle,
-    isCharging: Boolean,
-    indicatorAlpha: Animatable<Float, *>,
-    percentAlpha: Animatable<Float, *>,
-    boltAlpha: Animatable<Float, *>,
-    staticVisuals: Boolean,
-    isPreview: Boolean,
-    tagPrefix: String,
-    textRenderSpec: LauncherTextRenderSpec,
-) {
-    Box(
-        modifier = modifier.drawWithCache {
-            val strokePx = if (isPreview) size.minDimension * 0.085f else 6.dp.toPx()
-            val haloPx = strokePx * 1.85f
-            val inset = haloPx * 0.5f
-            val arcSize = Size(
-                (size.width - haloPx).coerceAtLeast(1f),
-                (size.height - haloPx).coerceAtLeast(1f),
-            )
-            val topLeft = Offset(inset, inset)
-            val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-            onDrawBehind {
-                drawArc(
-                    color = DimTrack,
-                    startAngle = 135f,
-                    sweepAngle = 270f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = stroke,
-                )
-            }
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
-                .drawWithCache {
-                    val strokePx = if (isPreview) size.minDimension * 0.085f else 6.dp.toPx()
-                    val haloPx = strokePx * 1.85f
-                    val inset = haloPx * 0.5f
-                    val arcSize = Size(
-                        (size.width - haloPx).coerceAtLeast(1f),
-                        (size.height - haloPx).coerceAtLeast(1f),
-                    )
-                    val topLeft = Offset(inset, inset)
-                    val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-                    val haloStroke = Stroke(width = haloPx, cap = StrokeCap.Round)
-                    onDrawBehind {
-                        val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
-                        val sweep = 270f * (currentPercent / 100f)
-                        if (sweep > 0f) {
-                            val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                            drawArc(
-                                color = activeColor.copy(alpha = 0.18f),
-                                startAngle = 135f,
-                                sweepAngle = sweep,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = haloStroke,
-                            )
-                            drawArc(
-                                color = activeColor,
-                                startAngle = 135f,
-                                sweepAngle = sweep,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = stroke,
-                            )
-                        }
-                    }
-                },
-        )
-        BatteryPercentLabel(
-            displayedPercent = displayedPercent,
-            textStyle = textStyle,
-            fontColor = fontColor,
-            isCharging = isCharging,
-            percentAlpha = percentAlpha,
-            boltAlpha = boltAlpha,
-            staticVisuals = staticVisuals,
-            isPreview = isPreview,
-            tagPrefix = tagPrefix,
-            textRenderSpec = textRenderSpec,
-        )
-    }
-}
-
-@Composable
-private fun SemicircleBatteryContent(
-    modifier: Modifier,
-    displayedPercent: Int,
-    animatedPercentState: State<Float>,
-    paletteColors: IndicatorPaletteColors,
-    fontColor: Color,
-    textStyle: TextStyle,
-    isCharging: Boolean,
-    indicatorAlpha: Animatable<Float, *>,
-    percentAlpha: Animatable<Float, *>,
-    boltAlpha: Animatable<Float, *>,
-    staticVisuals: Boolean,
-    isPreview: Boolean,
-    tagPrefix: String,
-    textRenderSpec: LauncherTextRenderSpec,
-) {
-    Box(
-        modifier = modifier.drawWithCache {
-            val minDim = size.minDimension
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.62f
-            val arcR = minDim * 0.35f
-            val arcStrokePx = if (isPreview) minDim * 0.085f else 6.5.dp.toPx()
-            val arcTopLeft = Offset(cx - arcR, cy - arcR)
-            val arcSize = Size(arcR * 2f, arcR * 2f)
-            val trackStroke = Stroke(width = arcStrokePx, cap = StrokeCap.Round)
-
-            val tickCount = 11
-            val tickInnerR = arcR + arcStrokePx * 0.72f
-            val tickMinorOuterR = tickInnerR + minDim * 0.045f
-            val tickMajorOuterR = tickInnerR + minDim * 0.075f
-            val tickStarts = Array(tickCount) { Offset.Zero }
-            val tickEnds = Array(tickCount) { Offset.Zero }
-            val tickWidthPx = (minDim * 0.018f).coerceAtLeast(1f)
-            for (i in 0 until tickCount) {
-                val angleRad = (180.0 + i * 18.0) * (PI / 180.0)
-                val cosA = cos(angleRad).toFloat()
-                val sinA = sin(angleRad).toFloat()
-                val outerR = if (i % 5 == 0) tickMajorOuterR else tickMinorOuterR
-                tickStarts[i] = Offset(cx + cosA * tickInnerR, cy + sinA * tickInnerR)
-                tickEnds[i] = Offset(cx + cosA * outerR, cy + sinA * outerR)
-            }
-            val dimTickColor = SoftWhite.copy(alpha = 0.25f)
-
-            onDrawBehind {
-                drawArc(
-                    color = DimTrack,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = arcTopLeft,
-                    size = arcSize,
-                    style = trackStroke,
-                )
-                for (i in 0 until tickCount) {
-                    drawLine(
-                        color = dimTickColor,
-                        start = tickStarts[i],
-                        end = tickEnds[i],
-                        strokeWidth = tickWidthPx,
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
-        },
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
-                .drawWithCache {
-                    val minDim = size.minDimension
-                    val cx = size.width * 0.5f
-                    val cy = size.height * 0.62f
-                    val arcR = minDim * 0.35f
-                    val arcStrokePx = if (isPreview) minDim * 0.085f else 6.5.dp.toPx()
-                    val haloStrokePx = arcStrokePx * 1.85f
-                    val arcTopLeft = Offset(cx - arcR, cy - arcR)
-                    val arcSize = Size(arcR * 2f, arcR * 2f)
-                    val activeStroke = Stroke(width = arcStrokePx, cap = StrokeCap.Round)
-                    val haloStroke = Stroke(width = haloStrokePx, cap = StrokeCap.Round)
-
-                    val tickCount = 11
-                    val tickInnerR = arcR + arcStrokePx * 0.72f
-                    val tickMinorOuterR = tickInnerR + minDim * 0.045f
-                    val tickMajorOuterR = tickInnerR + minDim * 0.075f
-                    val tickStarts = Array(tickCount) { Offset.Zero }
-                    val tickEnds = Array(tickCount) { Offset.Zero }
-                    val tickWidthPx = (minDim * 0.02f).coerceAtLeast(1.2f)
-                    for (i in 0 until tickCount) {
-                        val angleRad = (180.0 + i * 18.0) * (PI / 180.0)
-                        val cosA = cos(angleRad).toFloat()
-                        val sinA = sin(angleRad).toFloat()
-                        val outerR = if (i % 5 == 0) tickMajorOuterR else tickMinorOuterR
-                        tickStarts[i] = Offset(cx + cosA * tickInnerR, cy + sinA * tickInnerR)
-                        tickEnds[i] = Offset(cx + cosA * outerR, cy + sinA * outerR)
-                    }
-
-                    onDrawBehind {
-                        val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
-                        val sweep = 180f * (currentPercent / 100f)
-                        if (sweep > 0f) {
-                            val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                            drawArc(
-                                color = activeColor.copy(alpha = 0.18f),
-                                startAngle = 180f,
-                                sweepAngle = sweep,
-                                useCenter = false,
-                                topLeft = arcTopLeft,
-                                size = arcSize,
-                                style = haloStroke,
-                            )
-                            drawArc(
-                                color = activeColor,
-                                startAngle = 180f,
-                                sweepAngle = sweep,
-                                useCenter = false,
-                                topLeft = arcTopLeft,
-                                size = arcSize,
-                                style = activeStroke,
-                            )
-                            val litTicks = litStepCount(currentPercent, tickCount)
-                            for (i in 0 until litTicks) {
-                                drawLine(
-                                    color = activeColor.copy(alpha = 0.90f),
-                                    start = tickStarts[i],
-                                    end = tickEnds[i],
-                                    strokeWidth = tickWidthPx,
-                                    cap = StrokeCap.Round,
-                                )
-                            }
-                        }
-                    }
-                },
-        )
-        Box(modifier = Modifier.padding(bottom = if (isPreview) 6.dp else 14.dp)) {
-            BatteryPercentLabel(
-                displayedPercent = displayedPercent,
-                textStyle = textStyle,
-                fontColor = fontColor,
-                isCharging = isCharging,
-                percentAlpha = percentAlpha,
-                boltAlpha = boltAlpha,
-                staticVisuals = staticVisuals,
-                isPreview = isPreview,
-                tagPrefix = tagPrefix,
-                textRenderSpec = textRenderSpec,
-                inlineBolt = true,
-                maxWidthDp = 68.dp,
-                boltSizeDp = 14.dp,
-            )
-        }
-    }
-}
 
 @Composable
 private fun HorizontalBarBatteryContent(
@@ -1320,128 +1063,6 @@ private fun VerticalBarBatteryContent(
     }
 }
 
-@Composable
-private fun BatteryIconBatteryContent(
-    modifier: Modifier,
-    displayedPercent: Int,
-    animatedPercentState: State<Float>,
-    paletteColors: IndicatorPaletteColors,
-    fontColor: Color,
-    textStyle: TextStyle,
-    isCharging: Boolean,
-    indicatorAlpha: Animatable<Float, *>,
-    percentAlpha: Animatable<Float, *>,
-    boltAlpha: Animatable<Float, *>,
-    staticVisuals: Boolean,
-    isPreview: Boolean,
-    tagPrefix: String,
-    textRenderSpec: LauncherTextRenderSpec,
-) {
-    Row(
-        modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(if (isPreview) 16.dp else 30.dp)
-                .height(if (isPreview) 36.dp else 68.dp)
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val strokePx = if (isPreview) 1.5.dp.toPx() else 2.dp.toPx()
-                    val stroke = Stroke(width = strokePx)
-                    val outlineColor = SoftWhite.copy(alpha = 0.72f)
-                    val capW = w * 0.44f
-                    val capH = (h * 0.085f).coerceAtLeast(2.dp.toPx())
-                    val capTopLeft = Offset((w - capW) * 0.5f, 0f)
-                    val capSize = Size(capW, capH)
-                    val capCorner = CornerRadius(capH * 0.45f, capH * 0.45f)
-
-                    val bodyTop = capH + strokePx * 0.5f
-                    val bodyLeft = strokePx * 0.5f
-                    val bodyW = (w - strokePx).coerceAtLeast(1f)
-                    val bodyH = (h - bodyTop - strokePx * 0.5f).coerceAtLeast(1f)
-                    val bodyTopLeft = Offset(bodyLeft, bodyTop)
-                    val bodySize = Size(bodyW, bodyH)
-                    val bodyCorner = CornerRadius(w * 0.18f, w * 0.18f)
-
-                    onDrawBehind {
-                        drawRoundRect(
-                            color = outlineColor,
-                            topLeft = capTopLeft,
-                            size = capSize,
-                            cornerRadius = capCorner,
-                        )
-                        drawRoundRect(
-                            color = DimTrack,
-                            topLeft = bodyTopLeft,
-                            size = bodySize,
-                            cornerRadius = bodyCorner,
-                        )
-                        drawRoundRect(
-                            color = outlineColor,
-                            topLeft = bodyTopLeft,
-                            size = bodySize,
-                            cornerRadius = bodyCorner,
-                            style = stroke,
-                        )
-                    }
-                },
-        ) {
-            Spacer(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
-                    .drawWithCache {
-                        val w = size.width
-                        val h = size.height
-                        val strokePx = if (isPreview) 1.5.dp.toPx() else 2.dp.toPx()
-                        val capH = (h * 0.085f).coerceAtLeast(2.dp.toPx())
-                        val pad = strokePx + (w * 0.08f).coerceAtLeast(1.dp.toPx())
-                        val innerLeft = pad
-                        val innerTop = capH + pad
-                        val innerRight = (w - pad).coerceAtLeast(innerLeft + 1f)
-                        val innerBottom = (h - pad).coerceAtLeast(innerTop + 1f)
-                        val innerW = innerRight - innerLeft
-                        val innerH = innerBottom - innerTop
-                        val fillCornerPx = w * 0.10f
-                        onDrawBehind {
-                            val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
-                            val fraction = currentPercent / 100f
-                            if (fraction > 0f && innerH > 0f) {
-                                val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                                val fillH = (innerH * fraction).coerceAtLeast(minOf(innerW * 0.35f, innerH))
-                                val fillTop = (innerBottom - fillH).coerceAtLeast(innerTop)
-                                val radiusPx = minOf(fillCornerPx, fillH * 0.5f)
-                                drawRoundRect(
-                                    color = activeColor,
-                                    topLeft = Offset(innerLeft, fillTop),
-                                    size = Size(innerW, innerBottom - fillTop),
-                                    cornerRadius = CornerRadius(radiusPx, radiusPx),
-                                )
-                            }
-                        }
-                    },
-            )
-        }
-        Spacer(modifier = Modifier.width(if (isPreview) 3.dp else 6.dp))
-        BatteryPercentLabel(
-            displayedPercent = displayedPercent,
-            textStyle = textStyle,
-            fontColor = fontColor,
-            isCharging = isCharging,
-            percentAlpha = percentAlpha,
-            boltAlpha = boltAlpha,
-            staticVisuals = staticVisuals,
-            isPreview = isPreview,
-            tagPrefix = tagPrefix,
-            textRenderSpec = textRenderSpec,
-            maxWidthDp = 58.dp,
-            boltSizeDp = 15.dp,
-        )
-    }
-}
 
 @Composable
 private fun Dots10BatteryContent(
@@ -1539,7 +1160,45 @@ private fun Dots10BatteryContent(
 }
 
 @Composable
-private fun DigitsBatteryContent(
+private fun LevelDigitsBatteryContent(
+    modifier: Modifier,
+    displayedPercent: Int,
+    animatedPercentState: State<Float>,
+    paletteColors: IndicatorPaletteColors,
+    textStyle: TextStyle,
+    isCharging: Boolean,
+    percentAlpha: Animatable<Float, *>,
+    boltAlpha: Animatable<Float, *>,
+    staticVisuals: Boolean,
+    isPreview: Boolean,
+    tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
+) {
+    val digitsColor = indicatorColorForPercent(animatedPercentState.value, paletteColors)
+    Box(
+        modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BatteryPercentLabel(
+            displayedPercent = displayedPercent,
+            textStyle = textStyle,
+            fontColor = digitsColor,
+            isCharging = isCharging,
+            percentAlpha = percentAlpha,
+            boltAlpha = boltAlpha,
+            staticVisuals = staticVisuals,
+            isPreview = isPreview,
+            tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
+            inlineBolt = true,
+            maxWidthDp = 88.dp,
+            boltSizeDp = 16.dp,
+        )
+    }
+}
+
+@Composable
+private fun CubeBatteryContent(
     modifier: Modifier,
     displayedPercent: Int,
     animatedPercentState: State<Float>,
@@ -1556,7 +1215,7 @@ private fun DigitsBatteryContent(
     textRenderSpec: LauncherTextRenderSpec,
 ) {
     Column(
-        modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 4.dp),
+        modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -1572,18 +1231,112 @@ private fun DigitsBatteryContent(
             tagPrefix = tagPrefix,
             textRenderSpec = textRenderSpec,
             inlineBolt = true,
-            maxWidthDp = 88.dp,
-            boltSizeDp = 16.dp,
+            maxWidthDp = 82.dp,
+            boltSizeDp = 15.dp,
         )
-        Spacer(modifier = Modifier.height(if (isPreview) 4.dp else 8.dp))
-        HorizontalPillBarCanvas(
-            animatedPercentState = animatedPercentState,
+        Spacer(modifier = Modifier.height(if (isPreview) 3.dp else 6.dp))
+        SignalCubeCanvas(
+            percentState = animatedPercentState,
             paletteColors = paletteColors,
-            indicatorAlpha = indicatorAlpha,
-            staticVisuals = staticVisuals,
             modifier = Modifier
-                .fillMaxWidth(0.90f)
-                .height(if (isPreview) 5.dp else 8.dp),
+                .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
+                .size(if (isPreview) 22.dp else 42.dp),
+        )
+    }
+}
+
+@Composable
+private fun MoonBatteryContent(
+    modifier: Modifier,
+    displayedPercent: Int,
+    animatedPercentState: State<Float>,
+    paletteColors: IndicatorPaletteColors,
+    fontColor: Color,
+    textStyle: TextStyle,
+    isCharging: Boolean,
+    indicatorAlpha: Animatable<Float, *>,
+    percentAlpha: Animatable<Float, *>,
+    boltAlpha: Animatable<Float, *>,
+    staticVisuals: Boolean,
+    isPreview: Boolean,
+    tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        BatteryPercentLabel(
+            displayedPercent = displayedPercent,
+            textStyle = textStyle,
+            fontColor = fontColor,
+            isCharging = isCharging,
+            percentAlpha = percentAlpha,
+            boltAlpha = boltAlpha,
+            staticVisuals = staticVisuals,
+            isPreview = isPreview,
+            tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
+            inlineBolt = true,
+            maxWidthDp = 82.dp,
+            boltSizeDp = 15.dp,
+        )
+        Spacer(modifier = Modifier.height(if (isPreview) 3.dp else 6.dp))
+        SignalMoonCanvas(
+            percentState = animatedPercentState,
+            paletteColors = paletteColors,
+            modifier = Modifier
+                .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
+                .size(if (isPreview) 22.dp else 42.dp),
+        )
+    }
+}
+
+@Composable
+private fun VortexBatteryContent(
+    modifier: Modifier,
+    displayedPercent: Int,
+    animatedPercentState: State<Float>,
+    paletteColors: IndicatorPaletteColors,
+    fontColor: Color,
+    textStyle: TextStyle,
+    isCharging: Boolean,
+    indicatorAlpha: Animatable<Float, *>,
+    percentAlpha: Animatable<Float, *>,
+    boltAlpha: Animatable<Float, *>,
+    staticVisuals: Boolean,
+    isPreview: Boolean,
+    tagPrefix: String,
+    textRenderSpec: LauncherTextRenderSpec,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        BatteryPercentLabel(
+            displayedPercent = displayedPercent,
+            textStyle = textStyle,
+            fontColor = fontColor,
+            isCharging = isCharging,
+            percentAlpha = percentAlpha,
+            boltAlpha = boltAlpha,
+            staticVisuals = staticVisuals,
+            isPreview = isPreview,
+            tagPrefix = tagPrefix,
+            textRenderSpec = textRenderSpec,
+            inlineBolt = true,
+            maxWidthDp = 82.dp,
+            boltSizeDp = 15.dp,
+        )
+        Spacer(modifier = Modifier.height(if (isPreview) 3.dp else 6.dp))
+        SignalVortexCanvas(
+            percentState = animatedPercentState,
+            paletteColors = paletteColors,
+            modifier = Modifier
+                .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
+                .size(if (isPreview) 22.dp else 42.dp),
         )
     }
 }
@@ -1775,7 +1528,7 @@ private fun Honeycomb12BatteryContent(
     }
 }
 
-private fun buildHoneycomb12Paths(width: Float, height: Float): Array<Path> {
+internal fun buildHoneycomb12Paths(width: Float, height: Float): Array<Path> {
     val minDim = minOf(width, height)
     val cx = width * 0.5f
     val cy = height * 0.5f

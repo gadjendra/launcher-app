@@ -122,9 +122,12 @@ internal fun IndicatorColorsDialog(
 ) {
     var editingSlot by remember { mutableIntStateOf(0) } // 0 = high, 1 = medium, 2 = low
     val activeColors = settings.activeColors
-    val effectivePreviewPercent = (previewPercentOverride ?: realBatteryPercent).coerceIn(0, 100)
-    val effectiveWifiPreviewPercent = (wifiPreviewPercentOverride ?: realWifiPercent).coerceIn(0, 100)
-    val effectiveMobilePreviewPercent = (mobilePreviewPercentOverride ?: realMobilePercent).coerceIn(0, 100)
+    val initialBatteryPreview = remember { realBatteryPercent.coerceIn(0, 100) }
+    val initialWifiPreview = remember { realWifiPercent.coerceIn(0, 100) }
+    val initialMobilePreview = remember { realMobilePercent.coerceIn(0, 100) }
+    val effectivePreviewPercent = (previewPercentOverride ?: initialBatteryPreview).coerceIn(0, 100)
+    val effectiveWifiPreviewPercent = (wifiPreviewPercentOverride ?: initialWifiPreview).coerceIn(0, 100)
+    val effectiveMobilePreviewPercent = (mobilePreviewPercentOverride ?: initialMobilePreview).coerceIn(0, 100)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -435,16 +438,16 @@ private fun BatteryStyleGridTile(
 private fun batteryStyleTitle(style: BatteryIndicatorStyle): String = when (style) {
     BatteryIndicatorStyle.RING -> stringResource(R.string.battery_style_ring)
     BatteryIndicatorStyle.LIQUID_LEVEL -> stringResource(R.string.battery_style_liquid_level)
-    BatteryIndicatorStyle.ARC_270 -> stringResource(R.string.battery_style_arc_270)
-    BatteryIndicatorStyle.SEMICIRCLE -> stringResource(R.string.battery_style_semicircle)
     BatteryIndicatorStyle.HORIZONTAL_BAR -> stringResource(R.string.battery_style_horizontal_bar)
     BatteryIndicatorStyle.SEGMENTS_10 -> stringResource(R.string.battery_style_segments_10)
     BatteryIndicatorStyle.VERTICAL_BAR -> stringResource(R.string.battery_style_vertical_bar)
-    BatteryIndicatorStyle.BATTERY_ICON -> stringResource(R.string.battery_style_battery_icon)
     BatteryIndicatorStyle.DOTS_10 -> stringResource(R.string.battery_style_dots_10)
-    BatteryIndicatorStyle.DIGITS -> stringResource(R.string.battery_style_digits)
     BatteryIndicatorStyle.RAYS_20 -> stringResource(R.string.battery_style_rays_20)
     BatteryIndicatorStyle.HONEYCOMB_12 -> stringResource(R.string.battery_style_honeycomb_12)
+    BatteryIndicatorStyle.LEVEL_DIGITS -> stringResource(R.string.battery_style_digits)
+    BatteryIndicatorStyle.CUBE -> stringResource(R.string.battery_style_cube)
+    BatteryIndicatorStyle.MOON -> stringResource(R.string.battery_style_moon)
+    BatteryIndicatorStyle.VORTEX -> stringResource(R.string.battery_style_vortex)
 }
 
 @Composable
@@ -666,9 +669,7 @@ private fun SignalStyleGridTile(
 @Composable
 private fun signalStyleTitle(style: SignalIndicatorStyle): String = when (style) {
     SignalIndicatorStyle.CLASSIC -> stringResource(R.string.signal_style_classic)
-    SignalIndicatorStyle.BAR -> stringResource(R.string.signal_style_bar)
     SignalIndicatorStyle.SEGMENTS_4 -> stringResource(R.string.signal_style_segments_4)
-    SignalIndicatorStyle.SEGMENTS_5 -> stringResource(R.string.signal_style_segments_5)
     SignalIndicatorStyle.STEPS -> stringResource(R.string.signal_style_steps)
     SignalIndicatorStyle.DOTS_5 -> stringResource(R.string.signal_style_dots_5)
     SignalIndicatorStyle.VERTICAL_BAR -> stringResource(R.string.signal_style_vertical_bar)
@@ -677,6 +678,8 @@ private fun signalStyleTitle(style: SignalIndicatorStyle): String = when (style)
     SignalIndicatorStyle.DIGITS -> stringResource(R.string.signal_style_digits)
     SignalIndicatorStyle.CUBE -> stringResource(R.string.signal_style_cube)
     SignalIndicatorStyle.MOON -> stringResource(R.string.signal_style_moon)
+    SignalIndicatorStyle.VORTEX -> stringResource(R.string.signal_style_vortex)
+    SignalIndicatorStyle.HONEYCOMB -> stringResource(R.string.signal_style_honeycomb)
 }
 
 @Composable
