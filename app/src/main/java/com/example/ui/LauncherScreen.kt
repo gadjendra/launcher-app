@@ -2305,7 +2305,7 @@ private fun CellularStatusPart(
             )
         }
     }
-    val networkDisplay = cellular.networkType.ifEmpty { "—" }
+    val networkDisplay = if (isSignalLost) "" else cellular.networkType
     val baseTitle = MaterialTheme.typography.titleMedium
     val networkStyle = remember(baseTitle, fontOption) {
         baseTitle.copy(
@@ -2323,63 +2323,36 @@ private fun CellularStatusPart(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val displayedPercent = kotlin.math.round(targetPercent).toInt().coerceIn(0, 100)
-            if (mobileSignalStyle.isHorizontal) {
-                CellularSignalIconGlyph(
-                    percentState = signalAnim.asState(),
-                    paletteColors = paletteColors,
-                    modifier = Modifier.testTag("${tagPrefix}cellular_leading_icon"),
-                )
-                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
-                CellularStyledSignalIndicator(
-                    style = mobileSignalStyle,
-                    signalPercentState = signalAnim.asState(),
-                    paletteColors = paletteColors,
-                    barWidth = barWidth,
-                    displayedPercent = displayedPercent,
-                    isSignalLost = isSignalLost,
-                    textRenderSpec = textRenderSpec,
-                    modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
-                )
-                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
-                AutoFitEndEllipsisText(
-                    text = networkDisplay,
-                    baseStyle = networkStyle,
-                    color = fontColor,
-                    textRenderSpec = textRenderSpec,
-                    minScale = 0.70f,
-                    contentAlignment = Alignment.CenterStart,
-                    textMeasurer = textMeasurer,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    textModifier = Modifier.testTag("${tagPrefix}network_type_text"),
-                )
-            } else {
-                CellularStyledSignalIndicator(
-                    style = mobileSignalStyle,
-                    signalPercentState = signalAnim.asState(),
-                    paletteColors = paletteColors,
-                    barWidth = barWidth,
-                    displayedPercent = displayedPercent,
-                    isSignalLost = isSignalLost,
-                    textRenderSpec = textRenderSpec,
-                    modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
-                )
-                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
-                AutoFitEndEllipsisText(
-                    text = networkDisplay,
-                    baseStyle = networkStyle,
-                    color = fontColor,
-                    textRenderSpec = textRenderSpec,
-                    minScale = 0.70f,
-                    contentAlignment = Alignment.CenterStart,
-                    textMeasurer = textMeasurer,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .fillMaxHeight(),
-                    textModifier = Modifier.testTag("${tagPrefix}network_type_text"),
-                )
-            }
+            CellularSignalIconGlyph(
+                percentState = signalAnim.asState(),
+                paletteColors = paletteColors,
+                modifier = Modifier.testTag("${tagPrefix}cellular_leading_icon"),
+            )
+            Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+            CellularStyledSignalIndicator(
+                style = mobileSignalStyle,
+                signalPercentState = signalAnim.asState(),
+                paletteColors = paletteColors,
+                barWidth = barWidth,
+                displayedPercent = displayedPercent,
+                isSignalLost = isSignalLost,
+                textRenderSpec = textRenderSpec,
+                modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
+            )
+            Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+            AutoFitEndEllipsisText(
+                text = networkDisplay,
+                baseStyle = networkStyle,
+                color = fontColor,
+                textRenderSpec = textRenderSpec,
+                minScale = 0.70f,
+                contentAlignment = Alignment.CenterStart,
+                textMeasurer = textMeasurer,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                textModifier = Modifier.testTag("${tagPrefix}network_type_text"),
+            )
         }
     }
 }

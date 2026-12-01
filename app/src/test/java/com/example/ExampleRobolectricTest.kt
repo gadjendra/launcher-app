@@ -3142,7 +3142,8 @@ class ExampleRobolectricTest {
             assertEquals("Wi-Fi percent left must align for ${wifiStyle.id}", classicWifiPercent.left, wifiPercent.left, 1.5f)
         }
 
-        // Compact mobile styles (STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON, VORTEX, HONEYCOMB) keep compact size and start in left icon column without moving neighbors
+        // Compact mobile styles (STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON, VORTEX, HONEYCOMB) keep leading icon + 8dp gap + compact indicator + 8dp gap + network type without moving neighbors
+        val eightDpPx = with(composeRule.density) { 8.dp.toPx() }
         listOf(
             com.example.data.SignalIndicatorStyle.STEPS,
             com.example.data.SignalIndicatorStyle.VERTICAL_BAR,
@@ -3155,12 +3156,14 @@ class ExampleRobolectricTest {
         ).forEach { compactStyle ->
             viewModel.onSelectMobileSignalStyle(compactStyle)
             composeRule.waitForIdle()
-            assertEquals(0, composeRule.onAllNodesWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNodes().size)
+            val leadingIconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val cellularBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            assertEquals("Compact mobile indicator starts in left icon column", classicWifiIcon.left, cellularBounds.left, 1.5f)
-            assertTrue("Compact mobile indicator keeps compact width", cellularBounds.width < classicWifiBar.width * 0.5f)
-            assertTrue("Network type label sits right of compact indicator", networkBounds.left > cellularBounds.right)
+            assertEquals("Leading mobile icon aligns with Wi-Fi icon left for ${compactStyle.id}", classicWifiIcon.left, leadingIconBounds.left, 1.5f)
+            assertEquals("8dp gap after mobile leading icon for ${compactStyle.id}", eightDpPx, cellularBounds.left - leadingIconBounds.right, 2.0f)
+            assertEquals("Compact mobile indicator starts at Wi-Fi bar left for ${compactStyle.id}", classicWifiBar.left, cellularBounds.left, 1.5f)
+            assertTrue("Compact mobile indicator keeps compact width for ${compactStyle.id}", cellularBounds.width < classicWifiBar.width * 0.5f)
+            assertEquals("8dp gap before network type text for ${compactStyle.id}", eightDpPx, networkBounds.left - cellularBounds.right, 2.5f)
             assertEquals(initialClockTop, composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot.top, 1.5f)
             assertEquals(initialOperatorTop, composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.top, 1.5f)
             assertEquals(initialRingLeft, composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot.left, 1.5f)
@@ -3291,11 +3294,13 @@ class ExampleRobolectricTest {
             wifiDigitsLayout15.first().layoutInput.style.color,
         )
 
-        // Mobile DIGITS: starts at left edge, 8dp gap to network type, maps bars 0..4 to 0/25/50/75/100%, dim color at 0%
-        assertEquals(0, composeRule.onAllNodesWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Mobile DIGITS: keeps leading icon at left edge, 8dp gap, DIGITS at bar X, 8dp gap to network type, maps bars 0..4 to 0/25/50/75/100%, dim color at 0%
+        val mobileDigitsIconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val mobileDigitsBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertEquals(baselineWifiIconBounds.left, mobileDigitsBounds.left, 1.5f)
+        assertEquals(baselineWifiIconBounds.left, mobileDigitsIconBounds.left, 1.5f)
+        assertEquals(baselineWifiBarBounds.left, mobileDigitsBounds.left, 1.5f)
+        assertEquals(with(density) { 8.dp.toPx() }, mobileDigitsBounds.left - mobileDigitsIconBounds.right, 2.0f)
         assertEquals(with(density) { 8.dp.toPx() }, networkBounds.left - mobileDigitsBounds.right, 2.5f)
         composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).assertTextEquals("75%")
 
@@ -3314,16 +3319,19 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).assertTextEquals(expectedText)
         }
 
-        // No network -> 0% in dim inactive color
+        // No network -> 0% in dim inactive color, no dash in network type
         statusFlow.value = statusFlow.value.copy(cellularBars = 0, networkType = "")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).assertTextEquals("0%")
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
         val mobileLayout0 = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(mobileLayout0) }
         assertEquals(com.example.ui.theme.AshGray, mobileLayout0.first().layoutInput.style.color)
 
-        // Select Mobile CUBE and MOON via dialog, confirm compact 20dp square, 8dp gap, and preserved row heights
+        // Restore active network and select Mobile CUBE and MOON via dialog, confirm leading icon + 8dp gap + compact 20dp square + 8dp gap, and preserved row heights
+        statusFlow.value = statusFlow.value.copy(cellularBars = 3, networkType = "5G")
+        composeRule.waitForIdle()
         listOf(
             "mobile_style_cube" to com.example.data.SignalIndicatorStyle.CUBE,
             "mobile_style_moon" to com.example.data.SignalIndicatorStyle.MOON,
@@ -3336,10 +3344,12 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
             composeRule.waitForIdle()
 
-            assertEquals(0, composeRule.onAllNodesWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNodes().size)
+            val iconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val bounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val netBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            assertEquals(baselineWifiIconBounds.left, bounds.left, 1.5f)
+            assertEquals(baselineWifiIconBounds.left, iconBounds.left, 1.5f)
+            assertEquals(baselineWifiBarBounds.left, bounds.left, 1.5f)
+            assertEquals(with(density) { 8.dp.toPx() }, bounds.left - iconBounds.right, 2.0f)
             assertEquals(with(density) { 20.dp.toPx() }, bounds.width, 1.5f)
             assertEquals(with(density) { 20.dp.toPx() }, bounds.height, 1.5f)
             assertEquals(with(density) { 8.dp.toPx() }, netBounds.left - bounds.right, 2.5f)
@@ -3597,6 +3607,115 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `home mobile row renders fixed leading white icon for compact styles without level tinting`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        viewModel.onSelectIndicatorPreset(com.example.data.IndicatorPalettePreset.NEON)
+        viewModel.onSelectMobileSignalStyle(com.example.data.SignalIndicatorStyle.HONEYCOMB)
+
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                cellularBars = 2,
+                networkType = "LTE",
+                wifiPercent = 80,
+                isWifiConnected = true,
+            ),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = composeRule.density
+        val eightDpPx = with(density) { 8.dp.toPx() }
+        val sixteenDpPx = with(density) { 16.dp.toPx() }
+        val wifiIconBounds = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val wifiBarBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val cellularIconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val honeycombBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        assertEquals(wifiIconBounds.left, cellularIconBounds.left, 1.5f)
+        assertEquals(sixteenDpPx, cellularIconBounds.width, 1.5f)
+        assertEquals(sixteenDpPx, cellularIconBounds.height, 1.5f)
+        assertEquals(eightDpPx, honeycombBounds.left - cellularIconBounds.right, 2.0f)
+        assertEquals(wifiBarBounds.left, honeycombBounds.left, 1.5f)
+        assertEquals(eightDpPx, networkBounds.left - honeycombBounds.right, 2.5f)
+        val networkLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(networkLayout) }
+        val layout = networkLayout.first()
+        assertTrue(
+            "Network type must have >= 44dp available width and render on a single line (width=${networkBounds.width}, maxW=${layout.layoutInput.constraints.maxWidth}, lines=${layout.lineCount})",
+            networkBounds.width > 0f &&
+                layout.lineCount == 1 &&
+                layout.layoutInput.constraints.maxWidth >= with(density) { 44.dp.roundToPx() },
+        )
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("LTE")
+
+        // Signal levels 1..4 (25..100%) and palette switches never tint the leading icon; only 0% switches to inactive gray
+        listOf(1, 2, 3, 4).forEach { bars ->
+            statusFlow.value = statusFlow.value.copy(cellularBars = bars)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(PureWhite, com.example.ui.cellularLeadingIconColor(bars * 25f, com.example.ui.theme.AshGray))
+        }
+        val wifiTopBeforeZero = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        val cellIconTopBeforeZero = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+
+        statusFlow.value = statusFlow.value.copy(cellularBars = 0, networkType = "")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+        assertEquals(0, composeRule.onAllNodesWithText("—", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(
+            cellIconTopBeforeZero,
+            composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top,
+            1.0f,
+        )
+        assertEquals(
+            wifiTopBeforeZero,
+            composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top,
+            1.0f,
+        )
+        assertEquals(com.example.ui.theme.AshGray, com.example.ui.cellularLeadingIconColor(0f, com.example.ui.theme.AshGray))
+
+        // Even if cached networkType is non-empty while cellularBars == 0 (0%), show nothing; restoring bars restores networkType
+        statusFlow.value = statusFlow.value.copy(cellularBars = 0, networkType = "LTE")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+
+        statusFlow.value = statusFlow.value.copy(cellularBars = 3, networkType = "5G")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("5G")
     }
 
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
@@ -4140,7 +4259,7 @@ class ExampleRobolectricTest {
 
         // Dispatch realistic status bar (24dp = 48px) and navigation bar (48dp = 96px) WindowInsets
         val liveStatus = sampleStatus().copy(
-            networkType = "", // Empty network type must show "—" rather than "LTE"
+            networkType = "", // Empty network type must show "" rather than "—" or "LTE"
             batteryPercent = 73,
             isBatteryCharging = true,
             wifiPercent = 64,
@@ -4196,7 +4315,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wallpaper_crop_frame").assertIsDisplayed()
         composeRule.onNodeWithTag("wallpaper_crop_scrim", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("crop_template_battery_charging_bolt", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("crop_template_network_type_text", useUnmergedTree = true).assertTextEquals("—")
+        composeRule.onNodeWithTag("crop_template_network_type_text", useUnmergedTree = true).assertTextEquals("")
         composeRule.onNodeWithTag("crop_template_battery_percent_text", useUnmergedTree = true).assertTextEquals("73%")
         composeRule.onNodeWithTag("crop_template_wifi_percent_text", useUnmergedTree = true).assertTextEquals("64%")
 
