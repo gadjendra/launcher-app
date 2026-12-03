@@ -2438,18 +2438,6 @@ private fun CellularStatusPart(
     val hasNetwork = cellular.networkType.isNotEmpty() || cellular.bars > 0 || (cellular.percent ?: 0) > 0
     val showPercentLabel = mobileSignalStyle != SignalIndicatorStyle.DIGITS && (previewPercent != null || hasNetwork)
     val resolvedSmoothPercent = (previewPercent ?: cellular.percent ?: (cellular.bars.coerceIn(0, 4) * 25)).coerceIn(0, 100)
-    val smoothTargetPercent = resolvedSmoothPercent.toFloat()
-    val percentLabelAnim = remember { Animatable(smoothTargetPercent) }
-    LaunchedEffect(smoothTargetPercent, hasNetwork, previewPercent, disableAnimations) {
-        if (disableAnimations || (previewPercent == null && !hasNetwork)) {
-            percentLabelAnim.snapTo(smoothTargetPercent)
-        } else {
-            percentLabelAnim.animateTo(
-                targetValue = smoothTargetPercent,
-                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-            )
-        }
-    }
     val networkDisplay = cellular.networkType
     val baseTitle = MaterialTheme.typography.titleMedium
     val networkStyle = remember(baseTitle, fontOption) {
@@ -2486,11 +2474,10 @@ private fun CellularStatusPart(
             )
             if (showPercentLabel) {
                 Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
-                val percentColor = indicatorColorForPercent(percentLabelAnim.value, paletteColors)
                 LauncherStyledText(
                     text = "${resolvedSmoothPercent}%",
                     style = MaterialTheme.typography.labelMedium,
-                    color = percentColor,
+                    color = fontColor,
                     textRenderSpec = textRenderSpec,
                     maxLines = 1,
                     softWrap = false,

@@ -6833,7 +6833,7 @@ class ExampleRobolectricTest {
 
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
     @Test
-    fun `home mobile row renders smooth percentage with level color preview sync and DIGITS exception`() {
+    fun `home mobile row renders smooth percentage with constant Wi-Fi label color preview sync and DIGITS exception`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
         val fakeIndicatorRepo = FakeIndicatorColorRepository()
         val viewModel = LauncherViewModel(
@@ -6875,34 +6875,30 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // Smooth percentage renders exact dBm value ("42%") instead of 25-step ("50%"), styled like Wi-Fi DIGITS
+        // Smooth percentage renders exact dBm value ("42%") instead of 25-step ("50%"), matching Wi-Fi percentage label font size and constant text color
         composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("42%")
         composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("4G+")
 
         val wifiLabelLayout = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(wifiLabelLayout) }
+        val expectedConstantColor = wifiLabelLayout.first().layoutInput.style.color
         val cellPercentLayout = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(cellPercentLayout) }
         assertEquals(wifiLabelLayout.first().layoutInput.style.fontSize, cellPercentLayout.first().layoutInput.style.fontSize)
-        assertEquals(
-            com.example.data.indicatorColorForPercent(42f, com.example.data.IndicatorPalettePreset.CLASSIC.colors),
-            cellPercentLayout.first().layoutInput.style.color,
-        )
+        assertEquals(expectedConstantColor, cellPercentLayout.first().layoutInput.style.color)
+        assertEquals(PureWhite, cellPercentLayout.first().layoutInput.style.color)
 
-        // Palette change recolors the mobile percentage label using indicatorColorForPercent
+        // Palette change does NOT recolor the mobile percentage label (matches Wi-Fi percentage label)
         viewModel.onSelectIndicatorPreset(com.example.data.IndicatorPalettePreset.NEON)
         composeRule.waitForIdle()
         val neonLayout = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(neonLayout) }
-        assertEquals(
-            com.example.data.indicatorColorForPercent(42f, com.example.data.IndicatorPalettePreset.NEON.colors),
-            neonLayout.first().layoutInput.style.color,
-        )
+        assertEquals(expectedConstantColor, neonLayout.first().layoutInput.style.color)
 
-        // Moving preview slider updates home mobile percentage live and initializes slider to smooth 42%
+        // Moving preview slider updates home mobile percentage value live while keeping Wi-Fi label color
         composeRule.onNodeWithTag("cellular_status_row").performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("42%")
@@ -6910,11 +6906,15 @@ class ExampleRobolectricTest {
             .performSemanticsAction(SemanticsActions.SetProgress) { it(63f) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("63%")
+        val previewLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(previewLayout) }
+        assertEquals(expectedConstantColor, previewLayout.first().layoutInput.style.color)
         composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("42%")
 
-        // DIGITS style keeps single percentage indicator and does NOT render cellular_percent_text
+        // DIGITS style keeps single percentage indicator (still level-colored) and does NOT render cellular_percent_text
         viewModel.onSelectMobileSignalStyle(com.example.data.SignalIndicatorStyle.DIGITS)
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -6926,6 +6926,95 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `mobile percentage label matches Wi-Fi percentage label color across 25 50 and 100 percent levels and styles`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                cellularBars = 1,
+                cellularPercent = 25,
+                networkType = "4G",
+                wifiPercent = 25,
+                isWifiConnected = true,
+            ),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val levels = listOf(25, 50, 100)
+        val styles = listOf(
+            com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.STEPS,
+            com.example.data.SignalIndicatorStyle.HONEYCOMB,
+        )
+        val presets = listOf(
+            com.example.data.IndicatorPalettePreset.CLASSIC,
+            com.example.data.IndicatorPalettePreset.NEON,
+            com.example.data.IndicatorPalettePreset.COOL,
+        )
+
+        presets.forEach { preset ->
+            viewModel.onSelectIndicatorPreset(preset)
+            styles.forEach { style ->
+                viewModel.onSelectMobileSignalStyle(style)
+                levels.forEach { percent ->
+                    val bars = (percent / 25).coerceIn(1, 4)
+                    statusFlow.value = statusFlow.value.copy(
+                        cellularBars = bars,
+                        cellularPercent = percent,
+                        wifiPercent = percent,
+                    )
+                    composeRule.waitForIdle()
+
+                    composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("$percent%")
+                    composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).assertTextEquals("$percent%")
+
+                    val wifiLayout = mutableListOf<TextLayoutResult>()
+                    composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
+                        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(wifiLayout) }
+                    val cellLayout = mutableListOf<TextLayoutResult>()
+                    composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true)
+                        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(cellLayout) }
+
+                    assertEquals(
+                        "Mobile percentage label must match Wi-Fi percentage label color at $percent% (${style.id}, ${preset.id})",
+                        wifiLayout.first().layoutInput.style.color,
+                        cellLayout.first().layoutInput.style.color,
+                    )
+                }
+            }
+        }
     }
 
     @Config(qualifiers = "w240dp-h400dp-xhdpi")
