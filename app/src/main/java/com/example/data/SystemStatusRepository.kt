@@ -1437,16 +1437,18 @@ internal fun mapTelephonyNetworkType(type: Int): String {
     return when (type) {
         20 -> "5G" // TelephonyManager.NETWORK_TYPE_NR
         TelephonyManager.NETWORK_TYPE_LTE,
-        19 -> "4G" // LTE_CA
-        TelephonyManager.NETWORK_TYPE_HSPAP -> "H+"
+        19 -> "4G" // TelephonyManager.NETWORK_TYPE_LTE_CA (LTE-A)
+        TelephonyManager.NETWORK_TYPE_HSPAP, // HSPA+
         TelephonyManager.NETWORK_TYPE_HSDPA,
         TelephonyManager.NETWORK_TYPE_HSUPA,
         TelephonyManager.NETWORK_TYPE_HSPA,
         TelephonyManager.NETWORK_TYPE_UMTS,
+        17, // TelephonyManager.NETWORK_TYPE_TD_SCDMA
         TelephonyManager.NETWORK_TYPE_EVDO_0,
         TelephonyManager.NETWORK_TYPE_EVDO_A,
         TelephonyManager.NETWORK_TYPE_EVDO_B,
         TelephonyManager.NETWORK_TYPE_EHRPD -> "3G"
+        16, // TelephonyManager.NETWORK_TYPE_GSM
         TelephonyManager.NETWORK_TYPE_EDGE,
         TelephonyManager.NETWORK_TYPE_GPRS,
         TelephonyManager.NETWORK_TYPE_CDMA,
@@ -1470,6 +1472,7 @@ internal enum class CellularSignalTechnology(
     val minDbm: Int,
     val maxDbm: Int,
 ) {
+    NR(minDbm = -140, maxDbm = -44),
     LTE(minDbm = -140, maxDbm = -44),
     WCDMA(minDbm = -120, maxDbm = -24),
     GSM(minDbm = -113, maxDbm = -51),
@@ -1482,7 +1485,8 @@ internal data class CellularDbmCandidate(
 
 internal fun preferredCellularTechnologyForLabel(networkTypeLabel: String): CellularSignalTechnology? {
     return when (networkTypeLabel) {
-        "5G", "4G+", "4G" -> CellularSignalTechnology.LTE
+        "5G" -> CellularSignalTechnology.NR
+        "4G+", "4G" -> CellularSignalTechnology.LTE
         "3G", "H+" -> CellularSignalTechnology.WCDMA
         "2G" -> CellularSignalTechnology.GSM
         else -> null
@@ -1526,8 +1530,8 @@ internal fun extractCellularDbmCandidates(signalStrength: SignalStrength): List<
     val candidates = ArrayList<CellularDbmCandidate>(strengths.size)
     for (strength in strengths) {
         val tech = when (strength) {
+            is CellSignalStrengthNr -> CellularSignalTechnology.NR
             is CellSignalStrengthLte -> CellularSignalTechnology.LTE
-            is CellSignalStrengthNr -> CellularSignalTechnology.LTE
             is CellSignalStrengthWcdma -> CellularSignalTechnology.WCDMA
             is CellSignalStrengthTdscdma -> CellularSignalTechnology.WCDMA
             is CellSignalStrengthGsm -> CellularSignalTechnology.GSM

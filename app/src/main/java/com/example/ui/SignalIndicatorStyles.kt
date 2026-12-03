@@ -50,7 +50,7 @@ internal fun signalDiscreteStep(percent: Float): Int {
 internal val SIGNAL_ICON_COLUMN_WIDTH = 16.dp
 internal val SIGNAL_COLUMN_GAP = 8.dp
 internal val SIGNAL_HORIZONTAL_BAR_MAX_WIDTH = 96.dp
-internal val SIGNAL_RIGHT_LABEL_MIN_WIDTH = 76.dp
+internal val SIGNAL_RIGHT_LABEL_MIN_WIDTH = 44.dp
 internal val SIGNAL_CLASSIC_BAR_HEIGHT = 5.dp
 internal val SIGNAL_SEGMENTS_BAR_HEIGHT = 7.dp
 internal val SIGNAL_DOTS_BAR_HEIGHT = 10.dp
@@ -64,8 +64,67 @@ internal fun computeSharedSignalBarWidth(availableRowWidth: Dp): Dp {
             SIGNAL_COLUMN_GAP -
             SIGNAL_COLUMN_GAP -
             SIGNAL_RIGHT_LABEL_MIN_WIDTH
-        ).coerceAtLeast(24.dp)
+        ).coerceAtLeast(32.dp)
     return minOf(SIGNAL_HORIZONTAL_BAR_MAX_WIDTH, availableForBar)
+}
+
+internal fun cellularIndicatorWidth(style: SignalIndicatorStyle, barWidth: Dp): Dp = when (style) {
+    SignalIndicatorStyle.CLASSIC,
+    SignalIndicatorStyle.SEGMENTS_4,
+    SignalIndicatorStyle.DOTS_5,
+    SignalIndicatorStyle.SLASHES -> barWidth
+    SignalIndicatorStyle.STEPS -> 20.dp
+    SignalIndicatorStyle.ARCS -> 22.dp
+    SignalIndicatorStyle.VERTICAL_BAR -> 10.dp
+    SignalIndicatorStyle.CUBE,
+    SignalIndicatorStyle.MOON,
+    SignalIndicatorStyle.VORTEX,
+    SignalIndicatorStyle.HONEYCOMB -> SIGNAL_COMPACT_SQUARE_SIZE
+    SignalIndicatorStyle.DIGITS -> 0.dp
+}
+
+internal fun wifiIndicatorWidth(style: SignalIndicatorStyle, barWidth: Dp): Dp = when (style) {
+    SignalIndicatorStyle.CLASSIC,
+    SignalIndicatorStyle.SEGMENTS_4,
+    SignalIndicatorStyle.DOTS_5,
+    SignalIndicatorStyle.SLASHES -> barWidth
+    SignalIndicatorStyle.STEPS -> 24.dp
+    SignalIndicatorStyle.ARCS -> 22.dp
+    SignalIndicatorStyle.VERTICAL_BAR -> 10.dp
+    SignalIndicatorStyle.CUBE,
+    SignalIndicatorStyle.MOON,
+    SignalIndicatorStyle.VORTEX,
+    SignalIndicatorStyle.HONEYCOMB -> SIGNAL_COMPACT_SQUARE_SIZE
+    SignalIndicatorStyle.DIGITS -> 0.dp
+}
+
+internal fun computeSharedSignalIndicatorSlotWidth(
+    availableRowWidth: Dp,
+    mobileStyle: SignalIndicatorStyle,
+    wifiStyle: SignalIndicatorStyle,
+): Dp {
+    val barWidth = computeSharedSignalBarWidth(availableRowWidth)
+    return maxOf(
+        cellularIndicatorWidth(mobileStyle, barWidth),
+        wifiIndicatorWidth(wifiStyle, barWidth),
+    )
+}
+
+internal fun computeSharedPercentColumnStartX(
+    availableRowWidth: Dp,
+    mobileStyle: SignalIndicatorStyle,
+    wifiStyle: SignalIndicatorStyle,
+): Dp {
+    val slotWidth = computeSharedSignalIndicatorSlotWidth(
+        availableRowWidth = availableRowWidth,
+        mobileStyle = mobileStyle,
+        wifiStyle = wifiStyle,
+    )
+    return if (slotWidth > 0.dp) {
+        SIGNAL_ICON_COLUMN_WIDTH + SIGNAL_COLUMN_GAP + slotWidth + SIGNAL_COLUMN_GAP
+    } else {
+        SIGNAL_ICON_COLUMN_WIDTH + SIGNAL_COLUMN_GAP
+    }
 }
 
 internal fun cellularLeadingIconColor(

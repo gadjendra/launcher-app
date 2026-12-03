@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
@@ -3126,9 +3127,11 @@ class ExampleRobolectricTest {
             composeRule.waitForIdle()
 
             val wifiBarForStyle = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val wifiPercentForStyle = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val cellularIcon = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val cellularBar = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val cellularPercent = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val operatorBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val networkType = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
             assertEquals("Cellular icon left must match Wi-Fi icon left for ${mobileStyle.id}", classicWifiIcon.left, cellularIcon.left, 1.5f)
@@ -3136,9 +3139,11 @@ class ExampleRobolectricTest {
             assertEquals("Cellular bar right must match Wi-Fi bar right for ${mobileStyle.id}", classicWifiBar.right, cellularBar.right, 1.5f)
             assertEquals("Cellular bar width must match Wi-Fi bar width for ${mobileStyle.id}", wifiBarForStyle.width, cellularBar.width, 1.5f)
             assertEquals("Cellular bar height must match Wi-Fi bar height for ${mobileStyle.id}", wifiBarForStyle.height, cellularBar.height, 1.5f)
-            assertEquals("Cellular percent left must match Wi-Fi percent left for ${mobileStyle.id}", classicWifiPercent.left, cellularPercent.left, 1.5f)
+            assertEquals("Cellular percent left must match Wi-Fi percent left for ${mobileStyle.id}", wifiPercentForStyle.left, cellularPercent.left, 1.5f)
             assertEquals("8dp gap after horizontal indicator before cellular percent for ${mobileStyle.id}", eightDpPx, cellularPercent.left - cellularBar.right, 2.0f)
-            assertEquals("8dp gap after cellular percent before network type for ${mobileStyle.id}", eightDpPx, networkType.left - cellularPercent.right, 2.5f)
+            assertEquals("Network type center Y must match operator center Y for ${mobileStyle.id}", operatorBounds.center.y, networkType.center.y, 2.0f)
+            assertTrue("Network type must sit above cellular row for ${mobileStyle.id}", networkType.center.y < cellularIcon.top)
+            assertEquals("Network type left must align with percentage column for ${mobileStyle.id}", cellularPercent.left, networkType.left, 1.5f)
         }
         viewModel.onSelectWifiStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
         composeRule.waitForIdle()
@@ -3155,7 +3160,7 @@ class ExampleRobolectricTest {
             assertEquals("Wi-Fi percent left must align for ${wifiStyle.id}", classicWifiPercent.left, wifiPercent.left, 1.5f)
         }
 
-        // Compact mobile styles (STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON, VORTEX, HONEYCOMB) keep leading icon + 8dp gap + compact indicator + 8dp gap + percent + 8dp gap + network type (except DIGITS which omits duplicate percent)
+        // Compact mobile styles (STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON, VORTEX, HONEYCOMB) keep leading icon + 8dp gap + compact indicator, align percent column with Wi-Fi CLASSIC, and place network type in operator row at percentage column X
         listOf(
             com.example.data.SignalIndicatorStyle.STEPS,
             com.example.data.SignalIndicatorStyle.VERTICAL_BAR,
@@ -3170,18 +3175,20 @@ class ExampleRobolectricTest {
             composeRule.waitForIdle()
             val leadingIconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val cellularBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val operatorBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertEquals("Leading mobile icon aligns with Wi-Fi icon left for ${compactStyle.id}", classicWifiIcon.left, leadingIconBounds.left, 1.5f)
             assertEquals("8dp gap after mobile leading icon for ${compactStyle.id}", eightDpPx, cellularBounds.left - leadingIconBounds.right, 2.0f)
             assertEquals("Compact mobile indicator starts at Wi-Fi bar left for ${compactStyle.id}", classicWifiBar.left, cellularBounds.left, 1.5f)
             assertTrue("Compact mobile indicator keeps compact width for ${compactStyle.id}", cellularBounds.width < classicWifiBar.width * 0.5f)
+            assertEquals("Network type stays vertically centered with operator for ${compactStyle.id}", operatorBounds.center.y, networkBounds.center.y, 2.0f)
+            assertEquals("Network type left aligns with Wi-Fi percentage column for ${compactStyle.id}", classicWifiPercent.left, networkBounds.left, 1.5f)
             if (compactStyle == com.example.data.SignalIndicatorStyle.DIGITS) {
                 assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
-                assertEquals("8dp gap before network type text for DIGITS", eightDpPx, networkBounds.left - cellularBounds.right, 2.5f)
             } else {
                 val percentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-                assertEquals("8dp gap before mobile percent for ${compactStyle.id}", eightDpPx, percentBounds.left - cellularBounds.right, 2.0f)
-                assertEquals("8dp gap before network type text for ${compactStyle.id}", eightDpPx, networkBounds.left - percentBounds.right, 2.5f)
+                assertEquals("Mobile percent aligns with Wi-Fi percent column for ${compactStyle.id}", classicWifiPercent.left, percentBounds.left, 1.5f)
+                assertEquals("Network type left aligns with mobile percent column for ${compactStyle.id}", percentBounds.left, networkBounds.left, 1.5f)
             }
             assertEquals(initialClockTop, composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot.top, 1.5f)
             assertEquals(initialOperatorTop, composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.top, 1.5f)
@@ -3248,7 +3255,7 @@ class ExampleRobolectricTest {
         val baselineWifiBarBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val baselineWifiIconBounds = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val baselineOperatorHeight = composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.height
-        val baselineCellularRowBottom = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
+        val baselineCellularRowBottom = composeRule.onNodeWithTag("cellular_status_row", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
 
         // Measure baseline labelMedium fontSize from standard Wi-Fi percent label
         val baselineResults = mutableListOf<TextLayoutResult>()
@@ -3314,14 +3321,17 @@ class ExampleRobolectricTest {
             wifiDigitsLayout15.first().layoutInput.style.color,
         )
 
-        // Mobile DIGITS: keeps leading icon at left edge, 8dp gap, DIGITS at bar X, 8dp gap to network type, maps bars 0..4 to 0/25/50/75/100%, dim color at 0%
+        // Mobile DIGITS: keeps leading icon at left edge, 8dp gap, DIGITS at bar X; network type sits in operator row 8dp right of plate when plate passes percentColumnStartX
         val mobileDigitsIconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val mobileDigitsBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val operatorDigitsBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val plateDigitsBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertEquals(baselineWifiIconBounds.left, mobileDigitsIconBounds.left, 1.5f)
         assertEquals(baselineWifiBarBounds.left, mobileDigitsBounds.left, 1.5f)
         assertEquals(with(density) { 8.dp.toPx() }, mobileDigitsBounds.left - mobileDigitsIconBounds.right, 2.0f)
-        assertEquals(with(density) { 8.dp.toPx() }, networkBounds.left - mobileDigitsBounds.right, 2.5f)
+        assertEquals(operatorDigitsBounds.center.y, networkBounds.center.y, 2.0f)
+        assertEquals(with(density) { 8.dp.toPx() }, networkBounds.left - plateDigitsBounds.right, 2.5f)
         composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).assertTextEquals("75%")
 
         val mobileLayout75 = mutableListOf<TextLayoutResult>()
@@ -3367,6 +3377,8 @@ class ExampleRobolectricTest {
             val iconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val bounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val percentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val opBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val plateBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val netBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertEquals(baselineWifiIconBounds.left, iconBounds.left, 1.5f)
             assertEquals(baselineWifiBarBounds.left, bounds.left, 1.5f)
@@ -3374,9 +3386,10 @@ class ExampleRobolectricTest {
             assertEquals(with(density) { 20.dp.toPx() }, bounds.width, 1.5f)
             assertEquals(with(density) { 20.dp.toPx() }, bounds.height, 1.5f)
             assertEquals(with(density) { 8.dp.toPx() }, percentBounds.left - bounds.right, 2.0f)
-            assertEquals(with(density) { 8.dp.toPx() }, netBounds.left - percentBounds.right, 2.5f)
+            assertEquals(opBounds.center.y, netBounds.center.y, 2.0f)
+            assertEquals(with(density) { 8.dp.toPx() }, netBounds.left - plateBounds.right, 2.5f)
             assertEquals(baselineOperatorHeight, composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.height, 1.5f)
-            assertEquals(baselineCellularRowBottom, netBounds.bottom, 1.5f)
+            assertEquals(baselineCellularRowBottom, composeRule.onNodeWithTag("cellular_status_row", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom, 1.5f)
         }
     }
 
@@ -3683,6 +3696,8 @@ class ExampleRobolectricTest {
         val sixteenDpPx = with(density) { 16.dp.toPx() }
         val wifiIconBounds = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val wifiBarBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val wifiPercentBounds = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val operatorBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val cellularIconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val honeycombBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val cellularPercentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -3693,8 +3708,9 @@ class ExampleRobolectricTest {
         assertEquals(sixteenDpPx, cellularIconBounds.height, 1.5f)
         assertEquals(eightDpPx, honeycombBounds.left - cellularIconBounds.right, 2.0f)
         assertEquals(wifiBarBounds.left, honeycombBounds.left, 1.5f)
-        assertEquals(eightDpPx, cellularPercentBounds.left - honeycombBounds.right, 2.0f)
-        assertEquals(eightDpPx, networkBounds.left - cellularPercentBounds.right, 2.5f)
+        assertEquals(wifiPercentBounds.left, cellularPercentBounds.left, 1.5f)
+        assertEquals(operatorBounds.center.y, networkBounds.center.y, 2.0f)
+        assertEquals(cellularPercentBounds.left, networkBounds.left, 1.5f)
         val networkLayout = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(networkLayout) }
@@ -7066,17 +7082,386 @@ class ExampleRobolectricTest {
         val iconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val barBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val wifiBarBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val wifiPercentBounds = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val percentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val operatorBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val plateBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
         assertEquals(wifiBarBounds.width, barBounds.width, 1.5f)
         assertEquals(wifiBarBounds.height, barBounds.height, 1.5f)
+        assertEquals(wifiPercentBounds.left, percentBounds.left, 1.5f)
         assertTrue(iconBounds.right < barBounds.left)
         assertTrue(barBounds.right < percentBounds.left)
-        assertTrue(percentBounds.right < networkBounds.left)
         assertTrue(percentBounds.right <= rowBounds.right + 1.5f)
+        assertEquals(operatorBounds.center.y, networkBounds.center.y, 2.0f)
+        assertTrue(operatorBounds.right < plateBounds.left)
+        assertTrue(plateBounds.right < networkBounds.left)
         assertTrue(networkBounds.right <= rowBounds.right + 1.5f)
         composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("88%")
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `network type sits in operator row aligned to percentage column, handles plate push and long operators, and keeps percentage columns aligned across mixed styles`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+            fontSettingsRepository = fakeFontRepo,
+        )
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                operatorName = "MTS",
+                networkType = "4G+",
+                cellularBars = 3,
+                cellularPercent = 76,
+                isMobileDataActive = false,
+                wifiPercent = 91,
+                isWifiConnected = true,
+            ),
+        )
+
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            val status by statusFlow.collectAsState()
+            VoidHomeTheme(fontOption = state.fontSettings.fontOption) {
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                    onSelectFont = viewModel::onSelectFont,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = composeRule.density
+        val eightDpPx = with(density) { 8.dp.toPx() }
+
+        // 1. Disconnected mobile data still shows network type in operator row at percentage column X, centered with operator and plate
+        val operatorBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val plateBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val cellularRowBounds = composeRule.onNodeWithTag("cellular_status_row", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val cellPercentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val wifiPercentBounds = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("mobile_data_indicator").assertContentDescriptionEquals("Мобильный интернет: простой")
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("4G+")
+        assertEquals(operatorBounds.center.y, plateBounds.center.y, 2.0f)
+        assertEquals(operatorBounds.center.y, networkBounds.center.y, 2.0f)
+        assertTrue(networkBounds.center.y < cellularRowBounds.top)
+        assertTrue(plateBounds.right < networkBounds.left)
+        assertEquals(cellPercentBounds.left, wifiPercentBounds.left, 1.5f)
+        assertEquals(cellPercentBounds.left, networkBounds.left, 1.5f)
+
+        // Long-pressing operator row / network type does NOT open signal quick menu
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("signal_quick_dialog").fetchSemanticsNodes().size)
+
+        // Verify network_type_text uses fontColor (white by default), 18sp SemiBold, never tinted by signal palette
+        val netLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(netLayout) }
+        assertEquals(PureWhite, netLayout.first().layoutInput.style.color)
+        assertEquals(18f, netLayout.first().layoutInput.style.fontSize.value, 0.2f)
+
+        // 2. Mixed indicator styles (e.g., HONEYCOMB + CLASSIC, CLASSIC + HONEYCOMB, STEPS + STEPS, CUBE + ARCS) always align both percentage columns and network_type_text
+        listOf(
+            com.example.data.SignalIndicatorStyle.HONEYCOMB to com.example.data.SignalIndicatorStyle.CLASSIC,
+            com.example.data.SignalIndicatorStyle.CLASSIC to com.example.data.SignalIndicatorStyle.HONEYCOMB,
+            com.example.data.SignalIndicatorStyle.STEPS to com.example.data.SignalIndicatorStyle.STEPS,
+            com.example.data.SignalIndicatorStyle.CUBE to com.example.data.SignalIndicatorStyle.ARCS,
+        ).forEach { (mobileStyle, wifiStyle) ->
+            viewModel.onSelectMobileSignalStyle(mobileStyle)
+            viewModel.onSelectWifiStyle(wifiStyle)
+            composeRule.waitForIdle()
+            val cPct = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val wPct = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val pBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val nBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals("Percent column X mismatch for ${mobileStyle.id} / ${wifiStyle.id}", cPct.left, wPct.left, 1.5f)
+            if (pBounds.right < cPct.left) {
+                assertEquals("Network type aligns with percent column for ${mobileStyle.id} / ${wifiStyle.id}", cPct.left, nBounds.left, 1.5f)
+            } else {
+                assertEquals("Network type sits 8dp right of plate when plate passes percent column for ${mobileStyle.id} / ${wifiStyle.id}", eightDpPx, nBounds.left - pBounds.right, 2.0f)
+            }
+        }
+
+        // 3a. With compact styles (HONEYCOMB + HONEYCOMB), plate reaching percentColumnX pushes network_type_text to plate.right + 8dp
+        viewModel.onSelectMobileSignalStyle(com.example.data.SignalIndicatorStyle.HONEYCOMB)
+        viewModel.onSelectWifiStyle(com.example.data.SignalIndicatorStyle.HONEYCOMB)
+        statusFlow.value = statusFlow.value.copy(operatorName = "Tele2 Mobile Network Operator")
+        composeRule.waitForIdle()
+        val compactOpBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val compactPlateBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val compactNetBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val ringBounds = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
+        assertTrue(compactOpBounds.right < compactPlateBounds.left)
+        assertEquals(eightDpPx, compactNetBounds.left - compactPlateBounds.right, 2.5f)
+        assertTrue(compactNetBounds.right < ringBounds.left)
+
+        // 3b. Restore CLASSIC + CLASSIC and use an operator string wide enough to pass percentColumnX while leaving room for network_type_text
+        viewModel.onSelectMobileSignalStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
+        viewModel.onSelectWifiStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
+        statusFlow.value = statusFlow.value.copy(operatorName = "Operator_".repeat(22))
+        composeRule.waitForIdle()
+        val medOpBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val medPlateBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val medNetBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(medOpBounds.right < medPlateBounds.left)
+        assertEquals(eightDpPx, medNetBounds.left - medPlateBounds.right, 2.5f)
+        assertTrue(medNetBounds.right < ringBounds.left)
+
+        // 4a. Tight remaining space keeps operator + plate intact and shortens/ellipsizes network_type_text without overlap
+        statusFlow.value = statusFlow.value.copy(operatorName = "O".repeat(275))
+        composeRule.waitForIdle()
+        val tightOpBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val tightPlateBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val tightNetBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(tightOpBounds.right <= tightPlateBounds.left)
+        assertTrue(tightPlateBounds.right < ringBounds.left)
+        assertEquals(eightDpPx, tightNetBounds.left - tightPlateBounds.right, 2.5f)
+        assertTrue(tightNetBounds.right < ringBounds.left)
+
+        // 4b. Very long operator name keeps operator & plate intact before ring and hides network_type_text completely
+        statusFlow.value = statusFlow.value.copy(operatorName = "VeryLongOperatorName_".repeat(24))
+        composeRule.waitForIdle()
+        val longOpBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val longPlateBounds = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(longOpBounds.right <= longPlateBounds.left)
+        assertTrue(longPlateBounds.right < ringBounds.left)
+        assertEquals(plateBounds.width, longPlateBounds.width, 1.5f)
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertIsNotDisplayed()
+
+        // Monospace font preserves 16sp Bold on network_type_text
+        viewModel.onSelectFont(com.example.data.LauncherFontOption.JETBRAINS_MONO)
+        statusFlow.value = statusFlow.value.copy(operatorName = "MTS")
+        composeRule.waitForIdle()
+        val monoNetLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(monoNetLayout) }
+        assertEquals(16f, monoNetLayout.first().layoutInput.style.fontSize.value, 0.2f)
+
+        // 5. Out of service clears network_type_text, shows "Нет сети" in operator_text, and hides cellular_percent_text
+        statusFlow.value = statusFlow.value.copy(operatorName = "", cellularBars = 0, cellularPercent = null, networkType = "")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).assertTextEquals("Нет сети")
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+        assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `mobile radio technologies map 2G 3G 4G 5G SA and 5G NSA accurately, map NR SS-RSRP dBm with fallback, and render 5G in operator row`() {
+        // 1. All 2G, 3G, 4G, 5G standalone, and unknown radio technology mappings
+        listOf(
+            16 to "2G", // NETWORK_TYPE_GSM
+            android.telephony.TelephonyManager.NETWORK_TYPE_GPRS to "2G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_EDGE to "2G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_CDMA to "2G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_1xRTT to "2G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_IDEN to "2G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_UMTS to "3G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_HSDPA to "3G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_HSUPA to "3G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_HSPA to "3G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_HSPAP to "3G", // HSPA+
+            17 to "3G", // NETWORK_TYPE_TD_SCDMA
+            android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_0 to "3G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_A to "3G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_B to "3G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_EHRPD to "3G",
+            android.telephony.TelephonyManager.NETWORK_TYPE_LTE to "4G",
+            19 to "4G", // NETWORK_TYPE_LTE_CA (LTE-A)
+            20 to "5G", // NETWORK_TYPE_NR (5G SA)
+            android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN to "",
+            18 to "", // NETWORK_TYPE_IWLAN
+            -1 to "",
+        ).forEach { (type, expected) ->
+            assertEquals("Unexpected label for telephony type $type", expected, com.example.data.mapTelephonyNetworkType(type))
+        }
+
+        // 2. 5G SA and LTE with 5G NSA / NR_ADVANCED overrides (plus Android 10 plain-type fallback without TelephonyDisplayInfo)
+        assertEquals(
+            "5G",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                    registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+                    dataNetworkType = 20, // NETWORK_TYPE_NR
+                    hasWwanRegistrationInfo = true,
+                ),
+            ),
+        )
+        listOf(
+            3, // OVERRIDE_NETWORK_TYPE_NR_NSA
+            4, // OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE
+            5, // OVERRIDE_NETWORK_TYPE_NR_ADVANCED
+        ).forEach { overrideType ->
+            assertEquals(
+                "5G",
+                com.example.data.resolveMobileNetworkType(
+                    serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                        registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+                        dataNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+                        hasWwanRegistrationInfo = true,
+                    ),
+                    displayNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+                    displayOverrideNetworkType = overrideType,
+                ),
+            )
+        }
+        // Plain fallback when TelephonyDisplayInfo is absent (Android 10 behavior)
+        assertEquals(
+            "4G",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                    registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+                    hasWwanRegistrationInfo = false,
+                ),
+                tmDataNetworkType = 19, // LTE-A
+                cmMobileConnected = false,
+            ),
+        )
+        assertEquals(
+            "5G",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                    registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+                    hasWwanRegistrationInfo = false,
+                ),
+                tmDataNetworkType = 20, // NR
+                cmMobileConnected = false,
+            ),
+        )
+
+        // 3. NR SS-RSRP dBm mapping (-140.. -44 dBm), clamping, preferred NR selection, LTE NSA fallback, and level fallback
+        assertEquals(0, com.example.data.cellularPercentFromDbm(-140, com.example.data.CellularSignalTechnology.NR))
+        assertEquals(50, com.example.data.cellularPercentFromDbm(-92, com.example.data.CellularSignalTechnology.NR))
+        assertEquals(42, com.example.data.cellularPercentFromDbm(-100, com.example.data.CellularSignalTechnology.NR))
+        assertEquals(100, com.example.data.cellularPercentFromDbm(-44, com.example.data.CellularSignalTechnology.NR))
+        assertEquals(0, com.example.data.cellularPercentFromDbm(-160, com.example.data.CellularSignalTechnology.NR))
+        assertEquals(100, com.example.data.cellularPercentFromDbm(-20, com.example.data.CellularSignalTechnology.NR))
+        assertEquals(null, com.example.data.cellularPercentFromDbm(Int.MAX_VALUE, com.example.data.CellularSignalTechnology.NR))
+        assertEquals(com.example.data.CellularSignalTechnology.NR, com.example.data.preferredCellularTechnologyForLabel("5G"))
+        assertEquals(com.example.data.CellularSignalTechnology.LTE, com.example.data.preferredCellularTechnologyForLabel("4G"))
+        assertEquals(com.example.data.CellularSignalTechnology.WCDMA, com.example.data.preferredCellularTechnologyForLabel("3G"))
+        assertEquals(com.example.data.CellularSignalTechnology.GSM, com.example.data.preferredCellularTechnologyForLabel("2G"))
+
+        val nrAndLteCandidates = listOf(
+            com.example.data.CellularDbmCandidate(com.example.data.CellularSignalTechnology.LTE, -110),
+            com.example.data.CellularDbmCandidate(com.example.data.CellularSignalTechnology.NR, -80),
+        )
+        assertEquals(
+            63, // -80 dBm in -140..-44 => 62.5 => 63%
+            com.example.data.resolveCellularSignalPercent(
+                candidates = nrAndLteCandidates,
+                bars = 1,
+                preferredTechnology = com.example.data.preferredCellularTechnologyForLabel("5G"),
+            ),
+        )
+        assertEquals(
+            31, // -110 dBm in -140..-44 => 31.25 => 31% when LTE is preferred
+            com.example.data.resolveCellularSignalPercent(
+                candidates = nrAndLteCandidates,
+                bars = 4,
+                preferredTechnology = com.example.data.preferredCellularTechnologyForLabel("4G"),
+            ),
+        )
+        assertEquals(
+            75, // Fallback to bars * 25 when NR dBm is unavailable
+            com.example.data.resolveCellularSignalPercent(
+                candidates = listOf(
+                    com.example.data.CellularDbmCandidate(com.example.data.CellularSignalTechnology.NR, Int.MAX_VALUE),
+                ),
+                bars = 3,
+                preferredTechnology = com.example.data.preferredCellularTechnologyForLabel("5G"),
+            ),
+        )
+
+        // 4. End-to-end SystemStatusMonitor with 5G NR + Home UI rendering matches 4G operator-row placement, size, and color
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        Shadows.shadowOf(context).grantPermissions(
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.ACCESS_NETWORK_STATE,
+        )
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+        val shadowTm = Shadows.shadowOf(tm)
+        shadowTm.setDataNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_LTE)
+        shadowTm.setServiceState(
+            android.telephony.ServiceState().apply {
+                state = android.telephony.ServiceState.STATE_IN_SERVICE
+            },
+        )
+
+        val monitor = SystemStatusMonitor(context = context)
+        monitor.start()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("4G", monitor.status.value.networkType)
+
+        val viewModel = LauncherViewModel(repository = FakeAppsRepository(apps = emptyList()))
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    statusStreams = monitor.streams,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val lteBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val lteLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lteLayout) }
+
+        shadowTm.setDataNetworkType(20) // NETWORK_TYPE_NR
+        monitor.refreshNow()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        composeRule.waitForIdle()
+
+        assertEquals("5G", monitor.status.value.networkType)
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("5G")
+        val nrBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val operatorBounds = composeRule.onNodeWithTag("operator_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val nrLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(nrLayout) }
+
+        assertEquals(operatorBounds.center.y, nrBounds.center.y, 2.0f)
+        assertEquals(lteBounds.left, nrBounds.left, 1.0f)
+        assertEquals(lteBounds.top, nrBounds.top, 1.0f)
+        assertEquals(lteLayout.first().layoutInput.style.fontSize, nrLayout.first().layoutInput.style.fontSize)
+        assertEquals(lteLayout.first().layoutInput.style.color, nrLayout.first().layoutInput.style.color)
+        assertEquals(PureWhite, nrLayout.first().layoutInput.style.color)
+
+        monitor.stop()
     }
 
     private fun sampleStatus() = DeviceStatus(

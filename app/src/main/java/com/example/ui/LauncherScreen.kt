@@ -121,6 +121,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -144,6 +145,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
@@ -2219,10 +2221,15 @@ private fun TopLeftStatusCluster(
         Spacer(modifier = Modifier.height(2.dp))
         OperatorTextSlot(
             operatorFlow = streams.operatorName,
+            cellularFlow = streams.cellular,
             isMobileDataActiveFlow = streams.isMobileDataActive,
             screenOnFlow = streams.isScreenOn,
             isScrubbingFlow = streams.isScrubbing,
+            wifiStyle = wifiStyle,
+            mobileSignalStyle = mobileSignalStyle,
             paletteColors = paletteColors,
+            fontOption = fontOption,
+            fontColor = fontColor,
             secondaryFontColor = secondaryFontColor,
             textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
@@ -2233,9 +2240,9 @@ private fun TopLeftStatusCluster(
         CellularAndTrafficRow(
             cellularFlow = streams.cellular,
             mobileSignalStyle = mobileSignalStyle,
+            wifiStyle = wifiStyle,
             mobilePreviewPercentState = mobilePreviewPercentState,
             paletteColors = paletteColors,
-            fontOption = fontOption,
             fontColor = fontColor,
             textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
@@ -2248,6 +2255,7 @@ private fun TopLeftStatusCluster(
         WifiStatusRow(
             wifiFlow = streams.wifi,
             wifiStyle = wifiStyle,
+            mobileSignalStyle = mobileSignalStyle,
             wifiPreviewPercentState = wifiPreviewPercentState,
             paletteColors = paletteColors,
             fontColor = fontColor,
@@ -2305,10 +2313,15 @@ private fun ClockTextSlot(
 @Composable
 private fun OperatorTextSlot(
     operatorFlow: StateFlow<String>,
+    cellularFlow: StateFlow<CellularIndicatorStatus>,
     isMobileDataActiveFlow: StateFlow<Boolean>,
     screenOnFlow: StateFlow<Boolean>,
     isScrubbingFlow: StateFlow<Boolean>,
+    wifiStyle: SignalIndicatorStyle,
+    mobileSignalStyle: SignalIndicatorStyle,
     paletteColors: IndicatorPaletteColors,
+    fontOption: LauncherFontOption,
+    fontColor: Color,
     secondaryFontColor: Color,
     textMeasurer: TextMeasurer,
     disableAnimations: Boolean,
@@ -2316,49 +2329,117 @@ private fun OperatorTextSlot(
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val operatorName by operatorFlow.collectAsStateWithLifecycle()
+    val cellular by cellularFlow.collectAsStateWithLifecycle()
     val operatorDisplay = operatorName.ifEmpty { stringResource(R.string.no_operator) }
+    val networkDisplay = cellular.networkType
     val operatorStyle = MaterialTheme.typography.bodyMedium
+    val baseTitle = MaterialTheme.typography.titleMedium
+    val networkStyle = remember(baseTitle, fontOption) {
+        baseTitle.copy(
+            fontFamily = fontOption.fontFamily,
+            fontSize = if (fontOption.isMonospace) 16.sp else 18.sp,
+            lineHeight = if (fontOption.isMonospace) 22.sp else 24.sp,
+            fontWeight = if (fontOption == LauncherFontOption.DEFAULT) FontWeight.SemiBold else FontWeight.Bold,
+        )
+    }
     val density = LocalDensity.current
     val plateSize = remember(operatorStyle.lineHeight, density) {
         val lineHeightPx = with(density) { operatorStyle.lineHeight.toPx() }
         with(density) { (lineHeightPx * 1.8f).toDp() }.coerceIn(24.dp, 38.dp)
     }
 
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(20.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        AutoFitEndEllipsisText(
-            text = operatorDisplay,
-            baseStyle = operatorStyle,
-            color = secondaryFontColor,
-            textRenderSpec = textRenderSpec,
-            minScale = 0.70f,
-            contentAlignment = Alignment.CenterStart,
-            textMeasurer = textMeasurer,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .fillMaxHeight(),
-            textModifier = Modifier.testTag("${tagPrefix}operator_text"),
+        val percentColumnStartX = computeSharedPercentColumnStartX(
+            availableRowWidth = maxWidth,
+            mobileStyle = mobileSignalStyle,
+            wifiStyle = wifiStyle,
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .width(plateSize)
-                .fillMaxHeight(),
-            contentAlignment = Alignment.Center,
-        ) {
-            MobileDataTrafficSlot(
-                isActiveFlow = isMobileDataActiveFlow,
-                screenOnFlow = screenOnFlow,
-                isScrubbingFlow = isScrubbingFlow,
-                activeColor = paletteColors.high,
-                plateSize = plateSize,
-                disableAnimations = disableAnimations,
-                tagPrefix = tagPrefix,
+        val gapPx = with(density) { SIGNAL_COLUMN_GAP.roundToPx() }
+        val percentColumnPx = with(density) { percentColumnStartX.roundToPx() }
+        val plateSizePx = with(density) { plateSize.roundToPx() }
+        val networkBoxHeightPx = with(density) { 24.dp.roundToPx() }
+        val minNetworkWidthPx = with(density) { 6.dp.roundToPx() }
+
+        Layout(
+            modifier = Modifier.fillMaxSize(),
+            content = {
+                AutoFitEndEllipsisText(
+                    text = operatorDisplay,
+                    baseStyle = operatorStyle,
+                    color = secondaryFontColor,
+                    textRenderSpec = textRenderSpec,
+                    minScale = 0.70f,
+                    contentAlignment = Alignment.CenterStart,
+                    textMeasurer = textMeasurer,
+                    modifier = Modifier.fillMaxHeight(),
+                    textModifier = Modifier.testTag("${tagPrefix}operator_text"),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(plateSize)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MobileDataTrafficSlot(
+                        isActiveFlow = isMobileDataActiveFlow,
+                        screenOnFlow = screenOnFlow,
+                        isScrubbingFlow = isScrubbingFlow,
+                        activeColor = paletteColors.high,
+                        plateSize = plateSize,
+                        disableAnimations = disableAnimations,
+                        tagPrefix = tagPrefix,
+                    )
+                }
+                AutoFitEndEllipsisText(
+                    text = networkDisplay,
+                    baseStyle = networkStyle,
+                    color = fontColor,
+                    textRenderSpec = textRenderSpec,
+                    minScale = 0.70f,
+                    contentAlignment = Alignment.CenterStart,
+                    textMeasurer = textMeasurer,
+                    modifier = Modifier.height(24.dp),
+                    textModifier = Modifier.testTag("${tagPrefix}network_type_text"),
+                )
+            },
+        ) { measurables, constraints ->
+            val rowW = constraints.maxWidth
+            val rowH = constraints.maxHeight
+            val platePlaceable = measurables[1].measure(
+                Constraints.fixed(width = plateSizePx.coerceAtMost(rowW), height = rowH),
             )
+            val maxOpW = (rowW - gapPx - platePlaceable.width).coerceAtLeast(0)
+            val operatorPlaceable = measurables[0].measure(
+                Constraints(minWidth = 0, maxWidth = maxOpW, minHeight = rowH, maxHeight = rowH),
+            )
+            val plateX = operatorPlaceable.width + gapPx
+            val plateRight = plateX + platePlaceable.width
+            val desiredNetX = if (plateRight >= percentColumnPx) {
+                plateRight + gapPx
+            } else {
+                percentColumnPx
+            }
+            val remainingForNet = (rowW - desiredNetX).coerceAtLeast(0)
+            val hideOverflowNetwork = networkDisplay.isNotEmpty() && remainingForNet < minNetworkWidthPx
+            val netMaxW = if (hideOverflowNetwork) 0 else remainingForNet
+            val netH = networkBoxHeightPx.coerceAtLeast(rowH)
+            val networkPlaceable = measurables[2].measure(
+                Constraints(minWidth = 0, maxWidth = netMaxW, minHeight = netH, maxHeight = netH),
+            )
+
+            layout(rowW, rowH) {
+                operatorPlaceable.placeRelative(0, 0)
+                platePlaceable.placeRelative(plateX, 0)
+                if (!hideOverflowNetwork) {
+                    val netX = desiredNetX.coerceAtMost(rowW)
+                    val netY = (rowH - networkPlaceable.height) / 2
+                    networkPlaceable.placeRelative(netX, netY)
+                }
+            }
         }
     }
 }
@@ -2367,9 +2448,9 @@ private fun OperatorTextSlot(
 private fun CellularAndTrafficRow(
     cellularFlow: StateFlow<CellularIndicatorStatus>,
     mobileSignalStyle: SignalIndicatorStyle,
+    wifiStyle: SignalIndicatorStyle,
     mobilePreviewPercentState: State<Int?>,
     paletteColors: IndicatorPaletteColors,
-    fontOption: LauncherFontOption,
     fontColor: Color,
     textMeasurer: TextMeasurer,
     interactive: Boolean,
@@ -2390,9 +2471,9 @@ private fun CellularAndTrafficRow(
     CellularStatusPart(
         cellularFlow = cellularFlow,
         mobileSignalStyle = mobileSignalStyle,
+        wifiStyle = wifiStyle,
         mobilePreviewPercentState = mobilePreviewPercentState,
         paletteColors = paletteColors,
-        fontOption = fontOption,
         fontColor = fontColor,
         textRenderSpec = textRenderSpec,
         textMeasurer = textMeasurer,
@@ -2410,9 +2491,9 @@ private fun CellularAndTrafficRow(
 private fun CellularStatusPart(
     cellularFlow: StateFlow<CellularIndicatorStatus>,
     mobileSignalStyle: SignalIndicatorStyle,
+    wifiStyle: SignalIndicatorStyle,
     mobilePreviewPercentState: State<Int?>,
     paletteColors: IndicatorPaletteColors,
-    fontOption: LauncherFontOption,
     fontColor: Color,
     textMeasurer: TextMeasurer,
     disableAnimations: Boolean,
@@ -2438,19 +2519,14 @@ private fun CellularStatusPart(
     val hasNetwork = cellular.networkType.isNotEmpty() || cellular.bars > 0 || (cellular.percent ?: 0) > 0
     val showPercentLabel = mobileSignalStyle != SignalIndicatorStyle.DIGITS && (previewPercent != null || hasNetwork)
     val resolvedSmoothPercent = (previewPercent ?: cellular.percent ?: (cellular.bars.coerceIn(0, 4) * 25)).coerceIn(0, 100)
-    val networkDisplay = cellular.networkType
-    val baseTitle = MaterialTheme.typography.titleMedium
-    val networkStyle = remember(baseTitle, fontOption) {
-        baseTitle.copy(
-            fontFamily = fontOption.fontFamily,
-            fontSize = if (fontOption.isMonospace) 16.sp else 18.sp,
-            lineHeight = if (fontOption.isMonospace) 22.sp else 24.sp,
-            fontWeight = if (fontOption == LauncherFontOption.DEFAULT) FontWeight.SemiBold else FontWeight.Bold,
-        )
-    }
 
     BoxWithConstraints(modifier = modifier) {
         val barWidth = computeSharedSignalBarWidth(maxWidth)
+        val indicatorSlotWidth = computeSharedSignalIndicatorSlotWidth(
+            availableRowWidth = maxWidth,
+            mobileStyle = mobileSignalStyle,
+            wifiStyle = wifiStyle,
+        )
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -2462,44 +2538,50 @@ private fun CellularStatusPart(
                 modifier = Modifier.testTag("${tagPrefix}cellular_leading_icon"),
             )
             Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
-            CellularStyledSignalIndicator(
-                style = mobileSignalStyle,
-                signalPercentState = signalAnim.asState(),
-                paletteColors = paletteColors,
-                barWidth = barWidth,
-                displayedPercent = displayedPercent,
-                isSignalLost = isSignalLost,
-                textRenderSpec = textRenderSpec,
-                modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
-            )
-            if (showPercentLabel) {
-                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
-                LauncherStyledText(
-                    text = "${resolvedSmoothPercent}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = fontColor,
+            if (mobileSignalStyle == SignalIndicatorStyle.DIGITS) {
+                CellularStyledSignalIndicator(
+                    style = mobileSignalStyle,
+                    signalPercentState = signalAnim.asState(),
+                    paletteColors = paletteColors,
+                    barWidth = barWidth,
+                    displayedPercent = displayedPercent,
+                    isSignalLost = isSignalLost,
                     textRenderSpec = textRenderSpec,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier
-                        .wrapContentHeight(Alignment.CenterVertically)
-                        .testTag("${tagPrefix}cellular_percent_text"),
+                    modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
                 )
+            } else {
+                Box(
+                    modifier = Modifier.width(indicatorSlotWidth),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    CellularStyledSignalIndicator(
+                        style = mobileSignalStyle,
+                        signalPercentState = signalAnim.asState(),
+                        paletteColors = paletteColors,
+                        barWidth = barWidth,
+                        displayedPercent = displayedPercent,
+                        isSignalLost = isSignalLost,
+                        textRenderSpec = textRenderSpec,
+                        modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
+                    )
+                }
+                if (showPercentLabel) {
+                    Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+                    AutoFitEndEllipsisText(
+                        text = "${resolvedSmoothPercent}%",
+                        baseStyle = MaterialTheme.typography.labelMedium,
+                        color = fontColor,
+                        textRenderSpec = textRenderSpec,
+                        minScale = 0.70f,
+                        contentAlignment = Alignment.CenterStart,
+                        textMeasurer = textMeasurer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        textModifier = Modifier.testTag("${tagPrefix}cellular_percent_text"),
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
-            AutoFitEndEllipsisText(
-                text = networkDisplay,
-                baseStyle = networkStyle,
-                color = fontColor,
-                textRenderSpec = textRenderSpec,
-                minScale = 0.70f,
-                contentAlignment = Alignment.CenterStart,
-                textMeasurer = textMeasurer,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                textModifier = Modifier.testTag("${tagPrefix}network_type_text"),
-            )
         }
     }
 }
@@ -2530,6 +2612,7 @@ private fun MobileDataTrafficSlot(
 private fun WifiStatusRow(
     wifiFlow: StateFlow<WifiIndicatorStatus>,
     wifiStyle: SignalIndicatorStyle,
+    mobileSignalStyle: SignalIndicatorStyle,
     wifiPreviewPercentState: State<Int?>,
     paletteColors: IndicatorPaletteColors,
     fontColor: Color,
@@ -2576,6 +2659,11 @@ private fun WifiStatusRow(
             .testTag("${tagPrefix}wifi_status_row"),
     ) {
         val barWidth = computeSharedSignalBarWidth(maxWidth)
+        val indicatorSlotWidth = computeSharedSignalIndicatorSlotWidth(
+            availableRowWidth = maxWidth,
+            mobileStyle = mobileSignalStyle,
+            wifiStyle = wifiStyle,
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxSize(),
@@ -2605,14 +2693,19 @@ private fun WifiStatusRow(
                     textModifier = Modifier.testTag("${tagPrefix}wifi_percent_text"),
                 )
             } else {
-                WifiStyledSignalIndicator(
-                    style = wifiStyle,
-                    percentState = wifiAnim.asState(),
-                    paletteColors = paletteColors,
-                    barWidth = barWidth,
-                    textRenderSpec = textRenderSpec,
-                    modifier = Modifier.testTag("${tagPrefix}wifi_strength_bar"),
-                )
+                Box(
+                    modifier = Modifier.width(indicatorSlotWidth),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    WifiStyledSignalIndicator(
+                        style = wifiStyle,
+                        percentState = wifiAnim.asState(),
+                        paletteColors = paletteColors,
+                        barWidth = barWidth,
+                        textRenderSpec = textRenderSpec,
+                        modifier = Modifier.testTag("${tagPrefix}wifi_strength_bar"),
+                    )
+                }
                 Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
                 AutoFitEndEllipsisText(
                     text = "${displayedWifiPercent}%",
