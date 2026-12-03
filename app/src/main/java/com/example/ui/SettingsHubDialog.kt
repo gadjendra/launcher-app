@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
@@ -61,6 +63,8 @@ internal const val DONATION_URL = ""
 @Composable
 internal fun SettingsHubDialog(
     onOpenFontSettings: () -> Unit,
+    onOpenClockSettings: () -> Unit,
+    onOpenAlphabetSettings: () -> Unit,
     onOpenIndicators: () -> Unit,
     onOpenIconStyle: () -> Unit,
     onOpenWallpaper: () -> Unit,
@@ -129,6 +133,18 @@ internal fun SettingsHubDialog(
                     title = stringResource(R.string.settings_item_font_and_text),
                     onClick = onOpenFontSettings,
                     testTag = "settings_hub_row_font",
+                )
+                SettingsHubRow(
+                    icon = Icons.Rounded.Schedule,
+                    title = stringResource(R.string.settings_item_clock),
+                    onClick = onOpenClockSettings,
+                    testTag = "settings_hub_row_clock",
+                )
+                SettingsHubRow(
+                    icon = Icons.Rounded.SortByAlpha,
+                    title = stringResource(R.string.settings_item_alphabet),
+                    onClick = onOpenAlphabetSettings,
+                    testTag = "settings_hub_row_alphabet",
                 )
                 SettingsHubRow(
                     icon = Icons.Rounded.Palette,

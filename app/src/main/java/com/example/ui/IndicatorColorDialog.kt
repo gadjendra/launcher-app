@@ -180,6 +180,33 @@ internal fun IndicatorColorsDialog(
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
             ) {
+                BatteryStyleSelectionSection(
+                    selectedStyle = settings.batteryStyle,
+                    previewPercent = effectivePreviewPercent,
+                    palette = activeColors,
+                    fontFamily = fontFamily,
+                    isMonospace = isMonospace,
+                    fontColor = fontColor,
+                    onPreviewPercentChange = onPreviewPercentChange,
+                    onSelectStyle = onSelectBatteryStyle,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                SignalStyleSelectionSection(
+                    selectedWifiStyle = settings.wifiStyle,
+                    selectedMobileStyle = settings.mobileSignalStyle,
+                    wifiPreviewPercent = effectiveWifiPreviewPercent,
+                    mobilePreviewPercent = effectiveMobilePreviewPercent,
+                    palette = activeColors,
+                    onWifiPreviewPercentChange = onWifiPreviewPercentChange,
+                    onMobilePreviewPercentChange = onMobilePreviewPercentChange,
+                    onSelectWifiStyle = onSelectWifiStyle,
+                    onSelectMobileStyle = onSelectMobileSignalStyle,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
                 IndicatorPalettePreviewCard(
                     palette = activeColors,
                     modifier = Modifier
@@ -250,9 +277,78 @@ internal fun IndicatorColorsDialog(
                         textAlign = TextAlign.Center,
                     )
                 }
+            }
+        }
+    }
+}
 
-                Spacer(modifier = Modifier.height(14.dp))
+@Composable
+internal fun BatteryStyleQuickDialog(
+    settings: IndicatorColorSettings,
+    realBatteryPercent: Int = 100,
+    previewPercentOverride: Int? = null,
+    onPreviewPercentChange: (Int?) -> Unit = {},
+    fontFamily: FontFamily = FontFamily.Default,
+    isMonospace: Boolean = false,
+    fontColor: Color = PureWhite,
+    onSelectBatteryStyle: (BatteryIndicatorStyle) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val activeColors = settings.activeColors
+    val initialBatteryPreview = remember { realBatteryPercent.coerceIn(0, 100) }
+    val effectivePreviewPercent = (previewPercentOverride ?: initialBatteryPreview).coerceIn(0, 100)
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 440.dp)
+                .heightIn(max = 680.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
+                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .testTag("battery_quick_dialog"),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.battery_quick_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = PureWhite,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("battery_quick_dialog_title"),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("battery_quick_dialog_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_dialog),
+                        tint = SoftWhite,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 BatteryStyleSelectionSection(
                     selectedStyle = settings.batteryStyle,
                     previewPercent = effectivePreviewPercent,
@@ -262,10 +358,83 @@ internal fun IndicatorColorsDialog(
                     fontColor = fontColor,
                     onPreviewPercentChange = onPreviewPercentChange,
                     onSelectStyle = onSelectBatteryStyle,
+                    showHeader = false,
                 )
+            }
+        }
+    }
+}
 
-                Spacer(modifier = Modifier.height(14.dp))
+@Composable
+internal fun SignalStyleQuickDialog(
+    settings: IndicatorColorSettings,
+    realWifiPercent: Int = 100,
+    wifiPreviewPercentOverride: Int? = null,
+    onWifiPreviewPercentChange: (Int?) -> Unit = {},
+    realMobilePercent: Int = 100,
+    mobilePreviewPercentOverride: Int? = null,
+    onMobilePreviewPercentChange: (Int?) -> Unit = {},
+    onSelectWifiStyle: (SignalIndicatorStyle) -> Unit,
+    onSelectMobileSignalStyle: (SignalIndicatorStyle) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val activeColors = settings.activeColors
+    val initialWifiPreview = remember { realWifiPercent.coerceIn(0, 100) }
+    val initialMobilePreview = remember { realMobilePercent.coerceIn(0, 100) }
+    val effectiveWifiPreviewPercent = (wifiPreviewPercentOverride ?: initialWifiPreview).coerceIn(0, 100)
+    val effectiveMobilePreviewPercent = (mobilePreviewPercentOverride ?: initialMobilePreview).coerceIn(0, 100)
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 440.dp)
+                .heightIn(max = 680.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
+                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .testTag("signal_quick_dialog"),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.signal_quick_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = PureWhite,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("signal_quick_dialog_title"),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("signal_quick_dialog_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_dialog),
+                        tint = SoftWhite,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 SignalStyleSelectionSection(
                     selectedWifiStyle = settings.wifiStyle,
                     selectedMobileStyle = settings.mobileSignalStyle,
@@ -276,6 +445,7 @@ internal fun IndicatorColorsDialog(
                     onMobilePreviewPercentChange = onMobilePreviewPercentChange,
                     onSelectWifiStyle = onSelectWifiStyle,
                     onSelectMobileStyle = onSelectMobileSignalStyle,
+                    showHeader = false,
                 )
             }
         }
@@ -292,6 +462,7 @@ private fun BatteryStyleSelectionSection(
     fontColor: Color,
     onPreviewPercentChange: (Int?) -> Unit,
     onSelectStyle: (BatteryIndicatorStyle) -> Unit,
+    showHeader: Boolean = true,
 ) {
     Column(
         modifier = Modifier
@@ -302,47 +473,15 @@ private fun BatteryStyleSelectionSection(
             .padding(12.dp)
             .testTag("battery_style_section"),
     ) {
-        Text(
-            text = stringResource(R.string.battery_style_section_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = PureWhite,
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        val previewLabel = stringResource(R.string.battery_preview_level_label)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (showHeader) {
             Text(
-                text = previewLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = SoftWhite,
-            )
-            Text(
-                text = "$previewPercent%",
-                style = MaterialTheme.typography.labelMedium,
+                text = stringResource(R.string.battery_style_section_title),
+                style = MaterialTheme.typography.titleMedium,
                 color = PureWhite,
-                modifier = Modifier.testTag("battery_preview_level_value"),
             )
-        }
-        AppTouchSlider(
-            value = previewPercent.toFloat(),
-            valueRange = 0f..100f,
-            contentDescription = previewLabel,
-            thumbColor = indicatorColorForPercent(previewPercent, palette),
-            onValueChange = { raw ->
-                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
-            },
-            onValueChangeFinished = { raw ->
-                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
-            },
-            modifier = Modifier.testTag("battery_preview_level_slider"),
-        )
 
-        Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+        }
 
         val rows = remember { BatteryIndicatorStyle.entries.chunked(3) }
         Column(
@@ -377,6 +516,40 @@ private fun BatteryStyleSelectionSection(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val previewLabel = stringResource(R.string.battery_preview_level_label)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = previewLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftWhite,
+            )
+            Text(
+                text = "$previewPercent%",
+                style = MaterialTheme.typography.labelMedium,
+                color = PureWhite,
+                modifier = Modifier.testTag("battery_preview_level_value"),
+            )
+        }
+        AppTouchSlider(
+            value = previewPercent.toFloat(),
+            valueRange = 0f..100f,
+            contentDescription = previewLabel,
+            thumbColor = indicatorColorForPercent(previewPercent, palette),
+            onValueChange = { raw ->
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+            },
+            onValueChangeFinished = { raw ->
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+            },
+            modifier = Modifier.testTag("battery_preview_level_slider"),
+        )
     }
 }
 
@@ -461,6 +634,7 @@ private fun SignalStyleSelectionSection(
     onMobilePreviewPercentChange: (Int?) -> Unit,
     onSelectWifiStyle: (SignalIndicatorStyle) -> Unit,
     onSelectMobileStyle: (SignalIndicatorStyle) -> Unit,
+    showHeader: Boolean = true,
 ) {
     Column(
         modifier = Modifier
@@ -471,13 +645,15 @@ private fun SignalStyleSelectionSection(
             .padding(12.dp)
             .testTag("signal_style_section"),
     ) {
-        Text(
-            text = stringResource(R.string.signal_style_section_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = PureWhite,
-        )
+        if (showHeader) {
+            Text(
+                text = stringResource(R.string.signal_style_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = PureWhite,
+            )
 
-        Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
         SignalStyleSubsection(
             title = stringResource(R.string.signal_wifi_section_title),
@@ -545,40 +721,6 @@ private fun SignalStyleSubsection(
             color = PureWhite,
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        val previewLabel = stringResource(R.string.signal_preview_level_label)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = previewLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = SoftWhite,
-            )
-            Text(
-                text = "$previewPercent%",
-                style = MaterialTheme.typography.labelMedium,
-                color = PureWhite,
-                modifier = Modifier.testTag(valueTag),
-            )
-        }
-        AppTouchSlider(
-            value = previewPercent.toFloat(),
-            valueRange = 0f..100f,
-            contentDescription = "$title: $previewLabel",
-            thumbColor = indicatorColorForPercent(previewPercent, palette),
-            onValueChange = { raw ->
-                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
-            },
-            onValueChangeFinished = { raw ->
-                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
-            },
-            modifier = Modifier.testTag(sliderTag),
-        )
-
         Spacer(modifier = Modifier.height(8.dp))
 
         val rows = remember(styles) { styles.chunked(3) }
@@ -613,6 +755,40 @@ private fun SignalStyleSubsection(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val previewLabel = stringResource(R.string.signal_preview_level_label)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = previewLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftWhite,
+            )
+            Text(
+                text = "$previewPercent%",
+                style = MaterialTheme.typography.labelMedium,
+                color = PureWhite,
+                modifier = Modifier.testTag(valueTag),
+            )
+        }
+        AppTouchSlider(
+            value = previewPercent.toFloat(),
+            valueRange = 0f..100f,
+            contentDescription = "$title: $previewLabel",
+            thumbColor = indicatorColorForPercent(previewPercent, palette),
+            onValueChange = { raw ->
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+            },
+            onValueChangeFinished = { raw ->
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+            },
+            modifier = Modifier.testTag(sliderTag),
+        )
     }
 }
 

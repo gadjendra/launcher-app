@@ -49,9 +49,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -260,6 +262,7 @@ fun LauncherScreen(
     onSetClockShowSeconds: (Boolean) -> Unit = {},
     onSetClockShowDateNearClock: (Boolean) -> Unit = {},
     onResetClockSettings: () -> Unit = {},
+    onDismissGesturesHint: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -276,10 +279,13 @@ fun LauncherScreen(
     var isIconStyleDialogOpen by remember { mutableStateOf(false) }
     var isWallpaperDialogOpen by remember { mutableStateOf(false) }
     var isIndicatorColorsDialogOpen by remember { mutableStateOf(false) }
+    var isBatteryQuickDialogOpen by remember { mutableStateOf(false) }
+    var isSignalQuickDialogOpen by remember { mutableStateOf(false) }
     val batteryPreviewPercentState = remember { mutableStateOf<Int?>(null) }
     val wifiPreviewPercentState = remember { mutableStateOf<Int?>(null) }
     val mobilePreviewPercentState = remember { mutableStateOf<Int?>(null) }
     var isFontDialogOpen by remember { mutableStateOf(false) }
+    var isAlphabetDialogOpen by remember { mutableStateOf(false) }
     var isClockDialogOpen by remember { mutableStateOf(false) }
     var isSettingsHubOpen by remember { mutableStateOf(false) }
     var isAboutDialogOpen by remember { mutableStateOf(false) }
@@ -289,10 +295,13 @@ fun LauncherScreen(
             selectedBucketState.value = null
             isIconStyleDialogOpen = false
             isIndicatorColorsDialogOpen = false
+            isBatteryQuickDialogOpen = false
+            isSignalQuickDialogOpen = false
             batteryPreviewPercentState.value = null
             wifiPreviewPercentState.value = null
             mobilePreviewPercentState.value = null
             isFontDialogOpen = false
+            isAlphabetDialogOpen = false
             isClockDialogOpen = false
             isSettingsHubOpen = false
             isAboutDialogOpen = false
@@ -314,7 +323,10 @@ fun LauncherScreen(
         enabled = isAboutDialogOpen ||
             isClockDialogOpen ||
             isFontDialogOpen ||
+            isAlphabetDialogOpen ||
             isIndicatorColorsDialogOpen ||
+            isBatteryQuickDialogOpen ||
+            isSignalQuickDialogOpen ||
             isWallpaperDialogOpen ||
             isIconStyleDialogOpen ||
             isSettingsHubOpen ||
@@ -326,9 +338,19 @@ fun LauncherScreen(
             isAboutDialogOpen -> isAboutDialogOpen = false
             isClockDialogOpen -> isClockDialogOpen = false
             isFontDialogOpen -> isFontDialogOpen = false
+            isAlphabetDialogOpen -> isAlphabetDialogOpen = false
             isIndicatorColorsDialogOpen -> {
                 isIndicatorColorsDialogOpen = false
                 batteryPreviewPercentState.value = null
+                wifiPreviewPercentState.value = null
+                mobilePreviewPercentState.value = null
+            }
+            isBatteryQuickDialogOpen -> {
+                isBatteryQuickDialogOpen = false
+                batteryPreviewPercentState.value = null
+            }
+            isSignalQuickDialogOpen -> {
+                isSignalQuickDialogOpen = false
                 wifiPreviewPercentState.value = null
                 mobilePreviewPercentState.value = null
             }
@@ -390,7 +412,13 @@ fun LauncherScreen(
     val onBatteryLongPress = remember(focusManager) {
         {
             focusManager.clearFocus()
-            isIndicatorColorsDialogOpen = true
+            isBatteryQuickDialogOpen = true
+        }
+    }
+    val onSignalLongPress = remember(focusManager) {
+        {
+            focusManager.clearFocus()
+            isSignalQuickDialogOpen = true
         }
     }
     val onEmptySpaceTap = remember(focusManager) {
@@ -488,6 +516,7 @@ fun LauncherScreen(
                     onDismissPopup = onDismissPopup,
                     onLongClickClock = onClockLongPress,
                     onLongClickBatteryRing = onBatteryLongPress,
+                    onLongClickSignal = onSignalLongPress,
                     onOpenSettingsHub = onOpenSettingsHub,
                     onTapHomeEmptySpace = onEmptySpaceTap,
                     onLongPressHomeEmptySpace = onEmptySpaceLongPress,
@@ -517,6 +546,30 @@ fun LauncherScreen(
                         isWallpaperDialogOpen = false
                         onClearWallpaperError()
                     },
+                )
+            }
+
+            val showGesturesHintOverlay = uiState.showGesturesHint &&
+                !isSettingsHubOpen &&
+                !isClockDialogOpen &&
+                !isFontDialogOpen &&
+                !isAlphabetDialogOpen &&
+                !isIndicatorColorsDialogOpen &&
+                !isBatteryQuickDialogOpen &&
+                !isSignalQuickDialogOpen &&
+                !isIconStyleDialogOpen &&
+                !isWallpaperDialogOpen &&
+                !isAboutDialogOpen &&
+                uiState.wallpaperCropSession == null &&
+                !uiState.cityPickerState.isOpen &&
+                uiState.selectedAppForMenu == null
+            if (showGesturesHintOverlay) {
+                GesturesHintCard(
+                    onDismiss = onDismissGesturesHint,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
                 )
             }
         } // closes root Wallpaper Box
@@ -601,7 +654,7 @@ fun LauncherScreen(
         } else {
             0
         }
-        val realMobilePreviewPercent = (realCellular.bars.coerceIn(0, 4) * 25).coerceIn(0, 100)
+        val realMobilePreviewPercent = (realCellular.percent ?: (realCellular.bars.coerceIn(0, 4) * 25)).coerceIn(0, 100)
         IndicatorColorsDialog(
             settings = uiState.indicatorColorSettings,
             realBatteryPercent = realBattery.percent,
@@ -634,6 +687,51 @@ fun LauncherScreen(
         )
     }
 
+    if (isBatteryQuickDialogOpen) {
+        val realBattery by activeStreams.battery.collectAsStateWithLifecycle()
+        BatteryStyleQuickDialog(
+            settings = uiState.indicatorColorSettings,
+            realBatteryPercent = realBattery.percent,
+            previewPercentOverride = batteryPreviewPercentState.value,
+            onPreviewPercentChange = { batteryPreviewPercentState.value = it },
+            fontFamily = fontOption.fontFamily,
+            isMonospace = fontOption.isMonospace,
+            fontColor = fontColor,
+            onSelectBatteryStyle = onSelectBatteryStyle,
+            onDismiss = {
+                isBatteryQuickDialogOpen = false
+                batteryPreviewPercentState.value = null
+            },
+        )
+    }
+
+    if (isSignalQuickDialogOpen) {
+        val realCellular by activeStreams.cellular.collectAsStateWithLifecycle()
+        val realWifi by activeStreams.wifi.collectAsStateWithLifecycle()
+        val realWifiPreviewPercent = if (realWifi.isConnected) {
+            realWifi.percent.coerceIn(0, 100)
+        } else {
+            0
+        }
+        val realMobilePreviewPercent = (realCellular.percent ?: (realCellular.bars.coerceIn(0, 4) * 25)).coerceIn(0, 100)
+        SignalStyleQuickDialog(
+            settings = uiState.indicatorColorSettings,
+            realWifiPercent = realWifiPreviewPercent,
+            wifiPreviewPercentOverride = wifiPreviewPercentState.value,
+            onWifiPreviewPercentChange = { wifiPreviewPercentState.value = it },
+            realMobilePercent = realMobilePreviewPercent,
+            mobilePreviewPercentOverride = mobilePreviewPercentState.value,
+            onMobilePreviewPercentChange = { mobilePreviewPercentState.value = it },
+            onSelectWifiStyle = onSelectWifiStyle,
+            onSelectMobileSignalStyle = onSelectMobileSignalStyle,
+            onDismiss = {
+                isSignalQuickDialogOpen = false
+                wifiPreviewPercentState.value = null
+                mobilePreviewPercentState.value = null
+            },
+        )
+    }
+
     if (isFontDialogOpen) {
         FontSettingsDialog(
             settings = uiState.fontSettings,
@@ -645,9 +743,16 @@ fun LauncherScreen(
             onSelectTextStyle = onSelectTextStyle,
             onUpdateTextStyleStrength = onUpdateTextStyleStrengthChange,
             onReset = onResetFontSettings,
+            onDismiss = { isFontDialogOpen = false },
+        )
+    }
+
+    if (isAlphabetDialogOpen) {
+        AlphabetSettingsDialog(
+            settings = uiState.fontSettings,
             onUpdateAlphabetSettings = onUpdateAlphabetSettingsChange,
             onResetAlphabet = onResetAlphabetSettings,
-            onDismiss = { isFontDialogOpen = false },
+            onDismiss = { isAlphabetDialogOpen = false },
         )
     }
 
@@ -682,7 +787,10 @@ fun LauncherScreen(
     val showSettingsHub = isSettingsHubOpen &&
         !isClockDialogOpen &&
         !isFontDialogOpen &&
+        !isAlphabetDialogOpen &&
         !isIndicatorColorsDialogOpen &&
+        !isBatteryQuickDialogOpen &&
+        !isSignalQuickDialogOpen &&
         !isIconStyleDialogOpen &&
         !isWallpaperDialogOpen &&
         uiState.wallpaperCropSession == null &&
@@ -690,6 +798,8 @@ fun LauncherScreen(
     if (showSettingsHub) {
         SettingsHubDialog(
             onOpenFontSettings = { isFontDialogOpen = true },
+            onOpenClockSettings = { isClockDialogOpen = true },
+            onOpenAlphabetSettings = { isAlphabetDialogOpen = true },
             onOpenIndicators = { isIndicatorColorsDialogOpen = true },
             onOpenIconStyle = { isIconStyleDialogOpen = true },
             onOpenWallpaper = { isWallpaperDialogOpen = true },
@@ -726,6 +836,7 @@ internal fun LauncherHomeContent(
     onDismissPopup: () -> Unit = {},
     onLongClickClock: () -> Unit = {},
     onLongClickBatteryRing: () -> Unit = {},
+    onLongClickSignal: () -> Unit = {},
     onOpenSettingsHub: () -> Unit = {},
     onTapHomeEmptySpace: () -> Unit = {},
     onLongPressHomeEmptySpace: () -> Unit = {},
@@ -796,6 +907,7 @@ internal fun LauncherHomeContent(
                 interactive = interactive,
                 tagPrefix = tagPrefix,
                 onLongClickClock = onLongClickClock,
+                onLongClickSignal = onLongClickSignal,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -2083,6 +2195,7 @@ private fun TopLeftStatusCluster(
     interactive: Boolean,
     tagPrefix: String,
     onLongClickClock: () -> Unit,
+    onLongClickSignal: () -> Unit = {},
     modifier: Modifier = Modifier,
     clockSettings: ClockSettings = ClockSettings(),
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
@@ -2126,8 +2239,10 @@ private fun TopLeftStatusCluster(
             fontColor = fontColor,
             textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
+            interactive = interactive,
             disableAnimations = !interactive,
             tagPrefix = tagPrefix,
+            onLongClickSignal = onLongClickSignal,
         )
         Spacer(modifier = Modifier.height(6.dp))
         WifiStatusRow(
@@ -2138,8 +2253,10 @@ private fun TopLeftStatusCluster(
             fontColor = fontColor,
             textRenderSpec = textRenderSpec,
             textMeasurer = textMeasurer,
+            interactive = interactive,
             disableAnimations = !interactive,
             tagPrefix = tagPrefix,
+            onLongClickSignal = onLongClickSignal,
         )
     }
 }
@@ -2255,10 +2372,21 @@ private fun CellularAndTrafficRow(
     fontOption: LauncherFontOption,
     fontColor: Color,
     textMeasurer: TextMeasurer,
+    interactive: Boolean,
     disableAnimations: Boolean,
     tagPrefix: String,
+    onLongClickSignal: () -> Unit = {},
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
+    val gestureModifier = if (interactive) {
+        Modifier.pointerInput(onLongClickSignal) {
+            detectTapGestures(
+                onLongPress = { onLongClickSignal() },
+            )
+        }
+    } else {
+        Modifier
+    }
     CellularStatusPart(
         cellularFlow = cellularFlow,
         mobileSignalStyle = mobileSignalStyle,
@@ -2272,7 +2400,9 @@ private fun CellularAndTrafficRow(
         tagPrefix = tagPrefix,
         modifier = Modifier
             .fillMaxWidth()
-            .height(24.dp),
+            .height(24.dp)
+            .then(gestureModifier)
+            .testTag("${tagPrefix}cellular_status_row"),
     )
 }
 
@@ -2305,7 +2435,22 @@ private fun CellularStatusPart(
             )
         }
     }
-    val networkDisplay = if (isSignalLost) "" else cellular.networkType
+    val hasNetwork = cellular.networkType.isNotEmpty() || cellular.bars > 0 || (cellular.percent ?: 0) > 0
+    val showPercentLabel = mobileSignalStyle != SignalIndicatorStyle.DIGITS && (previewPercent != null || hasNetwork)
+    val resolvedSmoothPercent = (previewPercent ?: cellular.percent ?: (cellular.bars.coerceIn(0, 4) * 25)).coerceIn(0, 100)
+    val smoothTargetPercent = resolvedSmoothPercent.toFloat()
+    val percentLabelAnim = remember { Animatable(smoothTargetPercent) }
+    LaunchedEffect(smoothTargetPercent, hasNetwork, previewPercent, disableAnimations) {
+        if (disableAnimations || (previewPercent == null && !hasNetwork)) {
+            percentLabelAnim.snapTo(smoothTargetPercent)
+        } else {
+            percentLabelAnim.animateTo(
+                targetValue = smoothTargetPercent,
+                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+            )
+        }
+    }
+    val networkDisplay = cellular.networkType
     val baseTitle = MaterialTheme.typography.titleMedium
     val networkStyle = remember(baseTitle, fontOption) {
         baseTitle.copy(
@@ -2339,6 +2484,21 @@ private fun CellularStatusPart(
                 textRenderSpec = textRenderSpec,
                 modifier = Modifier.testTag("${tagPrefix}cellular_signal_indicator"),
             )
+            if (showPercentLabel) {
+                Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
+                val percentColor = indicatorColorForPercent(percentLabelAnim.value, paletteColors)
+                LauncherStyledText(
+                    text = "${resolvedSmoothPercent}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = percentColor,
+                    textRenderSpec = textRenderSpec,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .wrapContentHeight(Alignment.CenterVertically)
+                        .testTag("${tagPrefix}cellular_percent_text"),
+                )
+            }
             Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
             AutoFitEndEllipsisText(
                 text = networkDisplay,
@@ -2387,8 +2547,10 @@ private fun WifiStatusRow(
     paletteColors: IndicatorPaletteColors,
     fontColor: Color,
     textMeasurer: TextMeasurer,
+    interactive: Boolean,
     disableAnimations: Boolean,
     tagPrefix: String,
+    onLongClickSignal: () -> Unit = {},
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val wifi by wifiFlow.collectAsStateWithLifecycle()
@@ -2408,12 +2570,23 @@ private fun WifiStatusRow(
         }
     }
     val wifiDescription = stringResource(R.string.wifi_strength_description, displayedWifiPercent)
+    val gestureModifier = if (interactive) {
+        Modifier.pointerInput(onLongClickSignal) {
+            detectTapGestures(
+                onLongPress = { onLongClickSignal() },
+            )
+        }
+    } else {
+        Modifier
+    }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(18.dp)
-            .semantics { contentDescription = wifiDescription },
+            .semantics { contentDescription = wifiDescription }
+            .then(gestureModifier)
+            .testTag("${tagPrefix}wifi_status_row"),
     ) {
         val barWidth = computeSharedSignalBarWidth(maxWidth)
         Row(
@@ -3875,3 +4048,92 @@ private fun SheetActionItem(
         }
     }
 }
+
+@Composable
+private fun GesturesHintCard(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val textMeasurer = rememberTextMeasurer(cacheSize = 16)
+    val lines = listOf(
+        stringResource(R.string.gestures_hint_line_clock),
+        stringResource(R.string.gestures_hint_line_battery),
+        stringResource(R.string.gestures_hint_line_signal),
+        stringResource(R.string.gestures_hint_line_gear),
+        stringResource(R.string.gestures_hint_line_empty),
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .widthIn(max = 380.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(ObsidianSurface)
+            .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
+            .pointerInput(Unit) {
+                detectTapGestures { }
+            }
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .testTag("gestures_hint_card"),
+    ) {
+        Text(
+            text = stringResource(R.string.gestures_hint_title),
+            style = MaterialTheme.typography.headlineSmall,
+            color = PureWhite,
+            modifier = Modifier.testTag("gestures_hint_title"),
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(VoidBlack)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            lines.forEachIndexed { index, line ->
+                AutoFitEndEllipsisText(
+                    text = line,
+                    baseStyle = MaterialTheme.typography.bodySmall,
+                    color = SoftWhite,
+                    minScale = 0.72f,
+                    contentAlignment = Alignment.CenterStart,
+                    textMeasurer = textMeasurer,
+                    modifier = Modifier.fillMaxWidth(),
+                    textModifier = Modifier.testTag("gestures_hint_line_$index"),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ObsidianSurfaceVariant)
+                .border(
+                    width = 1.dp,
+                    color = PureWhite.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .testTag("gestures_hint_confirm_button"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.gestures_hint_confirm),
+                style = MaterialTheme.typography.titleMedium,
+                color = PureWhite,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+

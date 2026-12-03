@@ -472,7 +472,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("35%").assertIsDisplayed()
 
-        statusFlow.value = sampleStatus().copy(cellularBars = 0, wifiPercent = 0, isWifiConnected = false)
+        statusFlow.value = sampleStatus().copy(cellularBars = 0, networkType = "", wifiPercent = 0, isWifiConnected = false)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("0%").assertIsDisplayed()
     }
@@ -2395,13 +2395,15 @@ class ExampleRobolectricTest {
         // Default is Classic
         assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, viewModel.uiState.value.indicatorColorSettings.selectedPreset)
 
-        // Long press battery ring opens "Цвета индикаторов" dialog without triggering demo mode
-        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        // Open full "Индикаторы" dialog via Settings Hub without triggering demo mode
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("indicator_colors_dialog").assertIsDisplayed()
-        composeRule.onNodeWithText("Цвета индикаторов").assertIsDisplayed()
-        composeRule.onNodeWithTag("indicator_preview_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("indicator_colors_dialog_title").assertTextEquals("Индикаторы")
+        composeRule.onNodeWithTag("indicator_preview_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().assertIsNotEnabled()
 
         // Select "Холодная" -> applies immediately
@@ -2563,10 +2565,11 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("72%")
         composeRule.onNodeWithTag("battery_charging_bolt").assertIsDisplayed()
 
-        // Long press battery indicator opens dialog with "Стиль индикатора заряда"
+        // Long press battery indicator opens quick menu "Заряд"
         composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("battery_quick_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("battery_style_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("72%")
 
@@ -2591,7 +2594,7 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("battery_style_${style.id}").performScrollTo().assertIsDisplayed()
         }
 
-        // Selecting new styles Куб, Луна, Вихрь, Цифры updates state
+        // Selecting new styles Куб, Луна, Спираль, Цифры updates state
         composeRule.onNodeWithTag("battery_style_cube").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.BatteryIndicatorStyle.CUBE, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
@@ -2609,9 +2612,9 @@ class ExampleRobolectricTest {
         assertEquals(com.example.data.BatteryIndicatorStyle.LEVEL_DIGITS, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
 
         // Closing dialog restores real battery percentage on home screen while keeping selected style
-        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.onNodeWithTag("battery_quick_dialog_close").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("indicator_colors_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("battery_quick_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("72%")
         assertEquals(com.example.data.BatteryIndicatorStyle.LEVEL_DIGITS, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
 
@@ -2992,9 +2995,10 @@ class ExampleRobolectricTest {
         assertEquals(com.example.data.SignalIndicatorStyle.STEPS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("64%")
 
-        // Long press battery indicator opens dialog with "Стиль индикаторов сети и Wi-Fi" -> Wi-Fi and Мобильная сеть
-        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        // Long press Wi-Fi row opens quick menu "Сеть и Wi-Fi" -> Wi-Fi and Мобильная сеть
+        composeRule.onNodeWithTag("wifi_status_row").performTouchInput { longClick() }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("signal_quick_dialog").assertIsDisplayed()
 
         composeRule.onNodeWithTag("signal_style_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("wifi_style_section").performScrollTo().assertIsDisplayed()
@@ -3059,9 +3063,9 @@ class ExampleRobolectricTest {
         assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
 
         // Closing dialog restores real Wi-Fi signal while keeping both chosen styles
-        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("indicator_colors_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("signal_quick_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("64%")
         assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
@@ -3115,20 +3119,29 @@ class ExampleRobolectricTest {
         val classicWifiIcon = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val classicWifiPercent = composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
+        val eightDpPx = with(composeRule.density) { 8.dp.toPx() }
         horizontalMobileStyles.forEach { mobileStyle ->
             viewModel.onSelectMobileSignalStyle(mobileStyle)
+            viewModel.onSelectWifiStyle(mobileStyle)
             composeRule.waitForIdle()
 
+            val wifiBarForStyle = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val cellularIcon = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val cellularBar = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val cellularPercent = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val networkType = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
             assertEquals("Cellular icon left must match Wi-Fi icon left for ${mobileStyle.id}", classicWifiIcon.left, cellularIcon.left, 1.5f)
             assertEquals("Cellular bar left must match Wi-Fi bar left for ${mobileStyle.id}", classicWifiBar.left, cellularBar.left, 1.5f)
             assertEquals("Cellular bar right must match Wi-Fi bar right for ${mobileStyle.id}", classicWifiBar.right, cellularBar.right, 1.5f)
-            assertEquals("Cellular bar width must match Wi-Fi bar width for ${mobileStyle.id}", classicWifiBar.width, cellularBar.width, 1.5f)
-            assertEquals("Network type left must match Wi-Fi percent left for ${mobileStyle.id}", classicWifiPercent.left, networkType.left, 1.5f)
+            assertEquals("Cellular bar width must match Wi-Fi bar width for ${mobileStyle.id}", wifiBarForStyle.width, cellularBar.width, 1.5f)
+            assertEquals("Cellular bar height must match Wi-Fi bar height for ${mobileStyle.id}", wifiBarForStyle.height, cellularBar.height, 1.5f)
+            assertEquals("Cellular percent left must match Wi-Fi percent left for ${mobileStyle.id}", classicWifiPercent.left, cellularPercent.left, 1.5f)
+            assertEquals("8dp gap after horizontal indicator before cellular percent for ${mobileStyle.id}", eightDpPx, cellularPercent.left - cellularBar.right, 2.0f)
+            assertEquals("8dp gap after cellular percent before network type for ${mobileStyle.id}", eightDpPx, networkType.left - cellularPercent.right, 2.5f)
         }
+        viewModel.onSelectWifiStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
+        composeRule.waitForIdle()
 
         // Verify all horizontal Wi-Fi styles also share exact bar start, end, and width
         horizontalWifiStyles.forEach { wifiStyle ->
@@ -3142,8 +3155,7 @@ class ExampleRobolectricTest {
             assertEquals("Wi-Fi percent left must align for ${wifiStyle.id}", classicWifiPercent.left, wifiPercent.left, 1.5f)
         }
 
-        // Compact mobile styles (STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON, VORTEX, HONEYCOMB) keep leading icon + 8dp gap + compact indicator + 8dp gap + network type without moving neighbors
-        val eightDpPx = with(composeRule.density) { 8.dp.toPx() }
+        // Compact mobile styles (STEPS, VERTICAL_BAR, ARCS, DIGITS, CUBE, MOON, VORTEX, HONEYCOMB) keep leading icon + 8dp gap + compact indicator + 8dp gap + percent + 8dp gap + network type (except DIGITS which omits duplicate percent)
         listOf(
             com.example.data.SignalIndicatorStyle.STEPS,
             com.example.data.SignalIndicatorStyle.VERTICAL_BAR,
@@ -3163,16 +3175,24 @@ class ExampleRobolectricTest {
             assertEquals("8dp gap after mobile leading icon for ${compactStyle.id}", eightDpPx, cellularBounds.left - leadingIconBounds.right, 2.0f)
             assertEquals("Compact mobile indicator starts at Wi-Fi bar left for ${compactStyle.id}", classicWifiBar.left, cellularBounds.left, 1.5f)
             assertTrue("Compact mobile indicator keeps compact width for ${compactStyle.id}", cellularBounds.width < classicWifiBar.width * 0.5f)
-            assertEquals("8dp gap before network type text for ${compactStyle.id}", eightDpPx, networkBounds.left - cellularBounds.right, 2.5f)
+            if (compactStyle == com.example.data.SignalIndicatorStyle.DIGITS) {
+                assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
+                assertEquals("8dp gap before network type text for DIGITS", eightDpPx, networkBounds.left - cellularBounds.right, 2.5f)
+            } else {
+                val percentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                assertEquals("8dp gap before mobile percent for ${compactStyle.id}", eightDpPx, percentBounds.left - cellularBounds.right, 2.0f)
+                assertEquals("8dp gap before network type text for ${compactStyle.id}", eightDpPx, networkBounds.left - percentBounds.right, 2.5f)
+            }
             assertEquals(initialClockTop, composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot.top, 1.5f)
             assertEquals(initialOperatorTop, composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.top, 1.5f)
             assertEquals(initialRingLeft, composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot.left, 1.5f)
         }
 
-        // Loss of signal updates immediately to 0%
-        statusFlow.value = sampleStatus().copy(cellularBars = 0, wifiPercent = 0, isWifiConnected = false)
+        // Loss of signal updates immediately to 0% for Wi-Fi and hides mobile percentage when out of service
+        statusFlow.value = sampleStatus().copy(cellularBars = 0, networkType = "", wifiPercent = 0, isWifiConnected = false)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("0%")
+        assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
@@ -3236,8 +3256,8 @@ class ExampleRobolectricTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(baselineResults) }
         val baselineFontSize = baselineResults.first().layoutInput.style.fontSize
 
-        // Select Wi-Fi DIGITS and Mobile DIGITS inside dialog and verify independent sliders/previews
-        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        // Select Wi-Fi DIGITS and Mobile DIGITS inside "Сеть и Wi-Fi" quick dialog and verify independent sliders/previews
+        composeRule.onNodeWithTag("wifi_status_row").performTouchInput { longClick() }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("wifi_preview_level_slider").performScrollTo()
@@ -3260,7 +3280,7 @@ class ExampleRobolectricTest {
         assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
 
         // Close dialog to verify real values on home screen
-        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
         composeRule.waitForIdle()
 
         // Wi-Fi DIGITS: no bar, icon stays on left, number starts where bar started, compact width, same font size, level color
@@ -3336,23 +3356,25 @@ class ExampleRobolectricTest {
             "mobile_style_cube" to com.example.data.SignalIndicatorStyle.CUBE,
             "mobile_style_moon" to com.example.data.SignalIndicatorStyle.MOON,
         ).forEach { (tileTag, style) ->
-            composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+            composeRule.onNodeWithTag("cellular_status_row").performTouchInput { longClick() }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag(tileTag).performScrollTo().performClick()
             composeRule.waitForIdle()
             assertEquals(style, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
-            composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+            composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
             composeRule.waitForIdle()
 
             val iconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val bounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val percentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val netBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertEquals(baselineWifiIconBounds.left, iconBounds.left, 1.5f)
             assertEquals(baselineWifiBarBounds.left, bounds.left, 1.5f)
             assertEquals(with(density) { 8.dp.toPx() }, bounds.left - iconBounds.right, 2.0f)
             assertEquals(with(density) { 20.dp.toPx() }, bounds.width, 1.5f)
             assertEquals(with(density) { 20.dp.toPx() }, bounds.height, 1.5f)
-            assertEquals(with(density) { 8.dp.toPx() }, netBounds.left - bounds.right, 2.5f)
+            assertEquals(with(density) { 8.dp.toPx() }, percentBounds.left - bounds.right, 2.0f)
+            assertEquals(with(density) { 8.dp.toPx() }, netBounds.left - percentBounds.right, 2.5f)
             assertEquals(baselineOperatorHeight, composeRule.onNodeWithTag("operator_text").fetchSemanticsNode().boundsInRoot.height, 1.5f)
             assertEquals(baselineCellularRowBottom, netBounds.bottom, 1.5f)
         }
@@ -3401,8 +3423,10 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // Open Indicators dialog; sliders start at real values (72%, 64%, 75%)
-        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        // Open full Indicators dialog via Settings Hub; sliders start at real values (72%, 64%, 75%)
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("72%")
         composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("64%")
@@ -3440,7 +3464,7 @@ class ExampleRobolectricTest {
         // Closing dialog and reopening re-initializes slider snapshot from live phone status
         composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("41%")
         composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("88%")
@@ -3661,6 +3685,7 @@ class ExampleRobolectricTest {
         val wifiBarBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val cellularIconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val honeycombBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val cellularPercentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
         assertEquals(wifiIconBounds.left, cellularIconBounds.left, 1.5f)
@@ -3668,7 +3693,8 @@ class ExampleRobolectricTest {
         assertEquals(sixteenDpPx, cellularIconBounds.height, 1.5f)
         assertEquals(eightDpPx, honeycombBounds.left - cellularIconBounds.right, 2.0f)
         assertEquals(wifiBarBounds.left, honeycombBounds.left, 1.5f)
-        assertEquals(eightDpPx, networkBounds.left - honeycombBounds.right, 2.5f)
+        assertEquals(eightDpPx, cellularPercentBounds.left - honeycombBounds.right, 2.0f)
+        assertEquals(eightDpPx, networkBounds.left - cellularPercentBounds.right, 2.5f)
         val networkLayout = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(networkLayout) }
@@ -3695,6 +3721,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+        assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("—", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(
             cellIconTopBeforeZero,
@@ -3708,10 +3735,10 @@ class ExampleRobolectricTest {
         )
         assertEquals(com.example.ui.theme.AshGray, com.example.ui.cellularLeadingIconColor(0f, com.example.ui.theme.AshGray))
 
-        // Even if cached networkType is non-empty while cellularBars == 0 (0%), show nothing; restoring bars restores networkType
-        statusFlow.value = statusFlow.value.copy(cellularBars = 0, networkType = "LTE")
+        // If registered on mobile network even with 0 signal bars, networkType still displays; restoring bars keeps it
+        statusFlow.value = statusFlow.value.copy(cellularBars = 0, networkType = "3G")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("3G")
 
         statusFlow.value = statusFlow.value.copy(cellularBars = 3, networkType = "5G")
         composeRule.waitForIdle()
@@ -4594,8 +4621,10 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_close").performClick()
         composeRule.waitForIdle()
 
-        // 2. Open "Цвета индикаторов" -> "Свои цвета" and verify its 14 swatches & unified hue slider
-        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        // 2. Open "Индикаторы" from hub -> "Свои цвета" and verify its 14 swatches & unified hue slider
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
         composeRule.waitForIdle()
         val indDialogBounds = composeRule.onNodeWithTag("indicator_colors_dialog").fetchSemanticsNode().boundsInRoot
         composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performClick()
@@ -4801,7 +4830,9 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         // 3. Indicator colors custom hue slider stays put while dragging & after lift
-        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -5175,6 +5206,149 @@ class ExampleRobolectricTest {
         monitor.stop() // Idempotent stop
     }
 
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `mobile network type shows registered label when data is disconnected and shows nothing when out of service`() {
+        // 1. Resolution rules: voice or data registration IN_SERVICE resolves short label without active data connection
+        assertEquals(
+            "3G",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                    registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+                    voiceNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_HSPA,
+                    hasWwanRegistrationInfo = true,
+                ),
+                dataConnectionNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN,
+                cmMobileConnected = false,
+            ),
+        )
+        assertEquals(
+            "4G",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                    registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+                    dataNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+                    hasWwanRegistrationInfo = true,
+                ),
+                cmMobileConnected = false,
+            ),
+        )
+        assertEquals(
+            "5G",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                    registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+                    dataNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+                    hasWwanRegistrationInfo = true,
+                ),
+                displayNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+                displayOverrideNetworkType = 3, // OVERRIDE_NETWORK_TYPE_NR_NSA
+                cmMobileConnected = false,
+            ),
+        )
+        // Stale 5G override does not hide 3G when registration falls back to HSPA
+        assertEquals(
+            "3G",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                    registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+                    voiceNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_HSPA,
+                    hasWwanRegistrationInfo = true,
+                ),
+                displayOverrideNetworkType = 3,
+                cmMobileConnected = false,
+            ),
+        )
+        // OUT_OF_SERVICE clears label even if cached TelephonyDisplayInfo or TelephonyManager types remain non-unknown
+        assertEquals(
+            "",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = com.example.data.CellularServiceStateSnapshot(
+                    registrationStatus = com.example.data.CellularRegistrationStatus.OUT_OF_SERVICE,
+                    hasWwanRegistrationInfo = true,
+                ),
+                displayNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+                displayOverrideNetworkType = 3,
+                tmDataNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+                tmVoiceNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_HSPA,
+                cmMobileConnected = false,
+            ),
+        )
+
+        // 2. End-to-end SystemStatusMonitor + LauncherScreen with TelephonyManager shadow
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        Shadows.shadowOf(context).grantPermissions(
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.ACCESS_NETWORK_STATE,
+        )
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+        val shadowTm = Shadows.shadowOf(tm)
+        shadowTm.setDataState(android.telephony.TelephonyManager.DATA_DISCONNECTED)
+        shadowTm.setDataNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN)
+        shadowTm.setVoiceNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_HSPA)
+        shadowTm.setServiceState(
+            android.telephony.ServiceState().apply {
+                state = android.telephony.ServiceState.STATE_IN_SERVICE
+            },
+        )
+
+        val monitor = SystemStatusMonitor(context = context)
+        monitor.start()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("3G", monitor.status.value.networkType)
+        assertEquals("3G", monitor.streams.cellular.value.networkType)
+
+        val viewModel = LauncherViewModel(repository = FakeAppsRepository(apps = emptyList()))
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    statusStreams = monitor.streams,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Registered with mobile data disconnected -> shows "3G" and percentage on home screen
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("3G")
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertIsDisplayed()
+        val initialIconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val initialIndicatorBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val initialWifiIconTop = composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+
+        // Transition to OUT_OF_SERVICE -> text becomes empty without dash, percentage is hidden, rest of layout stays intact
+        shadowTm.setServiceState(
+            android.telephony.ServiceState().apply {
+                state = android.telephony.ServiceState.STATE_OUT_OF_SERVICE
+            },
+        )
+        monitor.refreshNow()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        composeRule.waitForIdle()
+
+        assertEquals("", monitor.status.value.networkType)
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+        assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("—", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(initialIconBounds, composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
+        assertEquals(initialIndicatorBounds, composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
+        assertEquals(initialWifiIconTop, composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top, 1.0f)
+
+        monitor.stop()
+    }
+
     @Test
     fun `manifest includes connectivity and optional phone state permissions without FINE location`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -5357,12 +5531,13 @@ class ExampleRobolectricTest {
             1.5f * density,
         )
 
-        // Open Font Settings dialog via Settings Hub and check Alphabet section defaults
+        // Open Alphabet Settings dialog via Settings Hub and check Alphabet section defaults
         composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
+        composeRule.onNodeWithTag("settings_hub_row_alphabet").performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("alphabet_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("alphabet_settings_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("alphabet_letter_size_value").assertTextEquals("13 sp")
         composeRule.onNodeWithTag("alphabet_touch_width_value").assertTextEquals("38 dp")
@@ -5387,7 +5562,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().assertIsEnabled()
 
         // Close dialog and hub, confirm live rail expanded strictly leftward (right edge unchanged)
-        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.onNodeWithTag("alphabet_dialog_close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_hub_close").performClick()
         composeRule.waitForIdle()
@@ -5395,10 +5570,10 @@ class ExampleRobolectricTest {
         assertEquals(defaultRailBounds.right, wideRailBounds.right, 1.5f * density)
         assertTrue("Expected rail left edge to expand leftward", wideRailBounds.left < defaultRailBounds.left - 25f * density)
 
-        // Re-open Font dialog via Settings Hub and Reset Alphabet -> restores 13 sp / 38 dp
+        // Re-open Alphabet dialog via Settings Hub and Reset Alphabet -> restores 13 sp / 38 dp
         composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
+        composeRule.onNodeWithTag("settings_hub_row_alphabet").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -5804,26 +5979,48 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_title").assertTextEquals("Настройки Void Home")
 
         val fontRow = composeRule.onNodeWithTag("settings_hub_row_font").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val clockRow = composeRule.onNodeWithTag("settings_hub_row_clock").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val alphabetRow = composeRule.onNodeWithTag("settings_hub_row_alphabet").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val indRow = composeRule.onNodeWithTag("settings_hub_row_indicators").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val iconRow = composeRule.onNodeWithTag("settings_hub_row_icon_style").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val wallRow = composeRule.onNodeWithTag("settings_hub_row_wallpaper").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val aboutRow = composeRule.onNodeWithTag("settings_hub_row_about").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(fontRow.bottom <= indRow.top)
+        assertTrue(fontRow.bottom <= clockRow.top)
+        assertTrue(clockRow.bottom <= alphabetRow.top)
+        assertTrue(alphabetRow.bottom <= indRow.top)
         assertTrue(indRow.bottom <= iconRow.top)
         assertTrue(iconRow.bottom <= wallRow.top)
-        assertTrue(wallRow.bottom <= aboutRow.top)
+
+        val aboutRow = composeRule.onNodeWithTag("settings_hub_row_about").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val wallRowAfterScroll = composeRule.onNodeWithTag("settings_hub_row_wallpaper").fetchSemanticsNode().boundsInRoot
+        assertTrue(wallRowAfterScroll.bottom <= aboutRow.top)
         assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_row_support").fetchSemanticsNodes().size)
 
         // Open Font dialog from hub -> close -> back to hub
-        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
+        composeRule.onNodeWithTag("settings_hub_row_font").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("font_dialog_close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
 
+        // Open Clock dialog from hub -> close -> back to hub
+        composeRule.onNodeWithTag("settings_hub_row_clock").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
+
+        // Open Alphabet dialog from hub -> close -> back to hub
+        composeRule.onNodeWithTag("settings_hub_row_alphabet").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("alphabet_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("alphabet_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
+
         // Open Indicators dialog from hub -> close -> back to hub
-        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("indicator_colors_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
@@ -5831,7 +6028,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
 
         // Open Icon Style dialog from hub -> select Monogram -> global style updates and returns to hub
-        composeRule.onNodeWithTag("settings_hub_row_icon_style").performClick()
+        composeRule.onNodeWithTag("settings_hub_row_icon_style").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("icon_style_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("icon_style_option_monogram").performScrollTo().performClick()
@@ -5840,7 +6037,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
 
         // Open Wallpaper panel from hub -> close -> back to hub
-        composeRule.onNodeWithTag("settings_hub_row_wallpaper").performClick()
+        composeRule.onNodeWithTag("settings_hub_row_wallpaper").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("wallpaper_dialog_close").performClick()
@@ -5848,7 +6045,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
 
         // Open About dialog from hub -> check name & version -> close -> back to hub
-        composeRule.onNodeWithTag("settings_hub_row_about").performClick()
+        composeRule.onNodeWithTag("settings_hub_row_about").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("about_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("about_app_name").assertTextEquals("Void Home")
@@ -6187,6 +6384,610 @@ class ExampleRobolectricTest {
 
         repo2.resetToDefault()
         assertEquals(com.example.data.ClockSettings(), repo1.settings.first())
+    }
+
+    @Test
+    fun `indicators rework renames styles, places styles before palette and sliders below grids`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Полоса", context.getString(R.string.signal_style_classic))
+        assertEquals("Спираль", context.getString(R.string.battery_style_vortex))
+        assertEquals("Спираль", context.getString(R.string.signal_style_vortex))
+        assertEquals("Индикаторы", context.getString(R.string.indicator_colors_dialog_title))
+        assertEquals("Индикаторы", context.getString(R.string.settings_item_indicators))
+        assertEquals("Сбросить шрифт", context.getString(R.string.font_reset))
+        assertEquals("Сбросить алфавит", context.getString(R.string.alphabet_reset))
+        assertEquals("Сбросить", context.getString(R.string.clock_reset))
+
+        val viewModel = LauncherViewModel(
+            repository = FakeAppsRepository(apps = emptyList()),
+            indicatorColorRepository = FakeIndicatorColorRepository(),
+        )
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onUpdateCustomIndicatorColors = viewModel::onUpdateCustomIndicatorColors,
+                    onResetIndicatorColors = viewModel::onResetIndicatorColors,
+                    onSelectBatteryStyle = viewModel::onSelectBatteryStyle,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("indicator_colors_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("indicator_colors_dialog_title").assertTextEquals("Индикаторы")
+
+        composeRule.onNodeWithTag("battery_preview_level_slider").performScrollTo()
+        val batteryGridBottom = composeRule.onNodeWithTag("battery_style_grid").fetchSemanticsNode().boundsInRoot.bottom
+        val batterySliderTop = composeRule.onNodeWithTag("battery_preview_level_slider").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Battery preview slider must be below battery grid", batterySliderTop >= batteryGridBottom - 1f)
+
+        composeRule.onNodeWithTag("signal_style_section").performScrollTo()
+        val batterySectionBottomAtSignal = composeRule.onNodeWithTag("battery_style_section").fetchSemanticsNode().boundsInRoot.bottom
+        val signalSectionTopAtSignal = composeRule.onNodeWithTag("signal_style_section").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Expected signal section after battery section", signalSectionTopAtSignal >= batterySectionBottomAtSignal - 1f)
+
+        composeRule.onNodeWithTag("wifi_preview_level_slider").performScrollTo()
+        val wifiGridBottom = composeRule.onNodeWithTag("wifi_style_grid").fetchSemanticsNode().boundsInRoot.bottom
+        val wifiSliderTop = composeRule.onNodeWithTag("wifi_preview_level_slider").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Wi-Fi preview slider must be below Wi-Fi grid", wifiSliderTop >= wifiGridBottom - 1f)
+
+        composeRule.onNodeWithTag("mobile_preview_level_slider").performScrollTo()
+        val mobileGridBottom = composeRule.onNodeWithTag("mobile_style_grid").fetchSemanticsNode().boundsInRoot.bottom
+        val mobileSliderTop = composeRule.onNodeWithTag("mobile_preview_level_slider").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Mobile preview slider must be below mobile grid", mobileSliderTop >= mobileGridBottom - 1f)
+
+        composeRule.onNodeWithTag("indicator_preview_card").performScrollTo()
+        val signalSectionBottomAtPalette = composeRule.onNodeWithTag("signal_style_section").fetchSemanticsNode().boundsInRoot.bottom
+        val paletteTopAtPalette = composeRule.onNodeWithTag("indicator_preview_card").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Expected palette section after signal section", paletteTopAtPalette >= signalSectionBottomAtPalette - 1f)
+
+        composeRule.onNodeWithTag("indicator_reset_button").performScrollTo()
+        val paletteTopAtReset = composeRule.onNodeWithTag("indicator_preview_card").fetchSemanticsNode().boundsInRoot.top
+        val resetTopAtReset = composeRule.onNodeWithTag("indicator_reset_button").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Expected palette reset below palette preview card", resetTopAtReset > paletteTopAtReset)
+
+        // Verify renamed styles appear in the grids
+        composeRule.onNodeWithTag("battery_style_vortex").performScrollTo().assertTextContains("Спираль")
+        composeRule.onNodeWithTag("wifi_style_classic").performScrollTo().assertTextContains("Полоса")
+        composeRule.onNodeWithTag("wifi_style_vortex").performScrollTo().assertTextContains("Спираль")
+        composeRule.onNodeWithTag("mobile_style_classic").performScrollTo().assertTextContains("Полоса")
+        composeRule.onNodeWithTag("mobile_style_vortex").performScrollTo().assertTextContains("Спираль")
+    }
+
+    @Test
+    fun `quick menus Заряд and Сеть и Wi-Fi open on long press, exclude palette and unrelated triggers, and save styles`() {
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = FakeAppsRepository(apps = emptyList()),
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus().copy(isMobileDataActive = true),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectBatteryStyle = viewModel::onSelectBatteryStyle,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Single taps on battery and signal rows do nothing
+        composeRule.onNodeWithTag("battery_ring").performClick()
+        composeRule.onNodeWithTag("cellular_status_row").performClick()
+        composeRule.onNodeWithTag("wifi_status_row").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("battery_quick_dialog").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("signal_quick_dialog").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("indicator_colors_dialog").fetchSemanticsNodes().size)
+
+        // Long press on operator name and mobile data indicator do NOT open signal quick menu
+        composeRule.onNodeWithTag("operator_text").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("mobile_data_indicator").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("signal_quick_dialog").fetchSemanticsNodes().size)
+
+        // Long press battery opens "Заряд" quick menu (only battery grid + slider below grid, no palette/signal)
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_quick_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_quick_dialog_title").assertTextEquals("Заряд")
+        assertEquals(0, composeRule.onAllNodesWithTag("indicator_preview_card").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("signal_style_section").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("battery_preview_level_slider").performScrollTo()
+        val batGridBottom = composeRule.onNodeWithTag("battery_style_grid").fetchSemanticsNode().boundsInRoot.bottom
+        val batSliderTop = composeRule.onNodeWithTag("battery_preview_level_slider").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(batSliderTop >= batGridBottom - 1f)
+        composeRule.onNodeWithTag("battery_style_cube").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.BatteryIndicatorStyle.CUBE, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
+        composeRule.onNodeWithTag("battery_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // Long press cellular row opens "Сеть и Wi-Fi" quick menu (only Wi-Fi & Mobile grids + sliders below grids)
+        composeRule.onNodeWithTag("cellular_status_row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("signal_quick_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("signal_quick_dialog_title").assertTextEquals("Сеть и Wi-Fi")
+        assertEquals(0, composeRule.onAllNodesWithTag("battery_style_section").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("indicator_preview_card").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("wifi_preview_level_slider").performScrollTo()
+        val wifiGridBottom = composeRule.onNodeWithTag("wifi_style_grid").fetchSemanticsNode().boundsInRoot.bottom
+        val wifiSliderTop = composeRule.onNodeWithTag("wifi_preview_level_slider").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(wifiSliderTop >= wifiGridBottom - 1f)
+        composeRule.onNodeWithTag("mobile_preview_level_slider").performScrollTo()
+        val mobGridBottom = composeRule.onNodeWithTag("mobile_style_grid").fetchSemanticsNode().boundsInRoot.bottom
+        val mobSliderTop = composeRule.onNodeWithTag("mobile_preview_level_slider").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(mobSliderTop >= mobGridBottom - 1f)
+
+        composeRule.onNodeWithTag("wifi_style_vortex").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mobile_style_moon").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.SignalIndicatorStyle.VORTEX, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
+        assertEquals(com.example.data.SignalIndicatorStyle.MOON, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
+        composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // Long press Wi-Fi row opens the exact same "Сеть и Wi-Fi" quick menu
+        composeRule.onNodeWithTag("wifi_status_row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("signal_quick_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `Font and Alphabet dialogs reset independently with explicit reset button labels and Clock shares repository`() {
+        val fakeFontRepo = FakeFontSettingsRepository()
+        val fakeClockRepo = FakeClockSettingsRepository()
+        val viewModel = LauncherViewModel(
+            repository = FakeAppsRepository(apps = emptyList()),
+            fontSettingsRepository = fakeFontRepo,
+            clockSettingsRepository = fakeClockRepo,
+        )
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectFont = viewModel::onSelectFont,
+                    onUpdateFontColor = viewModel::onUpdateFontColor,
+                    onUpdateFontColorChange = viewModel::onUpdateFontColorChange,
+                    onSelectTextStyle = viewModel::onSelectTextStyle,
+                    onUpdateTextStyleStrengthChange = viewModel::onUpdateTextStyleStrengthChange,
+                    onResetFontSettings = viewModel::onResetFontSettings,
+                    onUpdateAlphabetSettingsChange = viewModel::onUpdateAlphabetSettingsChange,
+                    onResetAlphabetSettings = viewModel::onResetAlphabetSettings,
+                    onSetClock12Hour = viewModel::onSetClock12Hour,
+                    onSetClockShowSeconds = viewModel::onSetClockShowSeconds,
+                    onSetClockShowDateNearClock = viewModel::onSetClockShowDateNearClock,
+                    onResetClockSettings = viewModel::onResetClockSettings,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Customize both font and alphabet
+        viewModel.onSelectFont(com.example.data.LauncherFontOption.ROBOTO)
+        viewModel.onUpdateAlphabetSettingsChange(textSizeSp = 18f, touchWidthDp = 64f, persistNow = true)
+        composeRule.waitForIdle()
+
+        // Open Font dialog from hub: no alphabet section, reset label is "Сбросить шрифт", resetting preserves alphabet
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_font").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("alphabet_settings_section").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertTextEquals("Сбросить шрифт").performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.LauncherFontOption.DEFAULT, viewModel.uiState.value.fontSettings.fontOption)
+        assertEquals(18f, viewModel.uiState.value.fontSettings.alphabetTextSizeSp, 0.05f)
+        assertEquals(64f, viewModel.uiState.value.fontSettings.alphabetTouchWidthDp, 0.05f)
+        composeRule.onNodeWithTag("font_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // Change font again, then open Alphabet dialog from hub: reset label is "Сбросить алфавит", resetting preserves font
+        viewModel.onSelectFont(com.example.data.LauncherFontOption.INTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_alphabet").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("alphabet_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("alphabet_dialog_title").assertTextEquals("Алфавит")
+        composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().assertTextEquals("Сбросить алфавит").performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP, viewModel.uiState.value.fontSettings.alphabetTextSizeSp, 0.05f)
+        assertEquals(com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP, viewModel.uiState.value.fontSettings.alphabetTouchWidthDp, 0.05f)
+        assertEquals(com.example.data.LauncherFontOption.INTER, viewModel.uiState.value.fontSettings.fontOption)
+        composeRule.onNodeWithTag("alphabet_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // Open Clock from hub, toggle 12h, close, open Clock by long-pressing clock -> same state and "Сбросить" label
+        composeRule.onNodeWithTag("settings_hub_row_clock").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
+        composeRule.onNodeWithTag("clock_reset_button").assertTextEquals("Сбросить")
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.clockSettings.is12Hour)
+        composeRule.onNodeWithTag("clock_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_dialog").assertIsDisplayed()
+        assertTrue(viewModel.uiState.value.clockSettings.is12Hour)
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `one-time gestures hint shows on fresh install, fits one line per row, persists dismissal, and never blocks afterwards`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dataStore = context.launcherDataStore
+        dataStore.edit { it.clear() }
+
+        val hintRepo1 = com.example.data.DefaultGesturesHintRepository(context)
+        assertEquals(false, hintRepo1.isDismissed.first())
+
+        val viewModel1 = LauncherViewModel(
+            repository = FakeAppsRepository(apps = emptyList()),
+            gesturesHintRepository = hintRepo1,
+        )
+
+        var activeViewModel by mutableStateOf(viewModel1)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by activeViewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = { activeViewModel.onSearchQueryChange(it) },
+                    onClearSearch = { activeViewModel.clearSearch() },
+                    onLaunchApp = { activeViewModel.launchApp(it) },
+                    onLaunchTopMatch = { activeViewModel.launchTopMatch() },
+                    onAddToHomeScreen = { activeViewModel.addToHomeScreen(it) },
+                    onRemoveFromHomeScreen = { activeViewModel.removeFromHomeScreen(it) },
+                    onOpenAppInfo = { activeViewModel.openAppInfo(it) },
+                    onUninstallApp = { activeViewModel.uninstallApp(it) },
+                    onSelectAppForMenu = { activeViewModel.selectAppForMenu(it) },
+                    onDismissError = { activeViewModel.dismissError() },
+                    onDismissGesturesHint = { activeViewModel.onDismissGesturesHint() },
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithTag("gestures_hint_card").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("gestures_hint_title").assertTextEquals("Жесты")
+
+        val expectedLines = listOf(
+            "Долгое нажатие на часы — меню часов",
+            "на заряд — меню заряда",
+            "на сеть и Wi-Fi — меню сети",
+            "на шестерёнку — настройки",
+            "на пустое место — обои",
+        )
+        expectedLines.forEachIndexed { idx, expected ->
+            composeRule.onNodeWithText(expected).assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithTag("gestures_hint_line_$idx", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("Line $idx must stay on one line", 1, layouts.first().lineCount)
+        }
+
+        composeRule.onNodeWithTag("gestures_hint_confirm_button")
+            .assertTextEquals("Понятно")
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("gestures_hint_card").assertDoesNotExist()
+        // Wait for DataStore persistence and verify across fresh repo & ViewModel ("restart")
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            runBlocking { com.example.data.DefaultGesturesHintRepository(context).isDismissed.first() }
+        }
+
+        val viewModel2 = LauncherViewModel(
+            repository = FakeAppsRepository(apps = emptyList()),
+            gesturesHintRepository = com.example.data.DefaultGesturesHintRepository(context),
+        )
+        composeRule.runOnIdle { activeViewModel = viewModel2 }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("gestures_hint_card").fetchSemanticsNodes().size)
+
+        // Gestures work freely without any blocking after dismissal
+        composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clock_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_quick_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wifi_status_row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("signal_quick_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        dataStore.edit { it.clear() }
+        Unit
+    }
+
+    @Test
+    fun `cellular dbm to percent maps LTE WCDMA and GSM smoothly clamps bounds and falls back to bars`() {
+        // LTE (-140.. -44 dBm)
+        assertEquals(0, com.example.data.cellularPercentFromDbm(-140, com.example.data.CellularSignalTechnology.LTE))
+        assertEquals(50, com.example.data.cellularPercentFromDbm(-92, com.example.data.CellularSignalTechnology.LTE))
+        assertEquals(42, com.example.data.cellularPercentFromDbm(-100, com.example.data.CellularSignalTechnology.LTE))
+        assertEquals(100, com.example.data.cellularPercentFromDbm(-44, com.example.data.CellularSignalTechnology.LTE))
+        assertEquals(0, com.example.data.cellularPercentFromDbm(-160, com.example.data.CellularSignalTechnology.LTE))
+        assertEquals(100, com.example.data.cellularPercentFromDbm(-20, com.example.data.CellularSignalTechnology.LTE))
+
+        // WCDMA (-120.. -24 dBm)
+        assertEquals(0, com.example.data.cellularPercentFromDbm(-120, com.example.data.CellularSignalTechnology.WCDMA))
+        assertEquals(50, com.example.data.cellularPercentFromDbm(-72, com.example.data.CellularSignalTechnology.WCDMA))
+        assertEquals(100, com.example.data.cellularPercentFromDbm(-24, com.example.data.CellularSignalTechnology.WCDMA))
+        assertEquals(0, com.example.data.cellularPercentFromDbm(-140, com.example.data.CellularSignalTechnology.WCDMA))
+        assertEquals(100, com.example.data.cellularPercentFromDbm(-10, com.example.data.CellularSignalTechnology.WCDMA))
+
+        // GSM (-113.. -51 dBm)
+        assertEquals(0, com.example.data.cellularPercentFromDbm(-113, com.example.data.CellularSignalTechnology.GSM))
+        assertEquals(50, com.example.data.cellularPercentFromDbm(-82, com.example.data.CellularSignalTechnology.GSM))
+        assertEquals(100, com.example.data.cellularPercentFromDbm(-51, com.example.data.CellularSignalTechnology.GSM))
+        assertEquals(0, com.example.data.cellularPercentFromDbm(-130, com.example.data.CellularSignalTechnology.GSM))
+        assertEquals(100, com.example.data.cellularPercentFromDbm(-30, com.example.data.CellularSignalTechnology.GSM))
+
+        // Unavailable dBm values return null
+        assertEquals(null, com.example.data.cellularPercentFromDbm(Int.MAX_VALUE, com.example.data.CellularSignalTechnology.LTE))
+        assertEquals(null, com.example.data.cellularPercentFromDbm(Int.MIN_VALUE, com.example.data.CellularSignalTechnology.WCDMA))
+        assertEquals(null, com.example.data.cellularPercentFromDbm(0, com.example.data.CellularSignalTechnology.GSM))
+
+        // Preferred radio technology selection + fallback to bars * 25
+        val candidates = listOf(
+            com.example.data.CellularDbmCandidate(com.example.data.CellularSignalTechnology.GSM, -60),
+            com.example.data.CellularDbmCandidate(com.example.data.CellularSignalTechnology.LTE, -100),
+        )
+        assertEquals(
+            42,
+            com.example.data.resolveCellularSignalPercent(
+                candidates = candidates,
+                bars = 2,
+                preferredTechnology = com.example.data.CellularSignalTechnology.LTE,
+            ),
+        )
+        assertEquals(
+            85,
+            com.example.data.resolveCellularSignalPercent(
+                candidates = candidates,
+                bars = 2,
+                preferredTechnology = com.example.data.CellularSignalTechnology.GSM,
+            ),
+        )
+        listOf(0 to 0, 1 to 25, 2 to 50, 3 to 75, 4 to 100).forEach { (bars, expected) ->
+            assertEquals(
+                expected,
+                com.example.data.resolveCellularSignalPercent(
+                    candidates = listOf(
+                        com.example.data.CellularDbmCandidate(com.example.data.CellularSignalTechnology.LTE, Int.MAX_VALUE),
+                    ),
+                    bars = bars,
+                ),
+            )
+            assertEquals(expected, com.example.data.extractCellularSignalPercent(null, bars))
+        }
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `home mobile row renders smooth percentage with level color preview sync and DIGITS exception`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                cellularBars = 2,
+                cellularPercent = 42,
+                networkType = "4G+",
+                wifiPercent = 78,
+                isWifiConnected = true,
+            ),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectIndicatorPreset = viewModel::onSelectIndicatorPreset,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Smooth percentage renders exact dBm value ("42%") instead of 25-step ("50%"), styled like Wi-Fi DIGITS
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("42%")
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("4G+")
+
+        val wifiLabelLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("wifi_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(wifiLabelLayout) }
+        val cellPercentLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(cellPercentLayout) }
+        assertEquals(wifiLabelLayout.first().layoutInput.style.fontSize, cellPercentLayout.first().layoutInput.style.fontSize)
+        assertEquals(
+            com.example.data.indicatorColorForPercent(42f, com.example.data.IndicatorPalettePreset.CLASSIC.colors),
+            cellPercentLayout.first().layoutInput.style.color,
+        )
+
+        // Palette change recolors the mobile percentage label using indicatorColorForPercent
+        viewModel.onSelectIndicatorPreset(com.example.data.IndicatorPalettePreset.NEON)
+        composeRule.waitForIdle()
+        val neonLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(neonLayout) }
+        assertEquals(
+            com.example.data.indicatorColorForPercent(42f, com.example.data.IndicatorPalettePreset.NEON.colors),
+            neonLayout.first().layoutInput.style.color,
+        )
+
+        // Moving preview slider updates home mobile percentage live and initializes slider to smooth 42%
+        composeRule.onNodeWithTag("cellular_status_row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("42%")
+        composeRule.onNodeWithTag("mobile_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(63f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("63%")
+        composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("42%")
+
+        // DIGITS style keeps single percentage indicator and does NOT render cellular_percent_text
+        viewModel.onSelectMobileSignalStyle(com.example.data.SignalIndicatorStyle.DIGITS)
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).assertTextEquals("50%")
+
+        // Switch back to CLASSIC and drop to OUT_OF_SERVICE -> hides both percentage label and network type text
+        viewModel.onSelectMobileSignalStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
+        statusFlow.value = statusFlow.value.copy(cellularBars = 0, cellularPercent = 0, networkType = "")
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+    }
+
+    @Config(qualifiers = "w240dp-h400dp-xhdpi")
+    @Test
+    fun `narrow screen mobile row keeps smooth percentage unclipped and shortens network type text last`() {
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val fakeIndicatorRepo = FakeIndicatorColorRepository()
+        val viewModel = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = fakeIndicatorRepo,
+        )
+        viewModel.onSelectMobileSignalStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
+        viewModel.onSelectWifiStyle(com.example.data.SignalIndicatorStyle.CLASSIC)
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                cellularBars = 4,
+                cellularPercent = 88,
+                networkType = "LTE+",
+                wifiPercent = 90,
+                isWifiConnected = true,
+            ),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                val status by statusFlow.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = status,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectWifiStyle = viewModel::onSelectWifiStyle,
+                    onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rowBounds = composeRule.onNodeWithTag("cellular_status_row", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val iconBounds = composeRule.onNodeWithTag("cellular_leading_icon", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val barBounds = composeRule.onNodeWithTag("cellular_signal_indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val wifiBarBounds = composeRule.onNodeWithTag("wifi_strength_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val percentBounds = composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val networkBounds = composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        assertEquals(wifiBarBounds.width, barBounds.width, 1.5f)
+        assertEquals(wifiBarBounds.height, barBounds.height, 1.5f)
+        assertTrue(iconBounds.right < barBounds.left)
+        assertTrue(barBounds.right < percentBounds.left)
+        assertTrue(percentBounds.right < networkBounds.left)
+        assertTrue(percentBounds.right <= rowBounds.right + 1.5f)
+        assertTrue(networkBounds.right <= rowBounds.right + 1.5f)
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("88%")
     }
 
     private fun sampleStatus() = DeviceStatus(

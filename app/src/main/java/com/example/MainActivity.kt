@@ -26,6 +26,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.AndroidAppsRepository
 import com.example.data.DefaultClockSettingsRepository
 import com.example.data.DefaultFontSettingsRepository
+import com.example.data.DefaultGesturesHintRepository
 import com.example.data.DefaultIndicatorColorRepository
 import com.example.data.DefaultWallpaperRepository
 import com.example.data.DefaultWeatherRepository
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
             indicatorColorRepository = DefaultIndicatorColorRepository(applicationContext),
             fontSettingsRepository = DefaultFontSettingsRepository(applicationContext),
             clockSettingsRepository = DefaultClockSettingsRepository(applicationContext),
+            gesturesHintRepository = DefaultGesturesHintRepository(applicationContext),
         )
     }
 
@@ -160,6 +162,7 @@ class MainActivity : ComponentActivity() {
                     onSetClockShowSeconds = viewModel::onSetClockShowSeconds,
                     onSetClockShowDateNearClock = viewModel::onSetClockShowDateNearClock,
                     onResetClockSettings = viewModel::onResetClockSettings,
+                    onDismissGesturesHint = viewModel::onDismissGesturesHint,
                 )
             }
         }

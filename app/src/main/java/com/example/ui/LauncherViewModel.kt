@@ -15,6 +15,7 @@ import com.example.data.ClockSettingsRepository
 import com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP
 import com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.FontSettingsRepository
+import com.example.data.GesturesHintRepository
 import com.example.data.IndicatorColorRepository
 import com.example.data.IndicatorColorSettings
 import com.example.data.IndicatorPaletteColors
@@ -31,6 +32,7 @@ import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.MIN_TEXT_STYLE_STRENGTH
 import com.example.data.NoOpClockSettingsRepository
 import com.example.data.NoOpFontSettingsRepository
+import com.example.data.NoOpGesturesHintRepository
 import com.example.data.NoOpIndicatorColorRepository
 import com.example.data.NoOpWallpaperRepository
 import com.example.data.NoOpWeatherRepository
@@ -104,6 +106,7 @@ data class LauncherUiState(
     val indicatorColorSettings: IndicatorColorSettings = IndicatorColorSettings(),
     val fontSettings: LauncherFontSettings = LauncherFontSettings(),
     val clockSettings: ClockSettings = ClockSettings(),
+    val showGesturesHint: Boolean = false,
 ) {
     val canAddMoreHomeApps: Boolean
         get() = homeApps.size < MAX_HOME_APPS
@@ -116,6 +119,7 @@ class LauncherViewModel(
     private val indicatorColorRepository: IndicatorColorRepository = NoOpIndicatorColorRepository,
     private val fontSettingsRepository: FontSettingsRepository = NoOpFontSettingsRepository,
     private val clockSettingsRepository: ClockSettingsRepository = NoOpClockSettingsRepository,
+    private val gesturesHintRepository: GesturesHintRepository = NoOpGesturesHintRepository,
 ) : ViewModel() {
 
     private val rawApps = MutableStateFlow<List<InstalledApp>>(emptyList())
@@ -134,6 +138,7 @@ class LauncherViewModel(
     private val wallpaperErrorMessage = MutableStateFlow<String?>(null)
     private val isWallpaperLoading = MutableStateFlow(false)
     private val wallpaperCropSession = MutableStateFlow<WallpaperCropSession?>(null)
+    private val gesturesHintDismissedLocal = MutableStateFlow(false)
     private var citySearchJob: Job? = null
     private var wallpaperSaveJob: Job? = null
     private var vignetteSaveJob: Job? = null
@@ -267,13 +272,27 @@ class LauncherViewModel(
         Triple(liveFont, liveStrength, liveAlphabet)
     }
 
+    private val showGesturesHintFlow = combine(
+        gesturesHintRepository.isDismissed,
+        gesturesHintDismissedLocal,
+    ) { persistedDismissed, localDismissed ->
+        !persistedDismissed && !localDismissed
+    }
+
+    private val clockAndHintBundle = combine(
+        clockSettingsRepository.settings,
+        showGesturesHintFlow,
+    ) { clockSettings, showGesturesHint ->
+        clockSettings to showGesturesHint
+    }
+
     private val appearanceUiBundle = combine(
         indicatorColorRepository.settings,
         fontSettingsRepository.settings,
         liveCustomIndicatorColors,
         liveFontOverridesBundle,
-        clockSettingsRepository.settings,
-    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet), clockSettings ->
+        clockAndHintBundle,
+    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet), (clockSettings, showGesturesHint) ->
         val effectiveIndicator = if (liveCustom != null) {
             indicatorColors.copy(
                 selectedPreset = IndicatorPalettePreset.CUSTOM,
@@ -288,7 +307,12 @@ class LauncherViewModel(
             alphabetTextSizeSp = liveAlphabet?.first ?: fontSettings.alphabetTextSizeSp,
             alphabetTouchWidthDp = liveAlphabet?.second ?: fontSettings.alphabetTouchWidthDp,
         )
-        Triple(effectiveIndicator, effectiveFont, clockSettings)
+        AppearanceUiBundle(
+            indicatorColors = effectiveIndicator,
+            fontSettings = effectiveFont,
+            clockSettings = clockSettings,
+            showGesturesHint = showGesturesHint,
+        )
     }
 
     val uiState: StateFlow<LauncherUiState> = combine(
@@ -297,7 +321,7 @@ class LauncherViewModel(
         metaUiState,
         wallpaperUiBundle,
         appearanceUiBundle,
-    ) { (base, filtered), query, meta, wallpaper, (indicatorColors, fontSettings, clockSettings) ->
+    ) { (base, filtered), query, meta, wallpaper, appearance ->
         LauncherUiState(
             isLoading = base.loading,
             searchQuery = query,
@@ -316,9 +340,10 @@ class LauncherViewModel(
             wallpaperErrorMessage = wallpaper.errorMessage,
             isWallpaperLoading = wallpaper.isLoading,
             wallpaperCropSession = wallpaper.cropSession,
-            indicatorColorSettings = indicatorColors,
-            fontSettings = fontSettings,
-            clockSettings = clockSettings,
+            indicatorColorSettings = appearance.indicatorColors,
+            fontSettings = appearance.fontSettings,
+            clockSettings = appearance.clockSettings,
+            showGesturesHint = appearance.showGesturesHint,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -840,6 +865,13 @@ class LauncherViewModel(
         }
     }
 
+    fun onDismissGesturesHint() {
+        gesturesHintDismissedLocal.value = true
+        viewModelScope.launch {
+            gesturesHintRepository.dismiss()
+        }
+    }
+
     fun dismissError() {
         launchErrorAppLabel.value = null
     }
@@ -1051,6 +1083,13 @@ class LauncherViewModel(
         val cropSession: WallpaperCropSession?,
     )
 
+    private data class AppearanceUiBundle(
+        val indicatorColors: IndicatorColorSettings,
+        val fontSettings: LauncherFontSettings,
+        val clockSettings: ClockSettings,
+        val showGesturesHint: Boolean,
+    )
+
     class Factory(
         private val repository: AppsRepository,
         private val weatherRepository: WeatherRepository = NoOpWeatherRepository,
@@ -1058,6 +1097,7 @@ class LauncherViewModel(
         private val indicatorColorRepository: IndicatorColorRepository = NoOpIndicatorColorRepository,
         private val fontSettingsRepository: FontSettingsRepository = NoOpFontSettingsRepository,
         private val clockSettingsRepository: ClockSettingsRepository = NoOpClockSettingsRepository,
+        private val gesturesHintRepository: GesturesHintRepository = NoOpGesturesHintRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1068,6 +1108,7 @@ class LauncherViewModel(
                 indicatorColorRepository = indicatorColorRepository,
                 fontSettingsRepository = fontSettingsRepository,
                 clockSettingsRepository = clockSettingsRepository,
+                gesturesHintRepository = gesturesHintRepository,
             ) as T
         }
     }

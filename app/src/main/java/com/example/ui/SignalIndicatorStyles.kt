@@ -50,7 +50,12 @@ internal fun signalDiscreteStep(percent: Float): Int {
 internal val SIGNAL_ICON_COLUMN_WIDTH = 16.dp
 internal val SIGNAL_COLUMN_GAP = 8.dp
 internal val SIGNAL_HORIZONTAL_BAR_MAX_WIDTH = 96.dp
-internal val SIGNAL_RIGHT_LABEL_MIN_WIDTH = 44.dp
+internal val SIGNAL_RIGHT_LABEL_MIN_WIDTH = 76.dp
+internal val SIGNAL_CLASSIC_BAR_HEIGHT = 5.dp
+internal val SIGNAL_SEGMENTS_BAR_HEIGHT = 7.dp
+internal val SIGNAL_DOTS_BAR_HEIGHT = 10.dp
+internal val SIGNAL_SLASHES_BAR_HEIGHT = 14.dp
+internal val SIGNAL_COMPACT_SQUARE_SIZE = 20.dp
 
 internal fun computeSharedSignalBarWidth(availableRowWidth: Dp): Dp {
     val availableForBar = (
@@ -59,7 +64,7 @@ internal fun computeSharedSignalBarWidth(availableRowWidth: Dp): Dp {
             SIGNAL_COLUMN_GAP -
             SIGNAL_COLUMN_GAP -
             SIGNAL_RIGHT_LABEL_MIN_WIDTH
-        ).coerceAtLeast(32.dp)
+        ).coerceAtLeast(24.dp)
     return minOf(SIGNAL_HORIZONTAL_BAR_MAX_WIDTH, availableForBar)
 }
 
@@ -135,7 +140,7 @@ internal fun CellularStyledSignalIndicator(
             showBorder = false,
             modifier = modifier
                 .width(barWidth)
-                .height(5.dp),
+                .height(SIGNAL_CLASSIC_BAR_HEIGHT),
         )
 
         SignalIndicatorStyle.STEPS -> SignalStepsCanvas(
@@ -160,7 +165,7 @@ internal fun CellularStyledSignalIndicator(
             paletteColors = paletteColors,
             modifier = modifier
                 .width(barWidth)
-                .height(7.dp),
+                .height(SIGNAL_SEGMENTS_BAR_HEIGHT),
         )
 
         SignalIndicatorStyle.DOTS_5 -> SignalDotsCanvas(
@@ -169,7 +174,7 @@ internal fun CellularStyledSignalIndicator(
             paletteColors = paletteColors,
             modifier = modifier
                 .width(barWidth)
-                .height(10.dp),
+                .height(SIGNAL_DOTS_BAR_HEIGHT),
         )
 
         SignalIndicatorStyle.VERTICAL_BAR -> SignalVerticalBarCanvas(
@@ -186,7 +191,7 @@ internal fun CellularStyledSignalIndicator(
             paletteColors = paletteColors,
             modifier = modifier
                 .width(barWidth)
-                .height(14.dp),
+                .height(SIGNAL_SLASHES_BAR_HEIGHT),
         )
 
         SignalIndicatorStyle.DIGITS -> {
@@ -212,25 +217,25 @@ internal fun CellularStyledSignalIndicator(
         SignalIndicatorStyle.CUBE -> SignalCubeCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
-            modifier = modifier.size(20.dp),
+            modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.MOON -> SignalMoonCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
-            modifier = modifier.size(20.dp),
+            modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.VORTEX -> SignalVortexCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
-            modifier = modifier.size(20.dp),
+            modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.HONEYCOMB -> SignalHoneycombCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
-            modifier = modifier.size(20.dp),
+            modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
     }
 }
@@ -251,7 +256,7 @@ internal fun WifiStyledSignalIndicator(
             showBorder = false,
             modifier = modifier
                 .width(barWidth)
-                .height(5.dp),
+                .height(SIGNAL_CLASSIC_BAR_HEIGHT),
         )
 
         SignalIndicatorStyle.SEGMENTS_4 -> SignalSegmentsCanvas(
@@ -260,7 +265,7 @@ internal fun WifiStyledSignalIndicator(
             paletteColors = paletteColors,
             modifier = modifier
                 .width(barWidth)
-                .height(7.dp),
+                .height(SIGNAL_SEGMENTS_BAR_HEIGHT),
         )
 
         SignalIndicatorStyle.STEPS -> SignalStepsCanvas(
@@ -277,7 +282,7 @@ internal fun WifiStyledSignalIndicator(
             paletteColors = paletteColors,
             modifier = modifier
                 .width(barWidth)
-                .height(10.dp),
+                .height(SIGNAL_DOTS_BAR_HEIGHT),
         )
 
         SignalIndicatorStyle.VERTICAL_BAR -> SignalVerticalBarCanvas(
@@ -302,7 +307,7 @@ internal fun WifiStyledSignalIndicator(
             paletteColors = paletteColors,
             modifier = modifier
                 .width(barWidth)
-                .height(14.dp),
+                .height(SIGNAL_SLASHES_BAR_HEIGHT),
         )
 
         SignalIndicatorStyle.DIGITS -> {
@@ -321,25 +326,25 @@ internal fun WifiStyledSignalIndicator(
         SignalIndicatorStyle.CUBE -> SignalCubeCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
-            modifier = modifier.size(20.dp),
+            modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.MOON -> SignalMoonCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
-            modifier = modifier.size(20.dp),
+            modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.VORTEX -> SignalVortexCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
-            modifier = modifier.size(20.dp),
+            modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.HONEYCOMB -> SignalHoneycombCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
-            modifier = modifier.size(20.dp),
+            modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
     }
 }

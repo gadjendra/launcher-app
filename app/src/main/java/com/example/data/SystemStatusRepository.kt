@@ -19,6 +19,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.telephony.AccessNetworkConstants
+import android.telephony.CellInfo
+import android.telephony.CellSignalStrengthGsm
+import android.telephony.CellSignalStrengthLte
+import android.telephony.CellSignalStrengthNr
+import android.telephony.CellSignalStrengthTdscdma
+import android.telephony.CellSignalStrengthWcdma
+import android.telephony.NetworkRegistrationInfo
 import android.telephony.PhoneStateListener
 import android.telephony.ServiceState
 import android.telephony.SignalStrength
@@ -45,6 +53,7 @@ data class DeviceStatus(
     val operatorName: String = "",
     val networkType: String = "",
     val cellularBars: Int = 0,
+    val cellularPercent: Int? = null,
     val isMobileDataActive: Boolean = false,
     val wifiPercent: Int = 0,
     val isWifiConnected: Boolean = false,
@@ -56,6 +65,7 @@ data class DeviceStatus(
 data class CellularIndicatorStatus(
     val bars: Int = 0,
     val networkType: String = "",
+    val percent: Int? = null,
 )
 
 @Immutable
@@ -85,7 +95,11 @@ class DeviceStatusStreams(
     val operatorName: StateFlow<String> = _operatorName.asStateFlow()
 
     private val _cellular = MutableStateFlow(
-        CellularIndicatorStatus(bars = initial.cellularBars, networkType = initial.networkType),
+        CellularIndicatorStatus(
+            bars = initial.cellularBars,
+            networkType = initial.networkType,
+            percent = initial.cellularPercent,
+        ),
     )
     val cellular: StateFlow<CellularIndicatorStatus> = _cellular.asStateFlow()
 
@@ -161,7 +175,11 @@ class DeviceStatusStreams(
         if (_clockText.value != status.timeText) _clockText.value = status.timeText
         if (_dateText.value != status.dateText) _dateText.value = status.dateText
         if (_operatorName.value != status.operatorName) _operatorName.value = status.operatorName
-        val nextCellular = CellularIndicatorStatus(bars = status.cellularBars, networkType = status.networkType)
+        val nextCellular = CellularIndicatorStatus(
+            bars = status.cellularBars,
+            networkType = status.networkType,
+            percent = status.cellularPercent,
+        )
         if (_cellular.value != nextCellular) _cellular.value = nextCellular
         if (_isMobileDataActive.value != status.isMobileDataActive) {
             _isMobileDataActive.value = status.isMobileDataActive
@@ -227,10 +245,22 @@ class SystemStatusMonitor(
     private var latestCellularBars = 0
 
     @Volatile
-    private var latestCallbackNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+    private var latestSignalStrength: SignalStrength? = null
 
     @Volatile
-    private var latestOverrideNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+    private var latestServiceState: ServiceState? = null
+
+    @Volatile
+    private var lastPolledServiceState: ServiceState? = null
+
+    @Volatile
+    private var latestDisplayNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+
+    @Volatile
+    private var latestDisplayOverrideType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+
+    @Volatile
+    private var latestDataConnectionNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
 
     @Volatile
     private var pendingWifiRssiHint: Int? = null
@@ -360,16 +390,16 @@ class SystemStatusMonitor(
     }
 
     @Suppress("DEPRECATION")
-    private val phoneStateListener = object : PhoneStateListener() {
+    private open inner class LegacyPhoneStateListener : PhoneStateListener() {
         override fun onSignalStrengthsChanged(signalStrength: SignalStrength?) {
             super.onSignalStrengthsChanged(signalStrength)
-            latestCellularBars = extractSignalBars(signalStrength)
+            handleSignalStrengthChanged(signalStrength)
             scheduleConnectivityRefresh()
         }
 
         override fun onDataConnectionStateChanged(state: Int, networkType: Int) {
             super.onDataConnectionStateChanged(state, networkType)
-            latestCallbackNetworkType = if (state == TelephonyManager.DATA_DISCONNECTED) {
+            latestDataConnectionNetworkType = if (state == TelephonyManager.DATA_DISCONNECTED) {
                 TelephonyManager.NETWORK_TYPE_UNKNOWN
             } else {
                 networkType
@@ -379,7 +409,28 @@ class SystemStatusMonitor(
 
         override fun onServiceStateChanged(serviceState: ServiceState?) {
             super.onServiceStateChanged(serviceState)
+            handleServiceStateChanged(serviceState)
             scheduleConnectivityRefresh()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    @Suppress("DEPRECATION")
+    private inner class Api30PhoneStateListener : LegacyPhoneStateListener() {
+        override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
+            super.onDisplayInfoChanged(telephonyDisplayInfo)
+            latestDisplayNetworkType = telephonyDisplayInfo.networkType
+            latestDisplayOverrideType = telephonyDisplayInfo.overrideNetworkType
+            scheduleConnectivityRefresh()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private val phoneStateListener: PhoneStateListener by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Api30PhoneStateListener()
+        } else {
+            LegacyPhoneStateListener()
         }
     }
 
@@ -689,11 +740,11 @@ class SystemStatusMonitor(
                 runCatching {
                     val fullCb = TelephonyCallbackBridge.createFull(
                         onSignalChanged = { signal ->
-                            latestCellularBars = extractSignalBars(signal)
+                            handleSignalStrengthChanged(signal)
                             scheduleConnectivityRefresh()
                         },
                         onDataTypeChanged = { state, networkType ->
-                            latestCallbackNetworkType = if (state == TelephonyManager.DATA_DISCONNECTED) {
+                            latestDataConnectionNetworkType = if (state == TelephonyManager.DATA_DISCONNECTED) {
                                 TelephonyManager.NETWORK_TYPE_UNKNOWN
                             } else {
                                 networkType
@@ -701,11 +752,12 @@ class SystemStatusMonitor(
                             scheduleConnectivityRefresh()
                         },
                         onDisplayChanged = { networkType, overrideType ->
-                            latestCallbackNetworkType = networkType
-                            latestOverrideNetworkType = overrideType
+                            latestDisplayNetworkType = networkType
+                            latestDisplayOverrideType = overrideType
                             scheduleConnectivityRefresh()
                         },
-                        onServiceChanged = {
+                        onServiceChanged = { serviceState ->
+                            handleServiceStateChanged(serviceState)
                             scheduleConnectivityRefresh()
                         },
                     )
@@ -716,25 +768,45 @@ class SystemStatusMonitor(
                 false
             }
             if (!registeredFull) {
-                runCatching {
-                    val signalOnlyCb = TelephonyCallbackBridge.createSignalOnly(
+                val registeredSignalAndService = runCatching {
+                    val serviceCb = TelephonyCallbackBridge.createSignalAndService(
                         onSignalChanged = { signal ->
-                            latestCellularBars = extractSignalBars(signal)
+                            handleSignalStrengthChanged(signal)
+                            scheduleConnectivityRefresh()
+                        },
+                        onServiceChanged = { serviceState ->
+                            handleServiceStateChanged(serviceState)
                             scheduleConnectivityRefresh()
                         },
                     )
-                    tm.registerTelephonyCallback(appContext.mainExecutor, signalOnlyCb)
-                    registeredTelephonyCallback = signalOnlyCb
+                    tm.registerTelephonyCallback(appContext.mainExecutor, serviceCb)
+                    registeredTelephonyCallback = serviceCb
+                }.isSuccess
+                if (!registeredSignalAndService) {
+                    runCatching {
+                        val signalOnlyCb = TelephonyCallbackBridge.createSignalOnly(
+                            onSignalChanged = { signal ->
+                                handleSignalStrengthChanged(signal)
+                                scheduleConnectivityRefresh()
+                            },
+                        )
+                        tm.registerTelephonyCallback(appContext.mainExecutor, signalOnlyCb)
+                        registeredTelephonyCallback = signalOnlyCb
+                    }
                 }
             }
         } else {
             @Suppress("DEPRECATION")
             val desiredEvents = if (hasPhoneState || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or
+                var flags = PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or
                     PhoneStateListener.LISTEN_DATA_CONNECTION_STATE or
                     PhoneStateListener.LISTEN_SERVICE_STATE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasPhoneState) {
+                    flags = flags or PhoneStateListener.LISTEN_DISPLAY_INFO_CHANGED
+                }
+                flags
             } else {
-                PhoneStateListener.LISTEN_SIGNAL_STRENGTHS
+                PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_SERVICE_STATE
             }
             @Suppress("DEPRECATION")
             val registered = runCatching {
@@ -753,19 +825,27 @@ class SystemStatusMonitor(
     }
 
     private fun unregisterTelephonyListeners() {
-        val tm = telephonyManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val cb = registeredTelephonyCallback
-            if (cb != null) {
-                runCatching { TelephonyCallbackBridge.unregister(tm, cb) }
-                registeredTelephonyCallback = null
+        val tm = telephonyManager
+        if (tm != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val cb = registeredTelephonyCallback
+                if (cb != null) {
+                    runCatching { TelephonyCallbackBridge.unregister(tm, cb) }
+                    registeredTelephonyCallback = null
+                }
+            }
+            if (isPhoneStateListenerRegistered) {
+                @Suppress("DEPRECATION")
+                runCatching { tm.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE) }
+                isPhoneStateListenerRegistered = false
             }
         }
-        if (isPhoneStateListenerRegistered) {
-            @Suppress("DEPRECATION")
-            runCatching { tm.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE) }
-            isPhoneStateListenerRegistered = false
-        }
+        latestSignalStrength = null
+        latestServiceState = null
+        lastPolledServiceState = null
+        latestDisplayNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+        latestDisplayOverrideType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+        latestDataConnectionNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
     }
 
     private fun scheduleConnectivityRefresh(wifiRssiHint: Int? = null) {
@@ -888,15 +968,25 @@ class SystemStatusMonitor(
 
     private fun updateConnectivity(rssiOverride: Int? = null) {
         val operator = readOperatorName()
-        val networkType = readMobileNetworkType()
+        val (serviceStateSnapshot, networkType) = readMobileNetworkState()
         val (wifiConnected, wifiPct) = readWifiSignal(rssiOverride = rssiOverride)
-        val bars = readCellularSignalBars()
+        val rawBars = readCellularSignalBars()
+        val isExplicitOutOfService =
+            serviceStateSnapshot.registrationStatus == CellularRegistrationStatus.OUT_OF_SERVICE &&
+                networkType.isEmpty()
+        val bars = if (isExplicitOutOfService) 0 else rawBars
+        val cellularPercent = if (isExplicitOutOfService) {
+            0
+        } else {
+            readCellularSignalPercent(bars = bars, networkTypeLabel = networkType)
+        }
 
         updateStatus { current ->
             if (
                 current.operatorName == operator &&
                 current.networkType == networkType &&
                 current.cellularBars == bars &&
+                current.cellularPercent == cellularPercent &&
                 current.isWifiConnected == wifiConnected &&
                 current.wifiPercent == wifiPct
             ) {
@@ -906,6 +996,7 @@ class SystemStatusMonitor(
                     operatorName = operator,
                     networkType = networkType,
                     cellularBars = bars,
+                    cellularPercent = cellularPercent,
                     isWifiConnected = wifiConnected,
                     wifiPercent = wifiPct,
                 )
@@ -913,16 +1004,34 @@ class SystemStatusMonitor(
         }
     }
 
+    private fun handleSignalStrengthChanged(signalStrength: SignalStrength?) {
+        latestSignalStrength = signalStrength
+        latestCellularBars = extractSignalBars(signalStrength)
+    }
+
     private fun readCellularSignalBars(): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val currentSignal = runCatching { telephonyManager?.signalStrength }.getOrNull()
             if (currentSignal != null) {
-                val parsed = extractSignalBars(currentSignal)
-                latestCellularBars = parsed
-                return parsed
+                handleSignalStrengthChanged(currentSignal)
+                return latestCellularBars
             }
         }
         return latestCellularBars
+    }
+
+    private fun readCellularSignalPercent(bars: Int, networkTypeLabel: String): Int {
+        val currentSignal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { telephonyManager?.signalStrength }.getOrNull() ?: latestSignalStrength
+        } else {
+            latestSignalStrength
+        }
+        val preferredTech = preferredCellularTechnologyForLabel(networkTypeLabel)
+        return extractCellularSignalPercent(
+            signalStrength = currentSignal,
+            bars = bars,
+            preferredTechnology = preferredTech,
+        )
     }
 
     private fun readOperatorName(): String {
@@ -932,16 +1041,41 @@ class SystemStatusMonitor(
         return runCatching { tm.simOperatorName?.trim() }.getOrNull().orEmpty()
     }
 
-    private fun readMobileNetworkType(): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val overrideLabel = mapOverrideNetworkType(latestOverrideNetworkType)
-            if (overrideLabel.isNotEmpty()) return overrideLabel
+    private fun handleServiceStateChanged(serviceState: ServiceState?) {
+        latestServiceState = serviceState
+        if (
+            serviceState != null &&
+            extractServiceStateSnapshot(serviceState).registrationStatus == CellularRegistrationStatus.OUT_OF_SERVICE
+        ) {
+            latestDisplayNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+            latestDisplayOverrideType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+            latestDataConnectionNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN
         }
+    }
 
+    private fun readEffectiveServiceState(tm: TelephonyManager?): ServiceState? {
+        if (tm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val polled = runCatching { tm.serviceState }.getOrNull()
+            if (polled != null && polled != lastPolledServiceState) {
+                lastPolledServiceState = polled
+                handleServiceStateChanged(polled)
+            }
+        }
+        return latestServiceState
+    }
+
+    private fun readMobileNetworkType(): String = readMobileNetworkState().second
+
+    private fun readMobileNetworkState(): Pair<CellularServiceStateSnapshot, String> {
         val tm = telephonyManager
+        val effectiveServiceState = readEffectiveServiceState(tm)
+        val serviceStateSnapshot = extractServiceStateSnapshot(effectiveServiceState)
+
         val canReadTelephonyType = hasReadPhoneStateOrBasic() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        var tmDataType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+        var tmVoiceType = TelephonyManager.NETWORK_TYPE_UNKNOWN
         if (tm != null && canReadTelephonyType) {
-            val rawType = runCatching {
+            tmDataType = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     tm.dataNetworkType
                 } else {
@@ -949,61 +1083,47 @@ class SystemStatusMonitor(
                     tm.networkType
                 }
             }.getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
-
-            val mapped = mapTelephonyType(rawType)
-            if (mapped.isNotEmpty()) return mapped
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                tmVoiceType = runCatching { tm.voiceNetworkType }
+                    .getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
+            }
         }
 
-        val callbackMapped = mapTelephonyType(latestCallbackNetworkType)
-        if (callbackMapped.isNotEmpty()) return callbackMapped
-
-        val cm = connectivityManager ?: return ""
-        if (hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)) {
+        val isDataDisconnected = tm != null && runCatching {
+            tm.dataState == TelephonyManager.DATA_DISCONNECTED
+        }.getOrDefault(false)
+        var cmMobileConnected = false
+        var cmMobileType = TelephonyManager.NETWORK_TYPE_UNKNOWN
+        val cm = connectivityManager
+        if (!isDataDisconnected && cm != null && hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)) {
             @Suppress("DEPRECATION")
             val mobileInfo = runCatching {
                 cm.getNetworkInfo(ConnectivityManager.TYPE_MOBILE)
             }.getOrNull()
             if (mobileInfo != null && mobileInfo.isConnectedOrConnecting) {
-                val mapped = mapTelephonyType(mobileInfo.subtype)
-                if (mapped.isNotEmpty()) return mapped
+                cmMobileConnected = true
+                cmMobileType = mobileInfo.subtype
             }
         }
-        return ""
+
+        val networkType = resolveMobileNetworkType(
+            serviceStateSnapshot = serviceStateSnapshot,
+            displayNetworkType = latestDisplayNetworkType,
+            displayOverrideNetworkType = latestDisplayOverrideType,
+            tmDataNetworkType = tmDataType,
+            tmVoiceNetworkType = tmVoiceType,
+            dataConnectionNetworkType = latestDataConnectionNetworkType,
+            cmMobileConnected = cmMobileConnected,
+            cmMobileNetworkType = cmMobileType,
+        )
+        return serviceStateSnapshot to networkType
     }
 
-    private fun mapOverrideNetworkType(overrideType: Int): String {
-        return when (overrideType) {
-            3, // TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA
-            4, // OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE
-            5 -> "5G" // OVERRIDE_NETWORK_TYPE_NR_ADVANCED
-            2 -> "4G+" // OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO
-            1 -> "4G+" // OVERRIDE_NETWORK_TYPE_LTE_CA
-            else -> ""
-        }
-    }
+    private fun mapOverrideNetworkType(overrideType: Int): String =
+        mapOverrideTelephonyNetworkType(overrideType)
 
-    private fun mapTelephonyType(type: Int): String {
-        return when (type) {
-            20 -> "5G" // TelephonyManager.NETWORK_TYPE_NR
-            TelephonyManager.NETWORK_TYPE_LTE,
-            19 -> "4G" // LTE_CA
-            TelephonyManager.NETWORK_TYPE_HSPAP -> "H+"
-            TelephonyManager.NETWORK_TYPE_HSDPA,
-            TelephonyManager.NETWORK_TYPE_HSUPA,
-            TelephonyManager.NETWORK_TYPE_HSPA,
-            TelephonyManager.NETWORK_TYPE_UMTS,
-            TelephonyManager.NETWORK_TYPE_EVDO_0,
-            TelephonyManager.NETWORK_TYPE_EVDO_A,
-            TelephonyManager.NETWORK_TYPE_EVDO_B,
-            TelephonyManager.NETWORK_TYPE_EHRPD -> "3G"
-            TelephonyManager.NETWORK_TYPE_EDGE,
-            TelephonyManager.NETWORK_TYPE_GPRS,
-            TelephonyManager.NETWORK_TYPE_CDMA,
-            TelephonyManager.NETWORK_TYPE_1xRTT,
-            TelephonyManager.NETWORK_TYPE_IDEN -> "2G"
-            else -> ""
-        }
-    }
+    private fun mapTelephonyType(type: Int): String =
+        mapTelephonyNetworkType(type)
 
     private fun extractSignalBars(signalStrength: SignalStrength?): Int {
         if (signalStrength == null) return 0
@@ -1097,11 +1217,19 @@ class SystemStatusMonitor(
             onSignalChanged: (SignalStrength) -> Unit,
             onDataTypeChanged: (Int, Int) -> Unit,
             onDisplayChanged: (Int, Int) -> Unit,
-            onServiceChanged: () -> Unit,
+            onServiceChanged: (ServiceState) -> Unit,
         ): TelephonyCallback = FullCallback(
             onSignalChanged = onSignalChanged,
             onDataTypeChanged = onDataTypeChanged,
             onDisplayChanged = onDisplayChanged,
+            onServiceChanged = onServiceChanged,
+        )
+
+        fun createSignalAndService(
+            onSignalChanged: (SignalStrength) -> Unit,
+            onServiceChanged: (ServiceState) -> Unit,
+        ): TelephonyCallback = SignalAndServiceCallback(
+            onSignalChanged = onSignalChanged,
             onServiceChanged = onServiceChanged,
         )
 
@@ -1118,7 +1246,7 @@ class SystemStatusMonitor(
             private val onSignalChanged: (SignalStrength) -> Unit,
             private val onDataTypeChanged: (Int, Int) -> Unit,
             private val onDisplayChanged: (Int, Int) -> Unit,
-            private val onServiceChanged: () -> Unit,
+            private val onServiceChanged: (ServiceState) -> Unit,
         ) : TelephonyCallback(),
             TelephonyCallback.SignalStrengthsListener,
             TelephonyCallback.DataConnectionStateListener,
@@ -1141,7 +1269,23 @@ class SystemStatusMonitor(
             }
 
             override fun onServiceStateChanged(serviceState: ServiceState) {
-                onServiceChanged()
+                onServiceChanged(serviceState)
+            }
+        }
+
+        private class SignalAndServiceCallback(
+            private val onSignalChanged: (SignalStrength) -> Unit,
+            private val onServiceChanged: (ServiceState) -> Unit,
+        ) : TelephonyCallback(),
+            TelephonyCallback.SignalStrengthsListener,
+            TelephonyCallback.ServiceStateListener {
+
+            override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
+                onSignalChanged(signalStrength)
+            }
+
+            override fun onServiceStateChanged(serviceState: ServiceState) {
+                onServiceChanged(serviceState)
             }
         }
 
@@ -1159,6 +1303,159 @@ class SystemStatusMonitor(
     }
 }
 
+internal enum class CellularRegistrationStatus {
+    IN_SERVICE,
+    OUT_OF_SERVICE,
+    UNKNOWN,
+}
+
+internal data class CellularServiceStateSnapshot(
+    val registrationStatus: CellularRegistrationStatus,
+    val dataNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    val voiceNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    val fallbackNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    val hasWwanRegistrationInfo: Boolean = false,
+)
+
+internal fun extractServiceStateSnapshot(serviceState: ServiceState?): CellularServiceStateSnapshot {
+    if (serviceState == null) {
+        return CellularServiceStateSnapshot(registrationStatus = CellularRegistrationStatus.UNKNOWN)
+    }
+    val voiceInService = serviceState.state == ServiceState.STATE_IN_SERVICE
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val wwanInfos = runCatching {
+            serviceState.networkRegistrationInfoList.filter {
+                it.transportType == AccessNetworkConstants.TRANSPORT_TYPE_WWAN
+            }
+        }.getOrNull().orEmpty()
+        if (wwanInfos.isNotEmpty()) {
+            val registered = wwanInfos.filter { it.isRegistered }
+            val dataTech = registered.firstOrNull {
+                (it.domain and NetworkRegistrationInfo.DOMAIN_PS) != 0 &&
+                    mapTelephonyNetworkType(it.accessNetworkTechnology).isNotEmpty()
+            }?.accessNetworkTechnology ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+            val voiceTech = registered.firstOrNull {
+                (it.domain and NetworkRegistrationInfo.DOMAIN_CS) != 0 &&
+                    mapTelephonyNetworkType(it.accessNetworkTechnology).isNotEmpty()
+            }?.accessNetworkTechnology ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+            val fallbackTech = registered.firstOrNull {
+                mapTelephonyNetworkType(it.accessNetworkTechnology).isNotEmpty()
+            }?.accessNetworkTechnology ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+            val status = if (registered.isNotEmpty() || voiceInService) {
+                CellularRegistrationStatus.IN_SERVICE
+            } else {
+                CellularRegistrationStatus.OUT_OF_SERVICE
+            }
+            return CellularServiceStateSnapshot(
+                registrationStatus = status,
+                dataNetworkType = dataTech,
+                voiceNetworkType = voiceTech,
+                fallbackNetworkType = fallbackTech,
+                hasWwanRegistrationInfo = true,
+            )
+        }
+    }
+    return CellularServiceStateSnapshot(
+        registrationStatus = if (voiceInService) {
+            CellularRegistrationStatus.IN_SERVICE
+        } else {
+            CellularRegistrationStatus.OUT_OF_SERVICE
+        },
+    )
+}
+
+internal fun resolveMobileNetworkType(
+    serviceStateSnapshot: CellularServiceStateSnapshot,
+    displayNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    displayOverrideNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    tmDataNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    tmVoiceNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    dataConnectionNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    cmMobileConnected: Boolean = false,
+    cmMobileNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
+): String {
+    if (serviceStateSnapshot.registrationStatus == CellularRegistrationStatus.OUT_OF_SERVICE) {
+        if (!serviceStateSnapshot.hasWwanRegistrationInfo && cmMobileConnected) {
+            val connectedFallback = mapTelephonyNetworkType(cmMobileNetworkType)
+            if (connectedFallback.isNotEmpty()) return connectedFallback
+        }
+        return ""
+    }
+
+    val overrideLabel = mapOverrideTelephonyNetworkType(displayOverrideNetworkType)
+    if (overrideLabel.isNotEmpty()) {
+        val underlyingTech = firstKnownTelephonyType(
+            serviceStateSnapshot.dataNetworkType,
+            displayNetworkType,
+            tmDataNetworkType,
+            serviceStateSnapshot.fallbackNetworkType,
+            serviceStateSnapshot.voiceNetworkType,
+            tmVoiceNetworkType,
+        )
+        if (underlyingTech == TelephonyManager.NETWORK_TYPE_UNKNOWN || isLteOrNrNetworkType(underlyingTech)) {
+            return overrideLabel
+        }
+    }
+
+    val resolvedTech = firstKnownTelephonyType(
+        serviceStateSnapshot.dataNetworkType,
+        displayNetworkType,
+        serviceStateSnapshot.voiceNetworkType,
+        serviceStateSnapshot.fallbackNetworkType,
+        tmDataNetworkType,
+        tmVoiceNetworkType,
+        dataConnectionNetworkType,
+        if (cmMobileConnected) cmMobileNetworkType else TelephonyManager.NETWORK_TYPE_UNKNOWN,
+    )
+    return mapTelephonyNetworkType(resolvedTech)
+}
+
+private fun firstKnownTelephonyType(vararg candidates: Int): Int {
+    for (candidate in candidates) {
+        if (mapTelephonyNetworkType(candidate).isNotEmpty()) {
+            return candidate
+        }
+    }
+    return TelephonyManager.NETWORK_TYPE_UNKNOWN
+}
+
+private fun isLteOrNrNetworkType(type: Int): Boolean =
+    type == TelephonyManager.NETWORK_TYPE_LTE || type == 19 || type == 20
+
+internal fun mapOverrideTelephonyNetworkType(overrideType: Int): String {
+    return when (overrideType) {
+        3, // TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA
+        4, // OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE
+        5 -> "5G" // OVERRIDE_NETWORK_TYPE_NR_ADVANCED
+        2 -> "4G+" // OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO
+        1 -> "4G+" // OVERRIDE_NETWORK_TYPE_LTE_CA
+        else -> ""
+    }
+}
+
+internal fun mapTelephonyNetworkType(type: Int): String {
+    return when (type) {
+        20 -> "5G" // TelephonyManager.NETWORK_TYPE_NR
+        TelephonyManager.NETWORK_TYPE_LTE,
+        19 -> "4G" // LTE_CA
+        TelephonyManager.NETWORK_TYPE_HSPAP -> "H+"
+        TelephonyManager.NETWORK_TYPE_HSDPA,
+        TelephonyManager.NETWORK_TYPE_HSUPA,
+        TelephonyManager.NETWORK_TYPE_HSPA,
+        TelephonyManager.NETWORK_TYPE_UMTS,
+        TelephonyManager.NETWORK_TYPE_EVDO_0,
+        TelephonyManager.NETWORK_TYPE_EVDO_A,
+        TelephonyManager.NETWORK_TYPE_EVDO_B,
+        TelephonyManager.NETWORK_TYPE_EHRPD -> "3G"
+        TelephonyManager.NETWORK_TYPE_EDGE,
+        TelephonyManager.NETWORK_TYPE_GPRS,
+        TelephonyManager.NETWORK_TYPE_CDMA,
+        TelephonyManager.NETWORK_TYPE_1xRTT,
+        TelephonyManager.NETWORK_TYPE_IDEN -> "2G"
+        else -> ""
+    }
+}
+
 internal const val WIFI_MIN_RSSI_DBM = -100
 internal const val WIFI_MAX_RSSI_DBM = -50
 
@@ -1167,4 +1464,96 @@ internal fun wifiPercentFromRssi(rssi: Int): Int {
     return (((rssi - WIFI_MIN_RSSI_DBM) * 100f) / (WIFI_MAX_RSSI_DBM - WIFI_MIN_RSSI_DBM))
         .roundToInt()
         .coerceIn(0, 100)
+}
+
+internal enum class CellularSignalTechnology(
+    val minDbm: Int,
+    val maxDbm: Int,
+) {
+    LTE(minDbm = -140, maxDbm = -44),
+    WCDMA(minDbm = -120, maxDbm = -24),
+    GSM(minDbm = -113, maxDbm = -51),
+}
+
+internal data class CellularDbmCandidate(
+    val technology: CellularSignalTechnology,
+    val dbm: Int,
+)
+
+internal fun preferredCellularTechnologyForLabel(networkTypeLabel: String): CellularSignalTechnology? {
+    return when (networkTypeLabel) {
+        "5G", "4G+", "4G" -> CellularSignalTechnology.LTE
+        "3G", "H+" -> CellularSignalTechnology.WCDMA
+        "2G" -> CellularSignalTechnology.GSM
+        else -> null
+    }
+}
+
+internal fun cellularPercentFromDbm(
+    dbm: Int,
+    technology: CellularSignalTechnology,
+): Int? {
+    if (dbm == Int.MAX_VALUE || dbm == Int.MIN_VALUE || dbm >= 0) {
+        return null
+    }
+    return (((dbm - technology.minDbm) * 100f) / (technology.maxDbm - technology.minDbm))
+        .roundToInt()
+        .coerceIn(0, 100)
+}
+
+internal fun resolveCellularSignalPercent(
+    candidates: List<CellularDbmCandidate>,
+    bars: Int,
+    preferredTechnology: CellularSignalTechnology? = null,
+): Int {
+    val orderedCandidates = if (preferredTechnology != null) {
+        candidates.sortedBy { candidate ->
+            if (candidate.technology == preferredTechnology) 0 else 1
+        }
+    } else {
+        candidates
+    }
+    for (candidate in orderedCandidates) {
+        val mapped = cellularPercentFromDbm(candidate.dbm, candidate.technology)
+        if (mapped != null) return mapped
+    }
+    return bars.coerceIn(0, 4) * 25
+}
+
+@RequiresApi(Build.VERSION_CODES.Q)
+internal fun extractCellularDbmCandidates(signalStrength: SignalStrength): List<CellularDbmCandidate> {
+    val strengths = runCatching { signalStrength.cellSignalStrengths }.getOrNull().orEmpty()
+    val candidates = ArrayList<CellularDbmCandidate>(strengths.size)
+    for (strength in strengths) {
+        val tech = when (strength) {
+            is CellSignalStrengthLte -> CellularSignalTechnology.LTE
+            is CellSignalStrengthNr -> CellularSignalTechnology.LTE
+            is CellSignalStrengthWcdma -> CellularSignalTechnology.WCDMA
+            is CellSignalStrengthTdscdma -> CellularSignalTechnology.WCDMA
+            is CellSignalStrengthGsm -> CellularSignalTechnology.GSM
+            else -> null
+        } ?: continue
+        val dbm = runCatching { strength.dbm }.getOrDefault(CellInfo.UNAVAILABLE)
+        if (dbm != CellInfo.UNAVAILABLE) {
+            candidates.add(CellularDbmCandidate(technology = tech, dbm = dbm))
+        }
+    }
+    return candidates
+}
+
+internal fun extractCellularSignalPercent(
+    signalStrength: SignalStrength?,
+    bars: Int,
+    preferredTechnology: CellularSignalTechnology? = null,
+): Int {
+    val fallback = bars.coerceIn(0, 4) * 25
+    if (signalStrength == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        return fallback
+    }
+    val candidates = extractCellularDbmCandidates(signalStrength)
+    return resolveCellularSignalPercent(
+        candidates = candidates,
+        bars = bars,
+        preferredTechnology = preferredTechnology,
+    )
 }
