@@ -133,6 +133,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -176,6 +177,7 @@ import com.example.data.MAX_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
+import com.example.data.MobileDataIndicatorState
 import com.example.data.SignalIndicatorStyle
 import com.example.data.StoredWeatherState
 import com.example.data.VignetteSettings
@@ -291,6 +293,7 @@ fun LauncherScreen(
     var isClockDialogOpen by remember { mutableStateOf(false) }
     var isSettingsHubOpen by remember { mutableStateOf(false) }
     var isAboutDialogOpen by remember { mutableStateOf(false) }
+    var isManualGesturesHintOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(resetOverlaySignal) {
         if (resetOverlaySignal > 0) {
@@ -307,6 +310,7 @@ fun LauncherScreen(
             isClockDialogOpen = false
             isSettingsHubOpen = false
             isAboutDialogOpen = false
+            isManualGesturesHintOpen = false
             onCancelWallpaperCrop()
             if (isWallpaperDialogOpen) {
                 isWallpaperDialogOpen = false
@@ -322,7 +326,8 @@ fun LauncherScreen(
     }
 
     BackHandler(
-        enabled = isAboutDialogOpen ||
+        enabled = isManualGesturesHintOpen ||
+            isAboutDialogOpen ||
             isClockDialogOpen ||
             isFontDialogOpen ||
             isAlphabetDialogOpen ||
@@ -337,6 +342,7 @@ fun LauncherScreen(
             uiState.searchQuery.isNotEmpty(),
     ) {
         when {
+            isManualGesturesHintOpen -> isManualGesturesHintOpen = false
             isAboutDialogOpen -> isAboutDialogOpen = false
             isClockDialogOpen -> isClockDialogOpen = false
             isFontDialogOpen -> isFontDialogOpen = false
@@ -552,6 +558,7 @@ fun LauncherScreen(
             }
 
             val showGesturesHintOverlay = uiState.showGesturesHint &&
+                !isManualGesturesHintOpen &&
                 !isSettingsHubOpen &&
                 !isClockDialogOpen &&
                 !isFontDialogOpen &&
@@ -810,10 +817,22 @@ fun LauncherScreen(
         )
     }
 
-    if (isAboutDialogOpen) {
+    if (isAboutDialogOpen && !isManualGesturesHintOpen) {
         AboutVoidHomeDialog(
+            onShowGesturesHint = { isManualGesturesHintOpen = true },
             onDismiss = { isAboutDialogOpen = false },
         )
+    }
+
+    if (isManualGesturesHintOpen) {
+        Dialog(
+            onDismissRequest = { isManualGesturesHintOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            GesturesHintCard(
+                onDismiss = { isManualGesturesHintOpen = false },
+            )
+        }
     }
 }
 
@@ -2223,7 +2242,7 @@ private fun TopLeftStatusCluster(
         OperatorTextSlot(
             operatorFlow = streams.operatorName,
             cellularFlow = streams.cellular,
-            isMobileDataActiveFlow = streams.isMobileDataActive,
+            mobileDataStateFlow = streams.mobileDataState,
             screenOnFlow = streams.isScreenOn,
             isScrubbingFlow = streams.isScrubbing,
             wifiStyle = wifiStyle,
@@ -2315,7 +2334,7 @@ private fun ClockTextSlot(
 private fun OperatorTextSlot(
     operatorFlow: StateFlow<String>,
     cellularFlow: StateFlow<CellularIndicatorStatus>,
-    isMobileDataActiveFlow: StateFlow<Boolean>,
+    mobileDataStateFlow: StateFlow<MobileDataIndicatorState>,
     screenOnFlow: StateFlow<Boolean>,
     isScrubbingFlow: StateFlow<Boolean>,
     wifiStyle: SignalIndicatorStyle,
@@ -2386,7 +2405,7 @@ private fun OperatorTextSlot(
                     contentAlignment = Alignment.Center,
                 ) {
                     MobileDataTrafficSlot(
-                        isActiveFlow = isMobileDataActiveFlow,
+                        mobileDataStateFlow = mobileDataStateFlow,
                         screenOnFlow = screenOnFlow,
                         isScrubbingFlow = isScrubbingFlow,
                         activeColor = paletteColors.high,
@@ -2589,7 +2608,7 @@ private fun CellularStatusPart(
 
 @Composable
 private fun MobileDataTrafficSlot(
-    isActiveFlow: StateFlow<Boolean>,
+    mobileDataStateFlow: StateFlow<MobileDataIndicatorState>,
     screenOnFlow: StateFlow<Boolean>,
     isScrubbingFlow: StateFlow<Boolean>,
     activeColor: Color,
@@ -2597,9 +2616,9 @@ private fun MobileDataTrafficSlot(
     disableAnimations: Boolean,
     tagPrefix: String,
 ) {
-    val isActive by isActiveFlow.collectAsStateWithLifecycle()
+    val mobileDataState by mobileDataStateFlow.collectAsStateWithLifecycle()
     MobileDataTrafficIndicator(
-        isActive = isActive,
+        state = mobileDataState,
         activeColor = activeColor,
         plateSize = plateSize,
         screenOnFlow = screenOnFlow,
@@ -2740,9 +2759,29 @@ internal fun CellularSignalBars(
     )
 }
 
+internal val MobileDataIndicatorStateKey =
+    SemanticsPropertyKey<MobileDataIndicatorState>("MobileDataIndicatorState")
+internal val MobileDataPulseAlphaProviderKey =
+    SemanticsPropertyKey<() -> Float>("MobileDataPulseAlphaProvider")
+
+internal const val MOBILE_DATA_IDLE_ARROW_ALPHA = 0.50f
+private const val MOBILE_DATA_PULSE_HALF_CYCLE_MS = 800
+
+internal fun shouldMobileDataPulse(
+    state: MobileDataIndicatorState,
+    disableAnimations: Boolean,
+    isScrubbing: Boolean,
+    isScreenOn: Boolean,
+    lifecycleState: Lifecycle.State,
+): Boolean = !disableAnimations &&
+    !isScrubbing &&
+    state == MobileDataIndicatorState.TRAFFIC_ACTIVE &&
+    isScreenOn &&
+    lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+
 @Composable
 internal fun MobileDataTrafficIndicator(
-    isActive: Boolean,
+    state: MobileDataIndicatorState,
     activeColor: Color,
     modifier: Modifier = Modifier,
     plateSize: Dp = 34.dp,
@@ -2763,40 +2802,59 @@ internal fun MobileDataTrafficIndicator(
     } else {
         remember { mutableStateOf(false) }
     }
-    val shouldPulse = !disableAnimations &&
-        !isScrubbing &&
-        isActive &&
-        isScreenOn &&
-        lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
-    val pulseAlpha = remember { Animatable(1f) }
+    val isTrafficActive = state == MobileDataIndicatorState.TRAFFIC_ACTIVE
+    val shouldPulse = shouldMobileDataPulse(
+        state = state,
+        disableAnimations = disableAnimations,
+        isScrubbing = isScrubbing,
+        isScreenOn = isScreenOn,
+        lifecycleState = lifecycleState,
+    )
+    val restingAlpha = when {
+        !isTrafficActive -> MOBILE_DATA_IDLE_ARROW_ALPHA
+        disableAnimations -> 1f
+        else -> MOBILE_DATA_IDLE_ARROW_ALPHA
+    }
+    val pulseAlpha = remember { Animatable(restingAlpha) }
 
-    LaunchedEffect(shouldPulse) {
+    LaunchedEffect(shouldPulse, state, disableAnimations) {
         if (shouldPulse) {
-            pulseAlpha.snapTo(1f)
+            pulseAlpha.snapTo(MOBILE_DATA_IDLE_ARROW_ALPHA)
             pulseAlpha.animateTo(
-                targetValue = 0.38f,
+                targetValue = 1f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 450, easing = EaseInOutSine),
+                    animation = tween(durationMillis = MOBILE_DATA_PULSE_HALF_CYCLE_MS, easing = EaseInOutSine),
                     repeatMode = RepeatMode.Reverse,
                 ),
             )
         } else {
-            pulseAlpha.snapTo(1f)
+            pulseAlpha.snapTo(restingAlpha)
         }
     }
 
     val description = stringResource(
-        if (isActive) R.string.mobile_data_active_description else R.string.mobile_data_idle_description,
+        when (state) {
+            MobileDataIndicatorState.OFFLINE_OR_DISABLED -> R.string.mobile_data_off_description
+            MobileDataIndicatorState.ENABLED_IDLE -> R.string.mobile_data_idle_description
+            MobileDataIndicatorState.TRAFFIC_ACTIVE -> R.string.mobile_data_active_description
+        },
     )
 
     Spacer(
         modifier = modifier
             .requiredSize(plateSize)
-            .semantics { contentDescription = description }
-            .testTag(testTagName)
-            .graphicsLayer {
-                alpha = if (!disableAnimations && isActive) pulseAlpha.value else 1f
+            .semantics {
+                contentDescription = description
+                this[MobileDataIndicatorStateKey] = state
+                this[MobileDataPulseAlphaProviderKey] = {
+                    when (state) {
+                        MobileDataIndicatorState.OFFLINE_OR_DISABLED -> 1f
+                        MobileDataIndicatorState.ENABLED_IDLE -> MOBILE_DATA_IDLE_ARROW_ALPHA
+                        MobileDataIndicatorState.TRAFFIC_ACTIVE -> pulseAlpha.value.coerceIn(0f, 1f)
+                    }
+                }
             }
+            .testTag(testTagName)
             .drawWithCache {
                 val side = size.minDimension
                 val cornerRadiusPx = side * 0.27f
@@ -2806,8 +2864,9 @@ internal fun MobileDataTrafficIndicator(
                 val borderStroke = Stroke(width = borderWidthPx)
                 val activePlateColor = Color(0xFF103A22)
                 val idleArrowColor = Color(0xFFBEBEC3)
-                val plateColor = if (isActive) activePlateColor else DimTrack
-                val iconColor = if (isActive) activeColor else idleArrowColor
+                val isRegisteredAndEnabled = state != MobileDataIndicatorState.OFFLINE_OR_DISABLED
+                val plateColor = if (isRegisteredAndEnabled) activePlateColor else DimTrack
+                val baseArrowColor = if (isRegisteredAndEnabled) activeColor else idleArrowColor
 
                 val arrowArea = side * 0.68f
                 val arrowLeft = (size.width - arrowArea) * 0.5f
@@ -2848,7 +2907,7 @@ internal fun MobileDataTrafficIndicator(
                         size = size,
                         cornerRadius = plateRadius,
                     )
-                    if (isActive) {
+                    if (isRegisteredAndEnabled) {
                         drawRoundRect(
                             color = activeColor,
                             topLeft = Offset(borderInset, borderInset),
@@ -2861,25 +2920,36 @@ internal fun MobileDataTrafficIndicator(
                         )
                     }
 
+                    val arrowAlpha = when (state) {
+                        MobileDataIndicatorState.OFFLINE_OR_DISABLED -> 1f
+                        MobileDataIndicatorState.ENABLED_IDLE -> MOBILE_DATA_IDLE_ARROW_ALPHA
+                        MobileDataIndicatorState.TRAFFIC_ACTIVE -> pulseAlpha.value.coerceIn(0f, 1f)
+                    }
+                    val arrowColor = if (arrowAlpha >= 0.999f) {
+                        baseArrowColor
+                    } else {
+                        baseArrowColor.copy(alpha = arrowAlpha)
+                    }
+
                     drawLine(
-                        color = iconColor,
+                        color = arrowColor,
                         start = upStart,
                         end = upEnd,
                         strokeWidth = arrowStrokePx,
                         cap = StrokeCap.Round,
                     )
-                    drawPath(path = upHead, color = iconColor, style = arrowStrokeStyle)
+                    drawPath(path = upHead, color = arrowColor, style = arrowStrokeStyle)
 
                     drawLine(
-                        color = iconColor,
+                        color = arrowColor,
                         start = downStart,
                         end = downEnd,
                         strokeWidth = arrowStrokePx,
                         cap = StrokeCap.Round,
                     )
-                    drawPath(path = downHead, color = iconColor, style = arrowStrokeStyle)
+                    drawPath(path = downHead, color = arrowColor, style = arrowStrokeStyle)
 
-                    if (!isActive) {
+                    if (!isRegisteredAndEnabled) {
                         drawLine(
                             color = DimTrack,
                             start = slashStart,
@@ -4135,7 +4205,6 @@ private fun GesturesHintCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val textMeasurer = rememberTextMeasurer(cacheSize = 16)
     val lines = listOf(
         stringResource(R.string.gestures_hint_line_clock),
         stringResource(R.string.gestures_hint_line_battery),
@@ -4147,7 +4216,7 @@ private fun GesturesHintCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
             .widthIn(max = 380.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(ObsidianSurface)
@@ -4155,17 +4224,21 @@ private fun GesturesHintCard(
             .pointerInput(Unit) {
                 detectTapGestures { }
             }
-            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp)
             .testTag("gestures_hint_card"),
     ) {
         Text(
             text = stringResource(R.string.gestures_hint_title),
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 22.sp,
+                lineHeight = 29.sp,
+            ),
             color = PureWhite,
             modifier = Modifier.testTag("gestures_hint_title"),
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Column(
             modifier = Modifier
@@ -4173,29 +4246,30 @@ private fun GesturesHintCard(
                 .clip(RoundedCornerShape(14.dp))
                 .background(VoidBlack)
                 .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             lines.forEachIndexed { index, line ->
-                AutoFitEndEllipsisText(
+                Text(
                     text = line,
-                    baseStyle = MaterialTheme.typography.bodySmall,
-                    color = SoftWhite,
-                    minScale = 0.72f,
-                    contentAlignment = Alignment.CenterStart,
-                    textMeasurer = textMeasurer,
-                    modifier = Modifier.fillMaxWidth(),
-                    textModifier = Modifier.testTag("gestures_hint_line_$index"),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 18.sp,
+                        lineHeight = 24.sp,
+                    ),
+                    color = PureWhite,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("gestures_hint_line_$index"),
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = 56.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(ObsidianSurfaceVariant)
                 .border(
@@ -4204,13 +4278,16 @@ private fun GesturesHintCard(
                     shape = RoundedCornerShape(12.dp),
                 )
                 .clickable(onClick = onDismiss)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
                 .testTag("gestures_hint_confirm_button"),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = stringResource(R.string.gestures_hint_confirm),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 18.sp,
+                    lineHeight = 23.sp,
+                ),
                 color = PureWhite,
                 textAlign = TextAlign.Center,
             )

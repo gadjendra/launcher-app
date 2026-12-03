@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -239,6 +240,7 @@ private fun SettingsHubRow(
 @Composable
 internal fun AboutVoidHomeDialog(
     onDismiss: () -> Unit,
+    onShowGesturesHint: () -> Unit = {},
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -304,6 +306,44 @@ internal fun AboutVoidHomeDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MutedSilver,
                     modifier = Modifier.testTag("about_app_version"),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(VoidBlack)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onShowGesturesHint)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag("about_show_gestures_hint_button"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.TouchApp,
+                    contentDescription = null,
+                    tint = SoftWhite,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.about_show_gestures_hint),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PureWhite,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MutedSilver,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

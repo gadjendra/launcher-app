@@ -1114,7 +1114,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `SystemStatusMonitor detects mobile byte growth once per second and stops on pause`() {
+    fun `SystemStatusMonitor detects mobile byte growth, holds active for 3 seconds, and stops on pause`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         var rxBytes = 1_000L
         var txBytes = 500L
@@ -1138,23 +1138,33 @@ class ExampleRobolectricTest {
         assertEquals(2, readCalls)
         assertEquals(true, monitor.status.value.isMobileDataActive)
 
-        // Advance 1s with no growth (e.g. Wi-Fi only or idle) -> idle
+        // Advance 1s with no growth -> still active within 3s hold
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_000L, TimeUnit.MILLISECONDS)
         assertEquals(3, readCalls)
-        assertEquals(false, monitor.status.value.isMobileDataActive)
+        assertEquals(true, monitor.status.value.isMobileDataActive)
 
-        // Advance 1s with tx growth -> active
-        txBytes += 128L
+        // Advance another 1s with no growth (2s elapsed) -> still active within 3s hold
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_000L, TimeUnit.MILLISECONDS)
         assertEquals(4, readCalls)
         assertEquals(true, monitor.status.value.isMobileDataActive)
 
-        // Pause -> resets state and stops polling completely
+        // Advance another 1s (3s elapsed) -> hold expired, back to idle
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_000L, TimeUnit.MILLISECONDS)
+        assertEquals(5, readCalls)
+        assertEquals(false, monitor.status.value.isMobileDataActive)
+
+        // Advance 1s with tx growth -> active again
+        txBytes += 128L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_000L, TimeUnit.MILLISECONDS)
+        assertEquals(6, readCalls)
+        assertEquals(true, monitor.status.value.isMobileDataActive)
+
+        // Pause -> resets state immediately and stops polling completely
         monitor.stopTrafficPolling()
         assertEquals(false, monitor.status.value.isMobileDataActive)
         rxBytes += 9_999L
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(3_000L, TimeUnit.MILLISECONDS)
-        assertEquals(4, readCalls)
+        assertEquals(6, readCalls)
         assertEquals(false, monitor.status.value.isMobileDataActive)
     }
 
@@ -6726,6 +6736,13 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed()
         composeRule.onNodeWithTag("gestures_hint_title").assertTextEquals("Жесты")
 
+        val titleLayouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("gestures_hint_title", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
+        val titleStyle = titleLayouts.first().layoutInput.style
+        assertTrue("Expected title fontSize ~22sp, got ${titleStyle.fontSize}", titleStyle.fontSize.value >= 21.5f)
+        assertEquals(com.example.ui.theme.PureWhite, titleStyle.color)
+
         val expectedLines = listOf(
             "Долгое нажатие на часы — меню часов",
             "на заряд — меню заряда",
@@ -6733,17 +6750,31 @@ class ExampleRobolectricTest {
             "на шестерёнку — настройки",
             "на пустое место — обои",
         )
+        var prevBottom: Float? = null
         expectedLines.forEachIndexed { idx, expected ->
             composeRule.onNodeWithText(expected).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithTag("gestures_hint_line_$idx", useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            assertEquals("Line $idx must stay on one line", 1, layouts.first().lineCount)
+            val lineStyle = layouts.first().layoutInput.style
+            assertTrue("Line $idx font must stay >= 18sp without shrinking, got ${lineStyle.fontSize}", lineStyle.fontSize.value >= 17.5f)
+            assertTrue("Line $idx lineHeight must be ~1.3x (~23-24sp), got ${lineStyle.lineHeight}", lineStyle.lineHeight.value >= 23f)
+            assertEquals("Line $idx must be pure white", com.example.ui.theme.PureWhite, lineStyle.color)
+            assertTrue("Line $idx must not truncate/ellipsize", !layouts.first().hasVisualOverflow)
+            val lineBounds = composeRule.onNodeWithTag("gestures_hint_line_$idx", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            if (prevBottom != null) {
+                val gapDp = with(composeRule.density) { (lineBounds.top - prevBottom!!).toDp() }
+                assertTrue("Expected generous spacing between lines, got $gapDp", gapDp >= 10.dp)
+            }
+            prevBottom = lineBounds.bottom
         }
 
-        composeRule.onNodeWithTag("gestures_hint_confirm_button")
-            .assertTextEquals("Понятно")
-            .performClick()
+        val confirmNode = composeRule.onNodeWithTag("gestures_hint_confirm_button")
+        confirmNode.assertTextEquals("Понятно")
+        val confirmHeightDp = with(composeRule.density) { confirmNode.fetchSemanticsNode().boundsInRoot.height.toDp() }
+        assertTrue("Confirm button height must be >= 56dp, got $confirmHeightDp", confirmHeightDp >= 55.5.dp)
+        confirmNode.performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("gestures_hint_card").assertDoesNotExist()
@@ -7741,12 +7772,366 @@ class ExampleRobolectricTest {
         assertEquals(initialRailBounds.right, restoredRailBounds.right, 1.5f)
     }
 
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `About dialog opens the same gestures hint card without resetting or changing one-time flag`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dataStore = context.launcherDataStore
+
+        // Case 1: Fresh state (isDismissed = false) — viewing from About must NOT mark dismissed
+        dataStore.edit { it.clear() }
+        val hintRepo = com.example.data.DefaultGesturesHintRepository(context)
+        assertEquals(false, hintRepo.isDismissed.first())
+
+        var viewModel by mutableStateOf(
+            LauncherViewModel(
+                repository = FakeAppsRepository(apps = emptyList()),
+                gesturesHintRepository = hintRepo,
+            ),
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = { viewModel.onSearchQueryChange(it) },
+                    onClearSearch = { viewModel.clearSearch() },
+                    onLaunchApp = { viewModel.launchApp(it) },
+                    onLaunchTopMatch = { viewModel.launchTopMatch() },
+                    onAddToHomeScreen = { viewModel.addToHomeScreen(it) },
+                    onRemoveFromHomeScreen = { viewModel.removeFromHomeScreen(it) },
+                    onOpenAppInfo = { viewModel.openAppInfo(it) },
+                    onUninstallApp = { viewModel.uninstallApp(it) },
+                    onSelectAppForMenu = { viewModel.selectAppForMenu(it) },
+                    onDismissError = { viewModel.dismissError() },
+                    onDismissGesturesHint = { viewModel.onDismissGesturesHint() },
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithTag("gestures_hint_card").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open Settings Hub -> About -> Показать подсказку по жестам while first-launch flag is still false
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_about").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("about_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_show_gestures_hint_button")
+            .assertTextContains("Показать подсказку по жестам")
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("gestures_hint_title").assertTextEquals("Жесты")
+        composeRule.onNodeWithTag("gestures_hint_confirm_button").performClick()
+        composeRule.waitForIdle()
+        // Returns to About dialog and leaves isDismissed unchanged (still false)
+        composeRule.onNodeWithTag("about_dialog").assertIsDisplayed()
+        assertEquals(false, hintRepo.isDismissed.first())
+
+        composeRule.onNodeWithTag("about_dialog_close").performClick()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
+        composeRule.waitForIdle()
+
+        // Case 2: Dismiss one-time hint permanently, then open again from About — stays dismissed (true)
+        composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("gestures_hint_confirm_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gestures_hint_card").assertDoesNotExist()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            runBlocking { com.example.data.DefaultGesturesHintRepository(context).isDismissed.first() }
+        }
+
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_about").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("about_show_gestures_hint_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("gestures_hint_confirm_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("about_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_dialog_close").performClick()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(true, hintRepo.isDismissed.first())
+        assertEquals(0, composeRule.onAllNodesWithTag("gestures_hint_card").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `resolveMobileDataIndicatorState and SystemStatusMonitor track steady dim, 3s hold, and offline or disabled states`() {
+        // Pure state truth table
+        assertEquals(
+            com.example.data.MobileDataIndicatorState.ENABLED_IDLE,
+            com.example.data.resolveMobileDataIndicatorState(isRegistered = true, isMobileDataEnabled = true, hasActiveTraffic = false),
+        )
+        assertEquals(
+            com.example.data.MobileDataIndicatorState.TRAFFIC_ACTIVE,
+            com.example.data.resolveMobileDataIndicatorState(isRegistered = true, isMobileDataEnabled = true, hasActiveTraffic = true),
+        )
+        assertEquals(
+            com.example.data.MobileDataIndicatorState.OFFLINE_OR_DISABLED,
+            com.example.data.resolveMobileDataIndicatorState(isRegistered = true, isMobileDataEnabled = false, hasActiveTraffic = false),
+        )
+        assertEquals(
+            com.example.data.MobileDataIndicatorState.OFFLINE_OR_DISABLED,
+            com.example.data.resolveMobileDataIndicatorState(isRegistered = true, isMobileDataEnabled = false, hasActiveTraffic = true),
+        )
+        assertEquals(
+            com.example.data.MobileDataIndicatorState.OFFLINE_OR_DISABLED,
+            com.example.data.resolveMobileDataIndicatorState(isRegistered = false, isMobileDataEnabled = true, hasActiveTraffic = false),
+        )
+        assertEquals(
+            com.example.data.MobileDataIndicatorState.OFFLINE_OR_DISABLED,
+            com.example.data.resolveMobileDataIndicatorState(isRegistered = false, isMobileDataEnabled = true, hasActiveTraffic = true),
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+        val shadowTm = Shadows.shadowOf(tm)
+        val inServiceLte = android.telephony.ServiceState().apply {
+            state = android.telephony.ServiceState.STATE_IN_SERVICE
+            runCatching {
+                android.telephony.ServiceState::class.java
+                    .getMethod("setRilDataRadioTechnology", Int::class.javaPrimitiveType)
+                    .invoke(this, 14) // LTE
+            }
+        }
+        shadowTm.setServiceState(inServiceLte)
+        shadowTm.setDataNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_LTE)
+        shadowTm.setDataState(android.telephony.TelephonyManager.DATA_CONNECTED)
+        android.provider.Settings.Global.putInt(context.contentResolver, "mobile_data", 1)
+
+        var fakeClockMs = 10_000L
+        var rxBytes = 5_000L
+        var txBytes = 2_000L
+        val monitor = SystemStatusMonitor(
+            context = context,
+            readMobileBytes = { rxBytes to txBytes },
+            elapsedRealtimeMs = { fakeClockMs },
+        )
+        monitor.start()
+        monitor.refreshNow()
+
+        // Verify baseline: registered + mobile data enabled + no traffic yet -> ENABLED_IDLE
+        monitor.sampleMobileTrafficOnce()
+        assertEquals(true, monitor.status.value.isMobileDataEnabled)
+        assertEquals(com.example.data.MobileDataIndicatorState.ENABLED_IDLE, monitor.streams.mobileDataState.value)
+
+        // Traffic spike at t=11_000 -> TRAFFIC_ACTIVE immediately
+        fakeClockMs = 11_000L
+        rxBytes += 512L
+        monitor.sampleMobileTrafficOnce()
+        assertEquals(true, monitor.status.value.isMobileDataActive)
+        assertEquals(com.example.data.MobileDataIndicatorState.TRAFFIC_ACTIVE, monitor.streams.mobileDataState.value)
+
+        // No new bytes for 2.5s (t=13_500) -> still TRAFFIC_ACTIVE due to 3s hold
+        fakeClockMs = 13_500L
+        monitor.sampleMobileTrafficOnce()
+        assertEquals(true, monitor.status.value.isMobileDataActive)
+        assertEquals(com.example.data.MobileDataIndicatorState.TRAFFIC_ACTIVE, monitor.streams.mobileDataState.value)
+
+        // Second burst at t=13_500 extends 3s hold until t=16_500
+        txBytes += 64L
+        monitor.sampleMobileTrafficOnce()
+        fakeClockMs = 15_500L
+        monitor.sampleMobileTrafficOnce()
+        assertEquals(com.example.data.MobileDataIndicatorState.TRAFFIC_ACTIVE, monitor.streams.mobileDataState.value)
+
+        // After full 3s quiet (t=16_500) -> returns to ENABLED_IDLE
+        fakeClockMs = 16_500L
+        monitor.sampleMobileTrafficOnce()
+        assertEquals(false, monitor.status.value.isMobileDataActive)
+        assertEquals(com.example.data.MobileDataIndicatorState.ENABLED_IDLE, monitor.streams.mobileDataState.value)
+
+        // Loss of cellular registration -> OFFLINE_OR_DISABLED immediately
+        val outOfService = android.telephony.ServiceState().apply {
+            state = android.telephony.ServiceState.STATE_OUT_OF_SERVICE
+        }
+        shadowTm.setServiceState(outOfService)
+        monitor.refreshNow()
+        assertEquals(com.example.data.MobileDataIndicatorState.OFFLINE_OR_DISABLED, monitor.streams.mobileDataState.value)
+
+        monitor.stop()
+    }
+
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `MobileDataTrafficIndicator shows steady dim when idle, pulses smoothly on traffic, and stops pulsing when screen is off`() {
+        val fakeRepo = FakeAppsRepository(emptyList())
+        val viewModel = LauncherViewModel(fakeRepo)
+        val streams = com.example.data.DeviceStatusStreams(
+            initial = sampleStatus().copy(
+                isMobileDataEnabled = true,
+                isMobileDataActive = false,
+            ),
+            initialIsScreenOn = true,
+        )
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    statusStreams = streams,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val indicatorNode = composeRule.onNodeWithTag("mobile_data_indicator", useUnmergedTree = true)
+        fun currentState(): com.example.data.MobileDataIndicatorState =
+            indicatorNode.fetchSemanticsNode().config[com.example.ui.MobileDataIndicatorStateKey]
+        fun currentAlpha(): Float =
+            indicatorNode.fetchSemanticsNode().config[com.example.ui.MobileDataPulseAlphaProviderKey]()
+
+        // 1. Mobile data enabled + registered + no traffic -> steady dim green (50% alpha, zero animation)
+        composeRule.mainClock.autoAdvance = false
+        try {
+            indicatorNode.assertContentDescriptionEquals("Мобильный интернет: простой")
+            assertEquals(com.example.data.MobileDataIndicatorState.ENABLED_IDLE, currentState())
+            assertEquals(0.50f, currentAlpha(), 0.01f)
+            composeRule.mainClock.advanceTimeBy(400L)
+            assertEquals(0.50f, currentAlpha(), 0.01f)
+            composeRule.mainClock.advanceTimeBy(400L)
+            assertEquals(0.50f, currentAlpha(), 0.01f)
+
+            // 2. Traffic active -> smoothly pulses between ~0.50 and 1.00
+            streams.update(
+                sampleStatus().copy(
+                    isMobileDataEnabled = true,
+                    isMobileDataActive = true,
+                ),
+            )
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            indicatorNode.assertContentDescriptionEquals("Мобильный интернет: идёт трафик")
+            assertEquals(com.example.data.MobileDataIndicatorState.TRAFFIC_ACTIVE, currentState())
+
+            composeRule.mainClock.advanceTimeBy(400L)
+            val midAlpha = currentAlpha()
+            assertTrue("Expected smooth mid-pulse alpha > 0.60 and < 0.95, got $midAlpha", midAlpha in 0.60f..0.95f)
+
+            composeRule.mainClock.advanceTimeBy(400L)
+            val peakAlpha = currentAlpha()
+            assertTrue("Expected peak pulse alpha near 1.0, got $peakAlpha", peakAlpha >= 0.95f)
+
+            // 3. Screen off -> animation stops immediately and alpha rests at steady dim 0.50
+            streams.updateScreenOn(false)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            assertEquals(0.50f, currentAlpha(), 0.01f)
+            composeRule.mainClock.advanceTimeBy(500L)
+            assertEquals(0.50f, currentAlpha(), 0.01f)
+
+            // 4. Data turned off -> OFFLINE_OR_DISABLED ("Мобильный интернет: отключён")
+            streams.updateScreenOn(true)
+            streams.update(
+                sampleStatus().copy(
+                    isMobileDataEnabled = false,
+                    isMobileDataActive = false,
+                ),
+            )
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            indicatorNode.assertContentDescriptionEquals("Мобильный интернет: отключён")
+            assertEquals(com.example.data.MobileDataIndicatorState.OFFLINE_OR_DISABLED, currentState())
+
+            // 5. Data enabled but out of service (no registration) -> OFFLINE_OR_DISABLED
+            streams.update(
+                sampleStatus().copy(
+                    networkType = "",
+                    cellularBars = 0,
+                    cellularPercent = 0,
+                    isCellularRegistered = false,
+                    isMobileDataEnabled = true,
+                    isMobileDataActive = false,
+                ),
+            )
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            indicatorNode.assertContentDescriptionEquals("Мобильный интернет: отключён")
+            assertEquals(com.example.data.MobileDataIndicatorState.OFFLINE_OR_DISABLED, currentState())
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+
+        assertEquals(
+            true,
+            com.example.ui.shouldMobileDataPulse(
+                state = com.example.data.MobileDataIndicatorState.TRAFFIC_ACTIVE,
+                disableAnimations = false,
+                isScrubbing = false,
+                isScreenOn = true,
+                lifecycleState = androidx.lifecycle.Lifecycle.State.RESUMED,
+            ),
+        )
+        assertEquals(
+            false,
+            com.example.ui.shouldMobileDataPulse(
+                state = com.example.data.MobileDataIndicatorState.TRAFFIC_ACTIVE,
+                disableAnimations = false,
+                isScrubbing = false,
+                isScreenOn = false,
+                lifecycleState = androidx.lifecycle.Lifecycle.State.RESUMED,
+            ),
+        )
+        assertEquals(
+            false,
+            com.example.ui.shouldMobileDataPulse(
+                state = com.example.data.MobileDataIndicatorState.TRAFFIC_ACTIVE,
+                disableAnimations = false,
+                isScrubbing = false,
+                isScreenOn = true,
+                lifecycleState = androidx.lifecycle.Lifecycle.State.STARTED,
+            ),
+        )
+        assertEquals(
+            false,
+            com.example.ui.shouldMobileDataPulse(
+                state = com.example.data.MobileDataIndicatorState.ENABLED_IDLE,
+                disableAnimations = false,
+                isScrubbing = false,
+                isScreenOn = true,
+                lifecycleState = androidx.lifecycle.Lifecycle.State.RESUMED,
+            ),
+        )
+        assertEquals(
+            false,
+            com.example.ui.shouldMobileDataPulse(
+                state = com.example.data.MobileDataIndicatorState.OFFLINE_OR_DISABLED,
+                disableAnimations = false,
+                isScrubbing = false,
+                isScreenOn = true,
+                lifecycleState = androidx.lifecycle.Lifecycle.State.RESUMED,
+            ),
+        )
+    }
+
     private fun sampleStatus() = DeviceStatus(
         timeText = "10:09",
         dateText = "СР, 25 ОКТ",
         operatorName = "MTS",
         networkType = "4G",
         cellularBars = 3,
+        isMobileDataEnabled = true,
         wifiPercent = 92,
         isWifiConnected = true,
         batteryPercent = 88,

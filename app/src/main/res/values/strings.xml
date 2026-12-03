@@ -59,6 +59,7 @@
     <string name="wifi_strength_description">Сигнал Wi-Fi %1$d процентов</string>
     <string name="mobile_data_active_description">Мобильный интернет: идёт трафик</string>
     <string name="mobile_data_idle_description">Мобильный интернет: простой</string>
+    <string name="mobile_data_off_description">Мобильный интернет: отключён</string>
     <string name="wallpaper_dialog_title">Обои</string>
     <string name="wallpaper_pick_photo">Выбрать фото</string>
     <string name="wallpaper_adjust_position">Подвинуть обои</string>
@@ -183,6 +184,7 @@
     <string name="settings_item_about">О программе</string>
     <string name="about_dialog_title">О программе</string>
     <string name="about_version_format">Версия %1$s</string>
+    <string name="about_show_gestures_hint">Показать подсказку по жестам</string>
     <string name="clock_dialog_title">Часы</string>
     <string name="clock_12_hour_label">12-часовой формат</string>
     <string name="clock_show_seconds_label">Секунды</string>

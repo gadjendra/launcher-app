@@ -7,11 +7,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.TrafficStats
+import android.net.Uri
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
@@ -19,7 +21,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
 import android.telephony.AccessNetworkConstants
+import android.telephony.SubscriptionManager
 import android.telephony.CellInfo
 import android.telephony.CellSignalStrengthGsm
 import android.telephony.CellSignalStrengthLte
@@ -46,6 +51,29 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+enum class MobileDataIndicatorState {
+    OFFLINE_OR_DISABLED,
+    ENABLED_IDLE,
+    TRAFFIC_ACTIVE,
+}
+
+internal const val MOBILE_TRAFFIC_HOLD_MS = 3_000L
+
+internal fun resolveMobileDataIndicatorState(
+    isRegistered: Boolean,
+    isMobileDataEnabled: Boolean,
+    hasActiveTraffic: Boolean,
+): MobileDataIndicatorState {
+    if (!isRegistered || !isMobileDataEnabled) {
+        return MobileDataIndicatorState.OFFLINE_OR_DISABLED
+    }
+    return if (hasActiveTraffic) {
+        MobileDataIndicatorState.TRAFFIC_ACTIVE
+    } else {
+        MobileDataIndicatorState.ENABLED_IDLE
+    }
+}
+
 @Immutable
 data class DeviceStatus(
     val timeText: String = "00:00",
@@ -54,12 +82,23 @@ data class DeviceStatus(
     val networkType: String = "",
     val cellularBars: Int = 0,
     val cellularPercent: Int? = null,
+    val isCellularRegistered: Boolean? = null,
+    val isMobileDataEnabled: Boolean = false,
     val isMobileDataActive: Boolean = false,
     val wifiPercent: Int = 0,
     val isWifiConnected: Boolean = false,
     val batteryPercent: Int = 100,
     val isBatteryCharging: Boolean = false,
 )
+
+internal fun DeviceStatus.resolvedMobileDataIndicatorState(): MobileDataIndicatorState {
+    val isRegistered = isCellularRegistered ?: (networkType.isNotEmpty() || cellularBars > 0)
+    return resolveMobileDataIndicatorState(
+        isRegistered = isRegistered,
+        isMobileDataEnabled = isMobileDataEnabled,
+        hasActiveTraffic = isMobileDataActive,
+    )
+}
 
 @Immutable
 data class CellularIndicatorStatus(
@@ -105,6 +144,9 @@ class DeviceStatusStreams(
 
     private val _isMobileDataActive = MutableStateFlow(initial.isMobileDataActive)
     val isMobileDataActive: StateFlow<Boolean> = _isMobileDataActive.asStateFlow()
+
+    private val _mobileDataState = MutableStateFlow(initial.resolvedMobileDataIndicatorState())
+    val mobileDataState: StateFlow<MobileDataIndicatorState> = _mobileDataState.asStateFlow()
 
     private val _wifi = MutableStateFlow(
         WifiIndicatorStatus(isConnected = initial.isWifiConnected, percent = initial.wifiPercent),
@@ -184,6 +226,10 @@ class DeviceStatusStreams(
         if (_isMobileDataActive.value != status.isMobileDataActive) {
             _isMobileDataActive.value = status.isMobileDataActive
         }
+        val nextMobileDataState = status.resolvedMobileDataIndicatorState()
+        if (_mobileDataState.value != nextMobileDataState) {
+            _mobileDataState.value = nextMobileDataState
+        }
         val nextWifi = WifiIndicatorStatus(isConnected = status.isWifiConnected, percent = status.wifiPercent)
         if (_wifi.value != nextWifi) _wifi.value = nextWifi
         val nextBattery = BatteryIndicatorStatus(percent = status.batteryPercent, isCharging = status.isBatteryCharging)
@@ -202,6 +248,7 @@ class SystemStatusMonitor(
     private val readMobileBytes: () -> Pair<Long, Long> = {
         TrafficStats.getMobileRxBytes() to TrafficStats.getMobileTxBytes()
     },
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     private val appContext = context.applicationContext
     private val ruLocale = Locale("ru", "RU")
@@ -272,12 +319,18 @@ class SystemStatusMonitor(
 
     private var lastMobileRxBytes: Long? = null
     private var lastMobileTxBytes: Long? = null
+    private var lastMobileTrafficDetectedAtMs: Long? = null
 
     private var registeredDefaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var registeredWifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var registeredCellularNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var registeredTelephonyCallback: Any? = null
+    private var registeredMobileDataObserver: ContentObserver? = null
     private var isPhoneStateListenerRegistered = false
+
+    private val trafficHoldExpiryRunnable = Runnable {
+        refreshTrafficHoldState()
+    }
 
     private val connectivityRefreshRunnable = Runnable {
         if (!isStarted) return@Runnable
@@ -481,6 +534,7 @@ class SystemStatusMonitor(
 
         registerConnectivityCallbacks()
         registerTelephonyListeners()
+        registerMobileDataObserver()
         refreshNow()
     }
 
@@ -491,6 +545,7 @@ class SystemStatusMonitor(
         if (!isStarted) return
         isStarted = false
         runCatching { appContext.unregisterReceiver(systemReceiver) }
+        unregisterMobileDataObserver()
         unregisterConnectivityCallbacks()
         unregisterTelephonyListeners()
     }
@@ -539,6 +594,7 @@ class SystemStatusMonitor(
         pollTickCount = 0
         lastMobileRxBytes = null
         lastMobileTxBytes = null
+        lastMobileTrafficDetectedAtMs = null
         sampleMobileTrafficOnce()
         if (isStarted) {
             updateConnectivity()
@@ -553,8 +609,10 @@ class SystemStatusMonitor(
         isPollingLoopRunning = false
         pollTickCount = 0
         mainHandler.removeCallbacks(pollRunnable)
+        mainHandler.removeCallbacks(trafficHoldExpiryRunnable)
         lastMobileRxBytes = null
         lastMobileTxBytes = null
+        lastMobileTrafficDetectedAtMs = null
         if (_status.value.isMobileDataActive) {
             updateStatus { it.copy(isMobileDataActive = false) }
         }
@@ -565,18 +623,36 @@ class SystemStatusMonitor(
         if (rx < 0L || tx < 0L) {
             lastMobileRxBytes = null
             lastMobileTxBytes = null
+            lastMobileTrafficDetectedAtMs = null
+            mainHandler.removeCallbacks(trafficHoldExpiryRunnable)
             if (_status.value.isMobileDataActive) {
                 updateStatus { it.copy(isMobileDataActive = false) }
             }
             return
         }
+        val nowMs = elapsedRealtimeMs()
         val prevRx = lastMobileRxBytes
         val prevTx = lastMobileTxBytes
         val grew = prevRx != null && prevTx != null && (rx > prevRx || tx > prevTx)
         lastMobileRxBytes = rx
         lastMobileTxBytes = tx
-        if (_status.value.isMobileDataActive != grew) {
-            updateStatus { it.copy(isMobileDataActive = grew) }
+        if (grew) {
+            lastMobileTrafficDetectedAtMs = nowMs
+            mainHandler.removeCallbacks(trafficHoldExpiryRunnable)
+            mainHandler.postDelayed(trafficHoldExpiryRunnable, MOBILE_TRAFFIC_HOLD_MS)
+        }
+        refreshTrafficHoldState(nowMs = nowMs)
+    }
+
+    private fun refreshTrafficHoldState(nowMs: Long = elapsedRealtimeMs()) {
+        val lastTrafficMs = lastMobileTrafficDetectedAtMs
+        val activeWithinHold = lastTrafficMs != null && (nowMs - lastTrafficMs) < MOBILE_TRAFFIC_HOLD_MS
+        if (!activeWithinHold) {
+            lastMobileTrafficDetectedAtMs = null
+            mainHandler.removeCallbacks(trafficHoldExpiryRunnable)
+        }
+        if (_status.value.isMobileDataActive != activeWithinHold) {
+            updateStatus { it.copy(isMobileDataActive = activeWithinHold) }
         }
     }
 
@@ -998,6 +1074,12 @@ class SystemStatusMonitor(
         } else {
             readCellularSignalPercent(bars = bars, networkTypeLabel = networkType)
         }
+        val isCellularRegistered = when (serviceStateSnapshot.registrationStatus) {
+            CellularRegistrationStatus.IN_SERVICE -> true
+            CellularRegistrationStatus.OUT_OF_SERVICE -> networkType.isNotEmpty()
+            CellularRegistrationStatus.UNKNOWN -> networkType.isNotEmpty() || rawBars > 0
+        }
+        val isMobileDataEnabled = readIsMobileDataEnabled(telephonyManager)
 
         updateStatus { current ->
             if (
@@ -1005,6 +1087,8 @@ class SystemStatusMonitor(
                 current.networkType == networkType &&
                 current.cellularBars == bars &&
                 current.cellularPercent == cellularPercent &&
+                current.isCellularRegistered == isCellularRegistered &&
+                current.isMobileDataEnabled == isMobileDataEnabled &&
                 current.isWifiConnected == wifiConnected &&
                 current.wifiPercent == wifiPct
             ) {
@@ -1015,11 +1099,93 @@ class SystemStatusMonitor(
                     networkType = networkType,
                     cellularBars = bars,
                     cellularPercent = cellularPercent,
+                    isCellularRegistered = isCellularRegistered,
+                    isMobileDataEnabled = isMobileDataEnabled,
                     isWifiConnected = wifiConnected,
                     wifiPercent = wifiPct,
                 )
             }
         }
+    }
+
+    private fun registerMobileDataObserver() {
+        if (registeredMobileDataObserver != null) return
+        val observer = object : ContentObserver(mainHandler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                val key = uri?.lastPathSegment
+                if (key == null || key.startsWith("mobile_data")) {
+                    scheduleConnectivityRefresh()
+                }
+            }
+        }
+        val registered = runCatching {
+            appContext.contentResolver.registerContentObserver(
+                Settings.Global.CONTENT_URI,
+                true,
+                observer,
+            )
+        }.isSuccess
+        if (registered) {
+            registeredMobileDataObserver = observer
+        }
+    }
+
+    private fun unregisterMobileDataObserver() {
+        val observer = registeredMobileDataObserver ?: return
+        registeredMobileDataObserver = null
+        runCatching {
+            appContext.contentResolver.unregisterContentObserver(observer)
+        }
+    }
+
+    private fun readIsMobileDataEnabled(tm: TelephonyManager?): Boolean {
+        if (tm != null) {
+            val dataState = runCatching { tm.dataState }.getOrDefault(TelephonyManager.DATA_DISCONNECTED)
+            if (
+                dataState == TelephonyManager.DATA_CONNECTED ||
+                dataState == TelephonyManager.DATA_CONNECTING ||
+                dataState == TelephonyManager.DATA_SUSPENDED
+            ) {
+                return true
+            }
+            val dataSubTm = resolveDefaultDataTelephonyManager(tm)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val enabled = runCatching { dataSubTm.isDataEnabled }.getOrNull()
+                if (enabled != null) {
+                    return enabled
+                }
+            } else {
+                val legacyEnabled = runCatching {
+                    TelephonyManager::class.java.getMethod("getDataEnabled").invoke(dataSubTm) as? Boolean
+                }.getOrNull()
+                if (legacyEnabled != null) {
+                    return legacyEnabled
+                }
+            }
+        }
+        val cr = appContext.contentResolver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val subId = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }
+                .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+            if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                val subSetting = runCatching { Settings.Global.getInt(cr, "mobile_data$subId", -1) }
+                    .getOrDefault(-1)
+                if (subSetting == 0 || subSetting == 1) {
+                    return subSetting == 1
+                }
+            }
+        }
+        val globalSetting = runCatching { Settings.Global.getInt(cr, "mobile_data", -1) }
+            .getOrDefault(-1)
+        return globalSetting == 1
+    }
+
+    private fun resolveDefaultDataTelephonyManager(fallback: TelephonyManager): TelephonyManager {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return fallback
+        val subId = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }
+            .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) return fallback
+        return runCatching { fallback.createForSubscriptionId(subId) }.getOrDefault(fallback)
     }
 
     private fun handleSignalStrengthChanged(signalStrength: SignalStrength?) {
