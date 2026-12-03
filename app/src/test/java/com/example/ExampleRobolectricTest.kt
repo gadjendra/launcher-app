@@ -7617,6 +7617,130 @@ class ExampleRobolectricTest {
         monitor.stop()
     }
 
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `search mode centers result rows horizontally on full screen while normal home layout stays unchanged`() {
+        val shortApp = InstalledApp("Alpha One", "com.example.alpha", "Main")
+        val secondApp = InstalledApp("Alpha Two", "com.example.alphatwo", "Main")
+        val longApp = InstalledApp(
+            "Alpha Ultra Long Application Name That Truncates Cleanly",
+            "com.example.alphalong",
+            "Main",
+        )
+        val favApp = InstalledApp("Beta Home", "com.example.betahome", "Main")
+        val fakeRepo = FakeAppsRepository(
+            apps = listOf(shortApp, secondApp, longApp, favApp),
+            initialHomeKeys = listOf(favApp.componentKey),
+        )
+        val viewModel = LauncherViewModel(fakeRepo)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = sampleStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = composeRule.density
+        val screenBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val screenCenterX = screenBounds.center.x
+
+        // 1. Outside search mode: home list is left-aligned and alphabet rail stays on right
+        val initialHomeItemBounds = composeRule.onNodeWithTag("home_item_${favApp.packageName}")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val initialRailBounds = composeRule.onNodeWithTag("alphabet_rail")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(
+            "Expected home app row to remain left-aligned, left=${initialHomeItemBounds.left}",
+            initialHomeItemBounds.left < screenBounds.width * 0.2f,
+        )
+        assertTrue(
+            "Expected alphabet rail to remain on the right side, right=${initialRailBounds.right}",
+            initialRailBounds.right > screenBounds.width * 0.8f,
+        )
+
+        // 2. Enter search mode -> result rows are centered horizontally relative to full screen width
+        composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+        val shortRowBounds = composeRule.onNodeWithTag("search_item_${shortApp.packageName}")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val secondRowBounds = composeRule.onNodeWithTag("search_item_${secondApp.packageName}")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val longRowBounds = composeRule.onNodeWithTag("search_item_${longApp.packageName}")
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        // Vertical order & row height preserved
+        assertTrue(shortRowBounds.top < secondRowBounds.top)
+        assertTrue(secondRowBounds.top < longRowBounds.top)
+        val minRowHeightPx = with(density) { 48.dp.toPx() }
+        assertTrue(shortRowBounds.height >= minRowHeightPx - 1f)
+
+        // Row containers themselves are centered on full screen width
+        assertEquals(screenCenterX, shortRowBounds.center.x, 2.5f)
+        assertEquals(screenCenterX, secondRowBounds.center.x, 2.5f)
+        assertEquals(screenCenterX, longRowBounds.center.x, 2.5f)
+
+        // Visible [Text + 12dp + 22dp Icon] group is centered on full screen width (not shifted left for alphabet rail)
+        val spacerAndIconPx = with(density) { (12.dp + 22.dp).toPx() }
+        val shortTextBounds = composeRule.onNodeWithText(shortApp.label, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val shortVisualRight = shortTextBounds.right + spacerAndIconPx
+        val shortVisualCenterX = (shortTextBounds.left + shortVisualRight) / 2f
+        assertEquals(screenCenterX, shortVisualCenterX, 2.5f)
+        assertEquals(shortTextBounds.left, screenBounds.width - shortVisualRight, 2.5f)
+
+        // Long truncated name keeps truncation rule and stays centered without overlapping right alphabet letters margin
+        val longTextBounds = composeRule.onNodeWithText(longApp.label, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val longVisualRight = longTextBounds.right + spacerAndIconPx
+        val longVisualCenterX = (longTextBounds.left + longVisualRight) / 2f
+        assertEquals(screenCenterX, longVisualCenterX, 2.5f)
+        val visibleRailMarginPx = with(density) { 20.dp.toPx() }
+        assertTrue(longVisualRight <= screenBounds.right - visibleRailMarginPx)
+        val longLayout = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(longApp.label, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(longLayout) }
+        assertTrue(longLayout.first().hasVisualOverflow)
+
+        // 3. Exit search mode -> normal home layout and alphabet rail are completely unchanged
+        composeRule.onNodeWithTag("clear_search_button").performClick()
+        composeRule.waitForIdle()
+
+        val restoredHomeItemBounds = composeRule.onNodeWithTag("home_item_${favApp.packageName}")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val restoredRailBounds = composeRule.onNodeWithTag("alphabet_rail")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertEquals(initialHomeItemBounds.left, restoredHomeItemBounds.left, 1.5f)
+        assertEquals(initialHomeItemBounds.top, restoredHomeItemBounds.top, 1.5f)
+        assertEquals(initialRailBounds.left, restoredRailBounds.left, 1.5f)
+        assertEquals(initialRailBounds.right, restoredRailBounds.right, 1.5f)
+    }
+
     private fun sampleStatus() = DeviceStatus(
         timeText = "10:09",
         dateText = "СР, 25 ОКТ",

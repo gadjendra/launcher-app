@@ -1192,6 +1192,7 @@ internal fun LauncherHomeContent(
                                     contentPadding = PaddingValues(
                                         top = 8.dp,
                                         bottom = 8.dp,
+                                        start = listEndPadding,
                                         end = listEndPadding,
                                     ),
                                 ) {
@@ -3027,9 +3028,9 @@ private fun AppListRow(
                 onClick = clickHandler,
                 onLongClick = longClickHandler,
             )
-            .padding(top = 6.dp, bottom = 6.dp, start = 4.dp)
+            .padding(vertical = 6.dp, horizontal = 4.dp)
             .testTag("$testTagPrefix${app.packageName}"),
-        horizontalArrangement = Arrangement.End,
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LauncherStyledText(
@@ -3037,8 +3038,8 @@ private fun AppListRow(
             style = fittedStyle,
             color = fontColor,
             textRenderSpec = textRenderSpec,
-            textAlign = TextAlign.End,
-            contentAlignment = Alignment.CenterEnd,
+            textAlign = TextAlign.Center,
+            contentAlignment = Alignment.Center,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
