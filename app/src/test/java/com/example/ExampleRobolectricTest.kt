@@ -7464,6 +7464,159 @@ class ExampleRobolectricTest {
         monitor.stop()
     }
 
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test
+    fun `ril technology codes, ServiceState fallback, HSPA connected or disconnected without READ_PHONE_STATE, LTE overrides, and OUT_OF_SERVICE resolve accurately`() {
+        // 1. RIL_RADIO_TECHNOLOGY_* -> TelephonyManager.NETWORK_TYPE_* -> short label
+        listOf(
+            1 to "2G", // RIL_RADIO_TECHNOLOGY_GPRS
+            2 to "2G", // RIL_RADIO_TECHNOLOGY_EDGE
+            3 to "3G", // RIL_RADIO_TECHNOLOGY_UMTS
+            9 to "3G", // RIL_RADIO_TECHNOLOGY_HSDPA
+            10 to "3G", // RIL_RADIO_TECHNOLOGY_HSUPA
+            11 to "3G", // RIL_RADIO_TECHNOLOGY_HSPA (SM-J500H PS tech)
+            14 to "4G", // RIL_RADIO_TECHNOLOGY_LTE
+            15 to "3G", // RIL_RADIO_TECHNOLOGY_HSPAP
+            16 to "2G", // RIL_RADIO_TECHNOLOGY_GSM
+            17 to "3G", // RIL_RADIO_TECHNOLOGY_TD_SCDMA
+            19 to "4G", // RIL_RADIO_TECHNOLOGY_LTE_CA
+            20 to "5G", // RIL_RADIO_TECHNOLOGY_NR
+            0 to "",
+            99 to "",
+        ).forEach { (rilTech, expectedLabel) ->
+            val telephonyType = com.example.data.rilRadioTechnologyToTelephonyNetworkType(rilTech)
+            assertEquals(
+                "Expected '$expectedLabel' for RIL tech $rilTech",
+                expectedLabel,
+                com.example.data.mapTelephonyNetworkType(telephonyType),
+            )
+        }
+
+        // 2. ServiceState.toString() fallback (protects Android 10 targetSdk 29 against hidden-API blocks)
+        val smJ500hString = "{mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), " +
+            "mOperatorAlphaLong=MTS, mOperatorAlphaShort=MTS, " +
+            "getRilVoiceRadioTechnology=3(UMTS), getRilDataRadioTechnology=11(HSPA)}"
+        val parsedRegState = com.example.data.parseDataRegStateFromToString(smJ500hString)
+        assertEquals(android.telephony.ServiceState.STATE_IN_SERVICE, parsedRegState)
+        val parsedSnapshot = com.example.data.parseServiceStateToStringSnapshot(
+            serviceStateString = smJ500hString,
+            voiceInService = true,
+            dataInService = true,
+        )
+        assertNotNull(parsedSnapshot)
+        assertEquals(com.example.data.CellularRegistrationStatus.IN_SERVICE, parsedSnapshot!!.registrationStatus)
+        assertEquals(android.telephony.TelephonyManager.NETWORK_TYPE_HSPA, parsedSnapshot.dataNetworkType)
+        assertEquals(android.telephony.TelephonyManager.NETWORK_TYPE_UMTS, parsedSnapshot.voiceNetworkType)
+        assertEquals("3G", com.example.data.resolveMobileNetworkType(serviceStateSnapshot = parsedSnapshot))
+
+        // Out-of-service in ServiceState clears label even when stale types are present
+        val outOfServiceParsed = com.example.data.parseServiceStateToStringSnapshot(
+            serviceStateString = "{mVoiceRegState=1(OUT_OF_SERVICE), mDataRegState=1(OUT_OF_SERVICE), " +
+                "getRilVoiceRadioTechnology=0(Unknown), getRilDataRadioTechnology=0(Unknown)}",
+            voiceInService = false,
+            dataInService = false,
+        )
+        assertEquals(null, outOfServiceParsed)
+
+        // 3. extractServiceStateSnapshot directly from ServiceState with RIL HSPA (11) / UMTS (3)
+        val rilServiceState = android.telephony.ServiceState().apply {
+            state = android.telephony.ServiceState.STATE_IN_SERVICE
+            runCatching {
+                android.telephony.ServiceState::class.java
+                    .getMethod("setRilDataRadioTechnology", Int::class.javaPrimitiveType)
+                    .invoke(this, 11)
+                android.telephony.ServiceState::class.java
+                    .getMethod("setRilVoiceRadioTechnology", Int::class.javaPrimitiveType)
+                    .invoke(this, 3)
+            }
+        }
+        val rilSnapshot = com.example.data.extractServiceStateSnapshot(rilServiceState)
+        assertEquals(com.example.data.CellularRegistrationStatus.IN_SERVICE, rilSnapshot.registrationStatus)
+        assertEquals("3G", com.example.data.resolveMobileNetworkType(serviceStateSnapshot = rilSnapshot))
+
+        // 4. End-to-end SM-J500H scenario: NO READ_PHONE_STATE permission, DATA_DISCONNECTED, tm networkType=UNKNOWN,
+        //    ServiceState delivered IN_SERVICE with RIL HSPA (11) -> shows "3G" in network_type_text;
+        //    data connected -> still "3G"; LTE vs 5G NSA override -> "4G"/"5G"; OUT_OF_SERVICE -> ""
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        Shadows.shadowOf(context).denyPermissions(Manifest.permission.READ_PHONE_STATE)
+        Shadows.shadowOf(context).grantPermissions(Manifest.permission.ACCESS_NETWORK_STATE)
+
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+        val shadowTm = Shadows.shadowOf(tm)
+        shadowTm.setDataState(android.telephony.TelephonyManager.DATA_DISCONNECTED)
+        shadowTm.setDataNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN)
+        shadowTm.setVoiceNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN)
+        shadowTm.setServiceState(rilServiceState)
+
+        val monitor = SystemStatusMonitor(context = context)
+        monitor.start()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val viewModel = LauncherViewModel(repository = FakeAppsRepository(apps = emptyList()))
+        composeRule.setContent {
+            VoidHomeTheme {
+                val state by viewModel.uiState.collectAsState()
+                LauncherScreen(
+                    uiState = state,
+                    statusStreams = monitor.streams,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Disconnected mobile data + no READ_PHONE_STATE + HSPA registration -> "3G"
+        assertEquals("3G", monitor.status.value.networkType)
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("3G")
+
+        // Connected mobile data with HSPA -> still "3G"
+        shadowTm.setDataState(android.telephony.TelephonyManager.DATA_CONNECTED)
+        monitor.refreshNow()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        composeRule.waitForIdle()
+        assertEquals("3G", monitor.status.value.networkType)
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("3G")
+
+        // LTE without vs with 5G NSA override
+        val lteSnapshot = com.example.data.CellularServiceStateSnapshot(
+            registrationStatus = com.example.data.CellularRegistrationStatus.IN_SERVICE,
+            dataNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+            hasWwanRegistrationInfo = true,
+        )
+        assertEquals("4G", com.example.data.resolveMobileNetworkType(serviceStateSnapshot = lteSnapshot))
+        assertEquals(
+            "5G",
+            com.example.data.resolveMobileNetworkType(
+                serviceStateSnapshot = lteSnapshot,
+                displayNetworkType = android.telephony.TelephonyManager.NETWORK_TYPE_LTE,
+                displayOverrideNetworkType = 3, // OVERRIDE_NETWORK_TYPE_NR_NSA
+            ),
+        )
+
+        // OUT_OF_SERVICE -> empty network_type_text
+        shadowTm.setServiceState(
+            android.telephony.ServiceState().apply {
+                state = android.telephony.ServiceState.STATE_OUT_OF_SERVICE
+            },
+        )
+        monitor.refreshNow()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        composeRule.waitForIdle()
+        assertEquals("", monitor.status.value.networkType)
+        composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
+
+        monitor.stop()
+    }
+
     private fun sampleStatus() = DeviceStatus(
         timeText = "10:09",
         dateText = "СР, 25 ОКТ",

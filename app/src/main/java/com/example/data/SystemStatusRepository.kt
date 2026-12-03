@@ -816,10 +816,28 @@ class SystemStatusMonitor(
                 isPhoneStateListenerRegistered = true
             } else {
                 @Suppress("DEPRECATION")
-                val fallbackRegistered = runCatching {
-                    tm.listen(phoneStateListener, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
+                val serviceAndSignal = PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_SERVICE_STATE
+                @Suppress("DEPRECATION")
+                val secondaryOk = desiredEvents != serviceAndSignal && runCatching {
+                    tm.listen(phoneStateListener, serviceAndSignal)
                 }.isSuccess
-                isPhoneStateListenerRegistered = fallbackRegistered
+                if (secondaryOk) {
+                    isPhoneStateListenerRegistered = true
+                } else {
+                    @Suppress("DEPRECATION")
+                    val serviceOnlyOk = runCatching {
+                        tm.listen(phoneStateListener, PhoneStateListener.LISTEN_SERVICE_STATE)
+                    }.isSuccess
+                    if (serviceOnlyOk) {
+                        isPhoneStateListenerRegistered = true
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val fallbackRegistered = runCatching {
+                            tm.listen(phoneStateListener, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
+                        }.isSuccess
+                        isPhoneStateListenerRegistered = fallbackRegistered
+                    }
+                }
             }
         }
     }
@@ -1071,7 +1089,14 @@ class SystemStatusMonitor(
         val effectiveServiceState = readEffectiveServiceState(tm)
         val serviceStateSnapshot = extractServiceStateSnapshot(effectiveServiceState)
 
-        val canReadTelephonyType = hasReadPhoneStateOrBasic() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        val hasSnapshotTech = firstKnownTelephonyType(
+            serviceStateSnapshot.dataNetworkType,
+            serviceStateSnapshot.voiceNetworkType,
+            serviceStateSnapshot.fallbackNetworkType,
+        ) != TelephonyManager.NETWORK_TYPE_UNKNOWN
+        val canReadTelephonyType = hasReadPhoneStateOrBasic() ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            !hasSnapshotTech
         var tmDataType = TelephonyManager.NETWORK_TYPE_UNKNOWN
         var tmVoiceType = TelephonyManager.NETWORK_TYPE_UNKNOWN
         if (tm != null && canReadTelephonyType) {
@@ -1317,11 +1342,22 @@ internal data class CellularServiceStateSnapshot(
     val hasWwanRegistrationInfo: Boolean = false,
 )
 
+private const val DOMAIN_CS_COMPAT = 1
+private const val DOMAIN_PS_COMPAT = 2
+private const val TRANSPORT_TYPE_WWAN_COMPAT = 1
+
 internal fun extractServiceStateSnapshot(serviceState: ServiceState?): CellularServiceStateSnapshot {
     if (serviceState == null) {
         return CellularServiceStateSnapshot(registrationStatus = CellularRegistrationStatus.UNKNOWN)
     }
     val voiceInService = serviceState.state == ServiceState.STATE_IN_SERVICE
+    val rawToString by lazy(LazyThreadSafetyMode.NONE) {
+        runCatching { serviceState.toString() }.getOrNull().orEmpty()
+    }
+    val dataRegState = readServiceStateIntMethod(serviceState, "getDataRegState")
+        ?: parseDataRegStateFromToString(rawToString)
+    val dataInService = dataRegState == ServiceState.STATE_IN_SERVICE
+
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val wwanInfos = runCatching {
             serviceState.networkRegistrationInfoList.filter {
@@ -1341,27 +1377,327 @@ internal fun extractServiceStateSnapshot(serviceState: ServiceState?): CellularS
             val fallbackTech = registered.firstOrNull {
                 mapTelephonyNetworkType(it.accessNetworkTechnology).isNotEmpty()
             }?.accessNetworkTechnology ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
-            val status = if (registered.isNotEmpty() || voiceInService) {
-                CellularRegistrationStatus.IN_SERVICE
-            } else {
-                CellularRegistrationStatus.OUT_OF_SERVICE
+            val isInService = registered.isNotEmpty() || voiceInService || dataInService
+            if (!isInService || firstKnownTelephonyType(dataTech, voiceTech, fallbackTech) != TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+                return CellularServiceStateSnapshot(
+                    registrationStatus = if (isInService) {
+                        CellularRegistrationStatus.IN_SERVICE
+                    } else {
+                        CellularRegistrationStatus.OUT_OF_SERVICE
+                    },
+                    dataNetworkType = dataTech,
+                    voiceNetworkType = voiceTech,
+                    fallbackNetworkType = fallbackTech,
+                    hasWwanRegistrationInfo = true,
+                )
             }
-            return CellularServiceStateSnapshot(
-                registrationStatus = status,
-                dataNetworkType = dataTech,
-                voiceNetworkType = voiceTech,
-                fallbackNetworkType = fallbackTech,
-                hasWwanRegistrationInfo = true,
-            )
+        }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val compatSnapshot = extractLegacyNetworkRegistrationSnapshot(
+            serviceState = serviceState,
+            voiceInService = voiceInService,
+            dataInService = dataInService,
+        )
+        if (compatSnapshot != null) {
+            return compatSnapshot
         }
     }
+
+    val rilDataTech = readServiceStateIntMethod(serviceState, "getRilDataRadioTechnology")
+        ?.let(::rilRadioTechnologyToTelephonyNetworkType)
+        ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+    val rilVoiceTech = readServiceStateIntMethod(serviceState, "getRilVoiceRadioTechnology")
+        ?.let(::rilRadioTechnologyToTelephonyNetworkType)
+        ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+    val directDataTech = readServiceStateIntMethod(serviceState, "getDataNetworkType")
+        ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+    val directVoiceTech = readServiceStateIntMethod(serviceState, "getVoiceNetworkType")
+        ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+
+    val isDataRegisteredOrAssumed = dataInService || (dataRegState == null && voiceInService)
+    var resolvedDataTech = if (isDataRegisteredOrAssumed) {
+        firstKnownTelephonyType(rilDataTech, directDataTech)
+    } else {
+        TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
+    var resolvedVoiceTech = if (voiceInService) {
+        firstKnownTelephonyType(rilVoiceTech, directVoiceTech)
+    } else {
+        TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
+    var isInService = voiceInService || dataInService
+    var resolvedFallbackTech = if (isInService) {
+        firstKnownTelephonyType(resolvedDataTech, resolvedVoiceTech)
+    } else {
+        TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
+    var hasWwanInfo = false
+
+    if (firstKnownTelephonyType(resolvedDataTech, resolvedVoiceTech, resolvedFallbackTech) == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+        val parsed = parseServiceStateToStringSnapshot(
+            serviceStateString = rawToString,
+            voiceInService = voiceInService,
+            dataInService = isDataRegisteredOrAssumed,
+        )
+        if (parsed != null) {
+            if (resolvedDataTech == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+                resolvedDataTech = parsed.dataNetworkType
+            }
+            if (resolvedVoiceTech == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+                resolvedVoiceTech = parsed.voiceNetworkType
+            }
+            if (parsed.registrationStatus == CellularRegistrationStatus.IN_SERVICE) {
+                isInService = true
+            }
+            resolvedFallbackTech = firstKnownTelephonyType(
+                resolvedDataTech,
+                resolvedVoiceTech,
+                parsed.fallbackNetworkType,
+            )
+            hasWwanInfo = parsed.hasWwanRegistrationInfo
+        }
+    }
+
     return CellularServiceStateSnapshot(
-        registrationStatus = if (voiceInService) {
+        registrationStatus = if (isInService) {
             CellularRegistrationStatus.IN_SERVICE
         } else {
             CellularRegistrationStatus.OUT_OF_SERVICE
         },
+        dataNetworkType = resolvedDataTech,
+        voiceNetworkType = resolvedVoiceTech,
+        fallbackNetworkType = resolvedFallbackTech,
+        hasWwanRegistrationInfo = hasWwanInfo,
     )
+}
+
+private fun extractLegacyNetworkRegistrationSnapshot(
+    serviceState: ServiceState,
+    voiceInService: Boolean,
+    dataInService: Boolean,
+): CellularServiceStateSnapshot? {
+    val wwanInfos = ArrayList<Any>()
+    val listResult = runCatching {
+        @Suppress("UNCHECKED_CAST")
+        ServiceState::class.java.getMethod("getNetworkRegistrationInfoList").invoke(serviceState) as? List<*>
+    }.getOrNull()
+    if (listResult != null) {
+        for (item in listResult) {
+            if (item != null && readIntMethod(item, "getTransportType") == TRANSPORT_TYPE_WWAN_COMPAT) {
+                wwanInfos.add(item)
+            }
+        }
+    }
+    if (wwanInfos.isEmpty()) {
+        val regByDomainMethod = runCatching {
+            ServiceState::class.java.getMethod(
+                "getNetworkRegistrationInfo",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        if (regByDomainMethod != null) {
+            runCatching { regByDomainMethod.invoke(serviceState, DOMAIN_PS_COMPAT, TRANSPORT_TYPE_WWAN_COMPAT) }
+                .getOrNull()?.let(wwanInfos::add)
+            runCatching { regByDomainMethod.invoke(serviceState, DOMAIN_CS_COMPAT, TRANSPORT_TYPE_WWAN_COMPAT) }
+                .getOrNull()?.let(wwanInfos::add)
+        }
+    }
+    if (wwanInfos.isEmpty()) return null
+
+    var anyRegistered = false
+    var dataTech = TelephonyManager.NETWORK_TYPE_UNKNOWN
+    var voiceTech = TelephonyManager.NETWORK_TYPE_UNKNOWN
+    var fallbackTech = TelephonyManager.NETWORK_TYPE_UNKNOWN
+    for (info in wwanInfos) {
+        val isRegistered = readBooleanMethod(info, "isRegistered") ?: false
+        if (!isRegistered) continue
+        anyRegistered = true
+        val domain = readIntMethod(info, "getDomain") ?: 0
+        val rawTech = readIntMethod(info, "getAccessNetworkTechnology") ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+        if (mapTelephonyNetworkType(rawTech).isEmpty()) continue
+        if ((domain and DOMAIN_PS_COMPAT) != 0 && dataTech == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            dataTech = rawTech
+        }
+        if ((domain and DOMAIN_CS_COMPAT) != 0 && voiceTech == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            voiceTech = rawTech
+        }
+        if (fallbackTech == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            fallbackTech = rawTech
+        }
+    }
+
+    val isInService = anyRegistered || voiceInService || dataInService
+    if (isInService && firstKnownTelephonyType(dataTech, voiceTech, fallbackTech) == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+        return null
+    }
+    return CellularServiceStateSnapshot(
+        registrationStatus = if (isInService) {
+            CellularRegistrationStatus.IN_SERVICE
+        } else {
+            CellularRegistrationStatus.OUT_OF_SERVICE
+        },
+        dataNetworkType = dataTech,
+        voiceNetworkType = voiceTech,
+        fallbackNetworkType = fallbackTech,
+        hasWwanRegistrationInfo = true,
+    )
+}
+
+private fun readServiceStateIntMethod(serviceState: ServiceState, methodName: String): Int? =
+    readIntMethod(serviceState, methodName)
+
+private fun readIntMethod(target: Any, methodName: String): Int? = runCatching {
+    target.javaClass.getMethod(methodName).invoke(target) as? Int
+}.getOrNull()
+
+private fun readBooleanMethod(target: Any, methodName: String): Boolean? = runCatching {
+    target.javaClass.getMethod(methodName).invoke(target) as? Boolean
+}.getOrNull()
+
+private val DATA_REG_STATE_REGEX = Regex("""mDataRegState=(\d+)""")
+private val RIL_DATA_TECH_REGEX = Regex("""getRilDataRadioTechnology=(\d+)""")
+private val RIL_VOICE_TECH_REGEX = Regex("""getRilVoiceRadioTechnology=(\d+)""")
+private val NR_INFO_BLOCK_REGEX = Regex("""NetworkRegistrationInfo\{([^}]*)\}""")
+private val NR_TRANSPORT_REGEX = Regex("""transportType=(WWAN|\d+)""")
+private val NR_DOMAIN_REGEX = Regex("""domain=([A-Z_|]+|\d+)""")
+private val NR_REG_STATE_REGEX = Regex("""(?:registrationState|regState)=([A-Z0-9_]+)""")
+private val NR_TECH_REGEX = Regex("""accessNetworkTechnology=([A-Za-z0-9_+-]+)""")
+
+internal fun parseDataRegStateFromToString(serviceStateString: String): Int? {
+    if (serviceStateString.isBlank()) return null
+    return DATA_REG_STATE_REGEX.find(serviceStateString)?.groupValues?.getOrNull(1)?.toIntOrNull()
+}
+
+internal fun parseServiceStateToStringSnapshot(
+    serviceStateString: String,
+    voiceInService: Boolean,
+    dataInService: Boolean,
+): CellularServiceStateSnapshot? {
+    if (serviceStateString.isBlank()) return null
+
+    var anyRegisteredWwan = false
+    var infoDataTech = TelephonyManager.NETWORK_TYPE_UNKNOWN
+    var infoVoiceTech = TelephonyManager.NETWORK_TYPE_UNKNOWN
+    var infoFallbackTech = TelephonyManager.NETWORK_TYPE_UNKNOWN
+
+    for (match in NR_INFO_BLOCK_REGEX.findAll(serviceStateString)) {
+        val block = match.groupValues[1]
+        val transport = NR_TRANSPORT_REGEX.find(block)?.groupValues?.getOrNull(1)
+        if (transport != "WWAN" && transport != TRANSPORT_TYPE_WWAN_COMPAT.toString()) continue
+        val regState = NR_REG_STATE_REGEX.find(block)?.groupValues?.getOrNull(1).orEmpty()
+        if (regState != "HOME" && regState != "ROAMING") continue
+        anyRegisteredWwan = true
+
+        val techToken = NR_TECH_REGEX.find(block)?.groupValues?.getOrNull(1)
+        val parsedTech = telephonyNetworkTypeFromNameOrCode(techToken)
+        if (mapTelephonyNetworkType(parsedTech).isEmpty()) continue
+
+        val domain = NR_DOMAIN_REGEX.find(block)?.groupValues?.getOrNull(1).orEmpty()
+        val isPs = domain.contains("PS") || (domain.toIntOrNull()?.let { (it and DOMAIN_PS_COMPAT) != 0 } == true)
+        val isCs = domain.contains("CS") || (domain.toIntOrNull()?.let { (it and DOMAIN_CS_COMPAT) != 0 } == true)
+        if (isPs && infoDataTech == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            infoDataTech = parsedTech
+        }
+        if (isCs && infoVoiceTech == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            infoVoiceTech = parsedTech
+        }
+        if (infoFallbackTech == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            infoFallbackTech = parsedTech
+        }
+    }
+
+    val rilDataTech = if (dataInService || anyRegisteredWwan) {
+        RIL_DATA_TECH_REGEX.find(serviceStateString)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.let(::rilRadioTechnologyToTelephonyNetworkType)
+            ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+    } else {
+        TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
+    val rilVoiceTech = if (voiceInService || anyRegisteredWwan) {
+        RIL_VOICE_TECH_REGEX.find(serviceStateString)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.let(::rilRadioTechnologyToTelephonyNetworkType)
+            ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+    } else {
+        TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
+
+    val resolvedData = firstKnownTelephonyType(infoDataTech, rilDataTech)
+    val resolvedVoice = firstKnownTelephonyType(infoVoiceTech, rilVoiceTech)
+    val isInService = anyRegisteredWwan || voiceInService || dataInService
+    val resolvedFallback = if (isInService) {
+        firstKnownTelephonyType(resolvedData, resolvedVoice, infoFallbackTech)
+    } else {
+        TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
+
+    if (!isInService && !anyRegisteredWwan) return null
+    if (resolvedFallback == TelephonyManager.NETWORK_TYPE_UNKNOWN && !anyRegisteredWwan) return null
+
+    return CellularServiceStateSnapshot(
+        registrationStatus = if (isInService) {
+            CellularRegistrationStatus.IN_SERVICE
+        } else {
+            CellularRegistrationStatus.OUT_OF_SERVICE
+        },
+        dataNetworkType = resolvedData,
+        voiceNetworkType = resolvedVoice,
+        fallbackNetworkType = resolvedFallback,
+        hasWwanRegistrationInfo = anyRegisteredWwan,
+    )
+}
+
+internal fun telephonyNetworkTypeFromNameOrCode(token: String?): Int {
+    val clean = token?.trim()?.uppercase(Locale.US).orEmpty()
+    if (clean.isEmpty()) return TelephonyManager.NETWORK_TYPE_UNKNOWN
+    clean.toIntOrNull()?.let { return it }
+    return when (clean) {
+        "NR", "NR_SA", "5G" -> 20
+        "LTE_CA", "LTE-CA", "LTE+" -> 19
+        "LTE" -> TelephonyManager.NETWORK_TYPE_LTE
+        "HSPAP", "HSPA+" -> TelephonyManager.NETWORK_TYPE_HSPAP
+        "HSDPA" -> TelephonyManager.NETWORK_TYPE_HSDPA
+        "HSUPA" -> TelephonyManager.NETWORK_TYPE_HSUPA
+        "HSPA" -> TelephonyManager.NETWORK_TYPE_HSPA
+        "UMTS" -> TelephonyManager.NETWORK_TYPE_UMTS
+        "TD_SCDMA", "TDSCDMA" -> 17
+        "EVDO_0" -> TelephonyManager.NETWORK_TYPE_EVDO_0
+        "EVDO_A" -> TelephonyManager.NETWORK_TYPE_EVDO_A
+        "EVDO_B" -> TelephonyManager.NETWORK_TYPE_EVDO_B
+        "EHRPD" -> TelephonyManager.NETWORK_TYPE_EHRPD
+        "GSM" -> 16
+        "EDGE" -> TelephonyManager.NETWORK_TYPE_EDGE
+        "GPRS" -> TelephonyManager.NETWORK_TYPE_GPRS
+        "CDMA" -> TelephonyManager.NETWORK_TYPE_CDMA
+        "1XRTT", "CDMA2000_1XRTT" -> TelephonyManager.NETWORK_TYPE_1xRTT
+        "IDEN" -> TelephonyManager.NETWORK_TYPE_IDEN
+        else -> TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
+}
+
+internal fun rilRadioTechnologyToTelephonyNetworkType(rilRadioTechnology: Int): Int {
+    return when (rilRadioTechnology) {
+        1 -> TelephonyManager.NETWORK_TYPE_GPRS
+        2 -> TelephonyManager.NETWORK_TYPE_EDGE
+        3 -> TelephonyManager.NETWORK_TYPE_UMTS
+        4, 5 -> TelephonyManager.NETWORK_TYPE_CDMA // IS95A / IS95B
+        6 -> TelephonyManager.NETWORK_TYPE_1xRTT
+        7 -> TelephonyManager.NETWORK_TYPE_EVDO_0
+        8 -> TelephonyManager.NETWORK_TYPE_EVDO_A
+        9 -> TelephonyManager.NETWORK_TYPE_HSDPA
+        10 -> TelephonyManager.NETWORK_TYPE_HSUPA
+        11 -> TelephonyManager.NETWORK_TYPE_HSPA
+        12 -> TelephonyManager.NETWORK_TYPE_EVDO_B
+        13 -> TelephonyManager.NETWORK_TYPE_EHRPD
+        14 -> TelephonyManager.NETWORK_TYPE_LTE
+        15 -> TelephonyManager.NETWORK_TYPE_HSPAP
+        16 -> 16 // TelephonyManager.NETWORK_TYPE_GSM
+        17 -> 17 // TelephonyManager.NETWORK_TYPE_TD_SCDMA
+        18 -> 18 // TelephonyManager.NETWORK_TYPE_IWLAN
+        19 -> 19 // TelephonyManager.NETWORK_TYPE_LTE_CA
+        20 -> 20 // TelephonyManager.NETWORK_TYPE_NR
+        else -> TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
 }
 
 internal fun resolveMobileNetworkType(
@@ -1375,10 +1711,6 @@ internal fun resolveMobileNetworkType(
     cmMobileNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
 ): String {
     if (serviceStateSnapshot.registrationStatus == CellularRegistrationStatus.OUT_OF_SERVICE) {
-        if (!serviceStateSnapshot.hasWwanRegistrationInfo && cmMobileConnected) {
-            val connectedFallback = mapTelephonyNetworkType(cmMobileNetworkType)
-            if (connectedFallback.isNotEmpty()) return connectedFallback
-        }
         return ""
     }
 
