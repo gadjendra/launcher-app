@@ -1,6 +1,9 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -8,10 +11,12 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
@@ -390,5 +395,394 @@ class LanguageLocalizationRobolectricTest {
         override fun uninstallApp(packageName: String) {}
         override fun isDefaultLauncher(): Boolean = false
         override fun openHomeSettings() {}
+    }
+
+    @Config(qualifiers = "en-w360dp-h640dp-xhdpi")
+    @Test
+    fun `persisted alphabet letter size and touch width render on rail before dialog open and survive language switch`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fontRepo = com.example.data.DefaultFontSettingsRepository(context)
+        val langRepo = DefaultLanguageRepository(context) { Locale.US }
+        val gesturesRepo = com.example.data.DefaultGesturesHintRepository(context)
+        runBlocking {
+            fontRepo.updateAlphabetSettings(textSizeSp = 18f, touchWidthDp = 61f)
+            gesturesRepo.dismiss()
+        }
+
+        val sampleApps = listOf(
+            InstalledApp("Alpha", "com.alpha", "Main"),
+            InstalledApp("Beta", "com.beta", "Main"),
+            InstalledApp("Gamma", "com.gamma", "Main"),
+            InstalledApp("Delta", "com.delta", "Main"),
+            InstalledApp("Zebra", "com.zebra", "Main"),
+        )
+        val appsRepo = PresetAppsRepository(
+            apps = sampleApps,
+            initialHomeKeys = listOf(sampleApps.first().componentKey),
+        )
+        val viewModel1 = LauncherViewModel(
+            repository = appsRepo,
+            fontSettingsRepository = fontRepo,
+            gesturesHintRepository = gesturesRepo,
+            languageRepository = langRepo,
+        )
+
+        var activeVm by androidx.compose.runtime.mutableStateOf(viewModel1)
+        composeRule.setContent {
+            val state by activeVm.uiState.collectAsState()
+            VoidHomeTheme(fontOption = state.fontSettings.fontOption) {
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = DeviceStatus(),
+                    onSearchQueryChange = activeVm::onSearchQueryChange,
+                    onClearSearch = activeVm::clearSearch,
+                    onLaunchApp = activeVm::launchApp,
+                    onLaunchTopMatch = activeVm::launchTopMatch,
+                    onAddToHomeScreen = activeVm::addToHomeScreen,
+                    onRemoveFromHomeScreen = activeVm::removeFromHomeScreen,
+                    onOpenAppInfo = activeVm::openAppInfo,
+                    onUninstallApp = activeVm::uninstallApp,
+                    onSelectAppForMenu = activeVm::selectAppForMenu,
+                    onDismissError = activeVm::dismissError,
+                    onUpdateAlphabetSettingsChange = activeVm::onUpdateAlphabetSettingsChange,
+                    onResetAlphabetSettings = activeVm::onResetAlphabetSettings,
+                    onSelectLanguage = activeVm::onSelectLanguage,
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            val nodes = composeRule.onAllNodesWithTag("alphabet_rail").fetchSemanticsNodes()
+            nodes.isNotEmpty() &&
+                nodes.first().config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { 0f } > 17.5f
+        }
+
+        val density = context.resources.displayMetrics.density
+        val initialRailNode = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
+        assertEquals(
+            18f,
+            initialRailNode.config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f },
+            0.05f,
+        )
+        assertEquals(
+            61f,
+            initialRailNode.config.getOrElse(com.example.ui.AlphabetRailTouchWidthDpKey) { -1f },
+            0.05f,
+        )
+        assertEquals(61f * density, initialRailNode.boundsInRoot.width, 1.5f * density)
+
+        // Switch language to Russian and simulate recreated ViewModel/Repository reading DataStore
+        runBlocking {
+            activeVm.setLanguageAndAwait(AppLanguage.RUSSIAN)
+        }
+        val fontRepoAfter = com.example.data.DefaultFontSettingsRepository(context)
+        val persistedAfterLang = runBlocking { fontRepoAfter.settings.first() }
+        assertEquals(18f, persistedAfterLang.alphabetTextSizeSp, 0.05f)
+        assertEquals(61f, persistedAfterLang.alphabetTouchWidthDp, 0.05f)
+
+        activeVm = LauncherViewModel(
+            repository = appsRepo,
+            fontSettingsRepository = fontRepoAfter,
+            gesturesHintRepository = gesturesRepo,
+            languageRepository = DefaultLanguageRepository(context) { Locale.US },
+        )
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            val nodes = composeRule.onAllNodesWithTag("alphabet_rail").fetchSemanticsNodes()
+            nodes.isNotEmpty() &&
+                nodes.first().config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { 0f } > 17.5f
+        }
+        val afterLangRailNode = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
+        assertEquals(
+            18f,
+            afterLangRailNode.config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f },
+            0.05f,
+        )
+        assertEquals(
+            61f,
+            afterLangRailNode.config.getOrElse(com.example.ui.AlphabetRailTouchWidthDpKey) { -1f },
+            0.05f,
+        )
+        assertEquals(61f * density, afterLangRailNode.boundsInRoot.width, 1.5f * density)
+
+        // Open Alphabet dialog -> slider updates rail live, reset restores 13 sp / 38 dp
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_alphabet").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("alphabet_letter_size_value").assertTextEquals("18 sp")
+        composeRule.onNodeWithTag("alphabet_touch_width_value").assertTextEquals("61 dp")
+
+        composeRule.onNodeWithTag("alphabet_letter_size_slider").performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(width * 0.5f, centerY))
+            moveBy(androidx.compose.ui.geometry.Offset(-width * 0.4f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val liveEditedSp = composeRule.onNodeWithTag("alphabet_rail")
+            .fetchSemanticsNode()
+            .config
+            .getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f }
+        assertTrue("Expected live slider drag to reduce rail font size below 15sp, got $liveEditedSp", liveEditedSp < 15f)
+
+        composeRule.onNodeWithTag("alphabet_reset_button").performClick()
+        composeRule.waitForIdle()
+        val resetRailNode = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
+        assertEquals(
+            com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP,
+            resetRailNode.config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f },
+            0.05f,
+        )
+        assertEquals(
+            com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP,
+            resetRailNode.config.getOrElse(com.example.ui.AlphabetRailTouchWidthDpKey) { -1f },
+            0.05f,
+        )
+    }
+
+    @Config(qualifiers = "en-w360dp-h640dp-xhdpi")
+    @Test
+    fun `alphabet rail carries no outline decoration while home labels keep black outline under OUTLINE style`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fontRepo = com.example.data.DefaultFontSettingsRepository(context)
+        val langRepo = DefaultLanguageRepository(context) { Locale.US }
+        val gesturesRepo = com.example.data.DefaultGesturesHintRepository(context)
+        runBlocking {
+            fontRepo.updateAlphabetSettings(textSizeSp = 13f, touchWidthDp = 61f)
+            fontRepo.selectTextStyle(com.example.data.LauncherTextStyle.OUTLINE)
+            fontRepo.updateTextStyleStrength(0.6f)
+            gesturesRepo.dismiss()
+        }
+
+        val readEra = InstalledApp("ReadEra", "org.readera", "Main")
+        val settingsApp = InstalledApp("Настройки", "com.android.settings", "Settings")
+        val sampleApps = listOf(
+            readEra,
+            settingsApp,
+            InstalledApp("Alpha", "com.alpha", "Main"),
+            InstalledApp("Beta", "com.beta", "Main"),
+            InstalledApp("Gamma", "com.gamma", "Main"),
+            InstalledApp("Delta", "com.delta", "Main"),
+            InstalledApp("Zebra", "com.zebra", "Main"),
+        )
+        val appsRepo = PresetAppsRepository(
+            apps = sampleApps,
+            initialHomeKeys = listOf(readEra.componentKey, settingsApp.componentKey),
+        )
+        val viewModel = LauncherViewModel(
+            repository = appsRepo,
+            fontSettingsRepository = fontRepo,
+            gesturesHintRepository = gesturesRepo,
+            languageRepository = langRepo,
+        )
+
+        var measuredDensity: androidx.compose.ui.unit.Density? = null
+        composeRule.setContent {
+            measuredDensity = androidx.compose.ui.platform.LocalDensity.current
+            val state by viewModel.uiState.collectAsState()
+            VoidHomeTheme(fontOption = state.fontSettings.fontOption) {
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = DeviceStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectLanguage = viewModel::onSelectLanguage,
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithTag("alphabet_rail").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("home_label_org.readera", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val railNode = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
+        assertEquals(
+            13f,
+            railNode.config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f },
+            0.05f,
+        )
+        assertEquals(
+            61f,
+            railNode.config.getOrElse(com.example.ui.AlphabetRailTouchWidthDpKey) { -1f },
+            0.05f,
+        )
+        assertEquals(
+            false,
+            railNode.config.getOrElse(com.example.ui.AlphabetRailHasOutlineKey) { true },
+        )
+
+        // Verify the rest of the UI keeps the black outline render spec and styled labels
+        val density = requireNotNull(measuredDensity)
+        val spec = com.example.ui.buildLauncherTextRenderSpec(
+            textStyle = com.example.data.LauncherTextStyle.OUTLINE,
+            strength = 0.6f,
+            fontColor = com.example.ui.theme.PureWhite,
+            density = density,
+        )
+        assertEquals(com.example.data.LauncherTextStyle.OUTLINE, spec.style)
+        assertEquals(0f, spec.outlineColor.red, 0.001f)
+        assertEquals(0f, spec.outlineColor.green, 0.001f)
+        assertEquals(0f, spec.outlineColor.blue, 0.001f)
+        assertTrue("Outline color must remain opaque/dark black", spec.outlineColor.alpha > 0.8f)
+        assertTrue("Compact tier must carry outline stroke", spec.compact.outlineStroke != null)
+        assertTrue("Body tier must carry outline stroke", spec.body.outlineStroke != null)
+
+        val readEraLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        composeRule.onNodeWithTag("home_label_org.readera", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+                it(readEraLayouts)
+            }
+        assertTrue("Expected ReadEra fill layout", readEraLayouts.isNotEmpty())
+        val fillColor = readEraLayouts.first().layoutInput.style.color
+        assertEquals(1f, fillColor.red, 0.01f)
+        assertEquals(1f, fillColor.green, 0.01f)
+        assertEquals(1f, fillColor.blue, 0.01f)
+
+        // Verify language switch does not introduce outline onto the rail
+        runBlocking {
+            viewModel.setLanguageAndAwait(AppLanguage.RUSSIAN)
+        }
+        composeRule.waitForIdle()
+        val railAfterSwitch = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
+        assertEquals(
+            false,
+            railAfterSwitch.config.getOrElse(com.example.ui.AlphabetRailHasOutlineKey) { true },
+        )
+        assertEquals(
+            13f,
+            railAfterSwitch.config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f },
+            0.05f,
+        )
+    }
+
+    private class PresetAppsRepository(
+        private val apps: List<InstalledApp>,
+        initialHomeKeys: List<String>,
+    ) : AppsRepository {
+        private val homeKeys = MutableStateFlow(initialHomeKeys)
+        private val iconStyle = MutableStateFlow(HomeIconStyle.SYSTEM)
+        override val homeAppKeys: Flow<List<String>> = homeKeys
+        override val homeIconStyle: Flow<HomeIconStyle> = iconStyle
+        override suspend fun loadInstalledApps(): List<InstalledApp> = apps
+        override suspend fun addHomeApp(componentKey: String): Boolean = false
+        override suspend fun removeHomeApp(componentKey: String) {}
+        override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {}
+        override suspend fun setHomeIconStyle(style: HomeIconStyle) {}
+        override fun launchApp(app: InstalledApp): Boolean = false
+        override fun openAppInfo(packageName: String) {}
+        override fun uninstallApp(packageName: String) {}
+        override fun isDefaultLauncher(): Boolean = false
+        override fun openHomeSettings() {}
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "en-w360dp-h640dp-xhdpi")
+class MainActivityAlphabetPersistenceRobolectricTest {
+
+    @get:Rule
+    val composeRule = androidx.compose.ui.test.junit4.createEmptyComposeRule()
+
+    @Test
+    fun `MainActivity binds persisted alphabet size on startup and preserves it across language switch recreate`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fontRepo = com.example.data.DefaultFontSettingsRepository(context)
+        val gesturesRepo = com.example.data.DefaultGesturesHintRepository(context)
+        runBlocking {
+            context.launcherDataStore.edit { it.clear() }
+            fontRepo.updateAlphabetSettings(textSizeSp = 19f, touchWidthDp = 61f)
+            gesturesRepo.dismiss()
+        }
+
+        val shadowPm = org.robolectric.Shadows.shadowOf(context.packageManager)
+        val launcherIntent = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
+            addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        }
+        listOf(
+            "Alpha" to "com.test.alpha",
+            "Beta" to "com.test.beta",
+            "Gamma" to "com.test.gamma",
+            "Delta" to "com.test.delta",
+            "Zebra" to "com.test.zebra",
+        ).forEach { (label, pkg) ->
+            val appInfo = android.content.pm.ApplicationInfo().apply {
+                packageName = pkg
+                name = pkg
+            }
+            val actInfo = android.content.pm.ActivityInfo().apply {
+                packageName = pkg
+                name = "$pkg.MainActivity"
+                applicationInfo = appInfo
+                nonLocalizedLabel = label
+            }
+            val resolveInfo = android.content.pm.ResolveInfo().apply {
+                activityInfo = actInfo
+                nonLocalizedLabel = label
+            }
+            shadowPm.addResolveInfoForIntent(launcherIntent, resolveInfo)
+        }
+
+        androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                val nodes = composeRule.onAllNodesWithTag("alphabet_rail").fetchSemanticsNodes()
+                nodes.isNotEmpty() &&
+                    nodes.first().config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { 0f } > 18.5f
+            }
+
+            val density = context.resources.displayMetrics.density
+            val railBefore = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
+            assertEquals(
+                19f,
+                railBefore.config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f },
+                0.05f,
+            )
+            assertEquals(
+                61f,
+                railBefore.config.getOrElse(com.example.ui.AlphabetRailTouchWidthDpKey) { -1f },
+                0.05f,
+            )
+            assertEquals(61f * density, railBefore.boundsInRoot.width, 1.5f * density)
+
+            // Switch language from English to Russian inside MainActivity -> triggers setLanguageAndAwait + recreate()
+            composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_hub_row_language").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("language_option_ru").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Поиск").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Persisted font settings remain intact and recreated MainActivity rail keeps 19 sp and 61 dp
+            val persistedAfter = runBlocking { com.example.data.DefaultFontSettingsRepository(context).settings.first() }
+            assertEquals(19f, persistedAfter.alphabetTextSizeSp, 0.05f)
+            assertEquals(61f, persistedAfter.alphabetTouchWidthDp, 0.05f)
+
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                val nodes = composeRule.onAllNodesWithTag("alphabet_rail").fetchSemanticsNodes()
+                nodes.isNotEmpty() &&
+                    nodes.first().config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { 0f } > 18.5f
+            }
+            val railAfter = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
+            assertEquals(
+                19f,
+                railAfter.config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f },
+                0.05f,
+            )
+            assertEquals(
+                61f,
+                railAfter.config.getOrElse(com.example.ui.AlphabetRailTouchWidthDpKey) { -1f },
+                0.05f,
+            )
+            assertEquals(61f * density, railAfter.boundsInRoot.width, 1.5f * density)
+        }
     }
 }

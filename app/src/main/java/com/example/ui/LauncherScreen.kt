@@ -1529,14 +1529,20 @@ private class AlphabetScrubberState {
     }
 }
 
+internal val AlphabetRailTextSizeSpKey =
+    SemanticsPropertyKey<Float>("AlphabetRailTextSizeSp")
+internal val AlphabetRailTouchWidthDpKey =
+    SemanticsPropertyKey<Float>("AlphabetRailTouchWidthDp")
+internal val AlphabetRailHasOutlineKey =
+    SemanticsPropertyKey<Boolean>("AlphabetRailHasOutline")
+
 private class RailGlyphLayoutsCache(
+    val normalFontSizeSp: Float,
+    val hasOutline: Boolean,
     val normalLayouts: Array<TextLayoutResult>,
     val activeLayouts: Array<TextLayoutResult>,
     val badgeLayouts: Array<TextLayoutResult>,
     val badgeTopLefts: Array<Offset>,
-    val normalOutlineLayouts: Array<TextLayoutResult>? = null,
-    val activeOutlineLayouts: Array<TextLayoutResult>? = null,
-    val badgeOutlineLayouts: Array<TextLayoutResult>? = null,
 )
 
 private class RailSlotGeometryCache(
@@ -1677,59 +1683,6 @@ private fun NiagaraAlphabetScroller(
                 softWrap = false,
             )
         }
-        val glyphOutlineStroke = glyphTier.outlineStroke
-        val normalOutlineLayouts = if (glyphOutlineStroke != null) {
-            val outlineStyle = normalStyle.copy(
-                color = textRenderSpec.outlineColor,
-                drawStyle = glyphOutlineStroke,
-                shadow = null,
-            )
-            Array(symbols.size) { index ->
-                textMeasurer.measure(
-                    text = symbols[index].toString(),
-                    style = outlineStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        } else {
-            null
-        }
-        val activeOutlineLayouts = if (glyphOutlineStroke != null) {
-            val outlineStyle = activeStyle.copy(
-                color = textRenderSpec.outlineColor,
-                drawStyle = glyphOutlineStroke,
-                shadow = null,
-            )
-            Array(symbols.size) { index ->
-                textMeasurer.measure(
-                    text = symbols[index].toString(),
-                    style = outlineStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        } else {
-            null
-        }
-        val badgeOutlineStroke = badgeTier.outlineStroke
-        val badgeOutlineLayouts = if (badgeOutlineStroke != null) {
-            val outlineStyle = badgeStyle.copy(
-                color = textRenderSpec.outlineColor,
-                drawStyle = badgeOutlineStroke,
-                shadow = null,
-            )
-            Array(symbols.size) { index ->
-                textMeasurer.measure(
-                    text = symbols[index].toString(),
-                    style = outlineStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        } else {
-            null
-        }
         val badgeTopLefts = Array(symbols.size) { index ->
             val layout = badgeLayouts[index]
             Offset(
@@ -1737,14 +1690,16 @@ private fun NiagaraAlphabetScroller(
                 y = (badgeSizePx - layout.size.height) * 0.5f,
             )
         }
+        val hasOutline = normalStyle.drawStyle != null ||
+            activeStyle.drawStyle != null ||
+            badgeStyle.drawStyle != null
         RailGlyphLayoutsCache(
+            normalFontSizeSp = normalStyle.fontSize.value,
+            hasOutline = hasOutline,
             normalLayouts = normalLayouts,
             activeLayouts = activeLayouts,
             badgeLayouts = badgeLayouts,
             badgeTopLefts = badgeTopLefts,
-            normalOutlineLayouts = normalOutlineLayouts,
-            activeOutlineLayouts = activeOutlineLayouts,
-            badgeOutlineLayouts = badgeOutlineLayouts,
         )
     }
 
@@ -1775,7 +1730,12 @@ private fun NiagaraAlphabetScroller(
     Box(
         modifier = modifier
             .width(effectiveTouchWidthDp)
-            .semantics { contentDescription = description }
+            .semantics {
+                contentDescription = description
+                this[AlphabetRailTextSizeSpKey] = glyphCache.normalFontSizeSp
+                this[AlphabetRailTouchWidthDpKey] = effectiveTouchWidthDp.value
+                this[AlphabetRailHasOutlineKey] = glyphCache.hasOutline
+            }
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) {
                     val h = coords.size.height.toFloat()
@@ -1818,29 +1778,16 @@ private fun NiagaraAlphabetScroller(
             val columnCenterX = columnLeft + geom.letterColumnWidthPx * 0.5f
             val normalLayouts = glyphCache.normalLayouts
             val activeLayouts = glyphCache.activeLayouts
-            val normalOutlineLayouts = glyphCache.normalOutlineLayouts
-            val activeOutlineLayouts = glyphCache.activeOutlineLayouts
             val centers = geom.slotCenterYs
 
             for (i in 0 until centers.size) {
                 val isActive = touching && activeIdx == i
                 val layout = if (isActive) activeLayouts[i] else normalLayouts[i]
-                val outlineLayout = if (isActive) {
-                    activeOutlineLayouts?.get(i)
-                } else {
-                    normalOutlineLayouts?.get(i)
-                }
                 val centerY = centers[i]
                 val drawX = columnLeft + (geom.letterColumnWidthPx - layout.size.width) * 0.5f
                 val drawY = centerY - layout.size.height * 0.5f
                 val topLeft = Offset(drawX, drawY)
                 if (bend <= 0.001f) {
-                    if (outlineLayout != null) {
-                        drawText(
-                            textLayoutResult = outlineLayout,
-                            topLeft = topLeft,
-                        )
-                    }
                     drawText(
                         textLayoutResult = layout,
                         topLeft = topLeft,
@@ -1859,12 +1806,6 @@ private fun NiagaraAlphabetScroller(
                             pivot = Offset(columnCenterX, centerY),
                         )
                     }) {
-                        if (outlineLayout != null) {
-                            drawText(
-                                textLayoutResult = outlineLayout,
-                                topLeft = topLeft,
-                            )
-                        }
                         drawText(
                             textLayoutResult = layout,
                             topLeft = topLeft,
@@ -1923,12 +1864,6 @@ private fun ScrubberActiveBadge(
             val activeIdx = activeIndexState.value
             if (activeIdx in 0 until symbolCount) {
                 val topLeft = glyphCache.badgeTopLefts[activeIdx]
-                glyphCache.badgeOutlineLayouts?.get(activeIdx)?.let { outlineLayout ->
-                    drawText(
-                        textLayoutResult = outlineLayout,
-                        topLeft = topLeft,
-                    )
-                }
                 drawText(
                     textLayoutResult = glyphCache.badgeLayouts[activeIdx],
                     topLeft = topLeft,
