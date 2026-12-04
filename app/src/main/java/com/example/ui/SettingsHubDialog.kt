@@ -24,9 +24,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SortByAlpha
@@ -46,15 +48,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.AppLanguage
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.VoidBlack
@@ -63,6 +69,8 @@ internal const val DONATION_URL = ""
 
 @Composable
 internal fun SettingsHubDialog(
+    currentLanguage: AppLanguage = AppLanguage.ENGLISH,
+    onOpenLanguage: () -> Unit = {},
     onOpenFontSettings: () -> Unit,
     onOpenClockSettings: () -> Unit,
     onOpenAlphabetSettings: () -> Unit,
@@ -129,6 +137,12 @@ internal fun SettingsHubDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                SettingsHubRow(
+                    icon = Icons.Rounded.Language,
+                    title = stringResource(R.string.settings_item_language_value, currentLanguage.nativeName),
+                    onClick = onOpenLanguage,
+                    testTag = "settings_hub_row_language",
+                )
                 SettingsHubRow(
                     icon = Icons.Rounded.TextFields,
                     title = stringResource(R.string.settings_item_font_and_text),
@@ -345,6 +359,111 @@ internal fun AboutVoidHomeDialog(
                     tint = MutedSilver,
                     modifier = Modifier.size(20.dp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LanguageSelectionDialog(
+    selectedLanguage: AppLanguage,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 380.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
+                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .testTag("language_dialog"),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.language_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("language_dialog_title"),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("language_dialog_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_dialog),
+                        tint = SoftWhite,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(AppLanguage.RUSSIAN, AppLanguage.ENGLISH).forEach { option ->
+                    val isSelected = option == selectedLanguage
+                    val label = when (option) {
+                        AppLanguage.RUSSIAN -> stringResource(R.string.language_option_russian)
+                        AppLanguage.ENGLISH -> stringResource(R.string.language_option_english)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected) ObsidianSurfaceVariant else VoidBlack)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) PureWhite.copy(alpha = 0.55f) else HairlineBorder,
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            .semantics { selected = isSelected }
+                            .clickable { onSelectLanguage(option) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("language_option_${option.tag}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isSelected) PureWhite else SoftWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = stringResource(R.string.language_option_selected_description),
+                                tint = PureWhite,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .testTag("language_option_check_${option.tag}"),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

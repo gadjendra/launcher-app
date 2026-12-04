@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppsRepository
+import com.example.data.AppLanguage
 import com.example.data.BatteryIndicatorStyle
 import com.example.data.CitySearchResult
 import com.example.data.ClockSettings
@@ -20,6 +21,7 @@ import com.example.data.IndicatorColorRepository
 import com.example.data.IndicatorColorSettings
 import com.example.data.IndicatorPaletteColors
 import com.example.data.IndicatorPalettePreset
+import com.example.data.LanguageRepository
 import com.example.data.LauncherFontOption
 import com.example.data.LauncherFontSettings
 import com.example.data.LauncherTextStyle
@@ -34,6 +36,7 @@ import com.example.data.NoOpClockSettingsRepository
 import com.example.data.NoOpFontSettingsRepository
 import com.example.data.NoOpGesturesHintRepository
 import com.example.data.NoOpIndicatorColorRepository
+import com.example.data.NoOpLanguageRepository
 import com.example.data.NoOpWallpaperRepository
 import com.example.data.NoOpWeatherRepository
 import com.example.data.SignalIndicatorStyle
@@ -107,6 +110,7 @@ data class LauncherUiState(
     val fontSettings: LauncherFontSettings = LauncherFontSettings(),
     val clockSettings: ClockSettings = ClockSettings(),
     val showGesturesHint: Boolean = false,
+    val currentLanguage: AppLanguage = AppLanguage.ENGLISH,
 ) {
     val canAddMoreHomeApps: Boolean
         get() = homeApps.size < MAX_HOME_APPS
@@ -120,6 +124,7 @@ class LauncherViewModel(
     private val fontSettingsRepository: FontSettingsRepository = NoOpFontSettingsRepository,
     private val clockSettingsRepository: ClockSettingsRepository = NoOpClockSettingsRepository,
     private val gesturesHintRepository: GesturesHintRepository = NoOpGesturesHintRepository,
+    private val languageRepository: LanguageRepository = NoOpLanguageRepository,
 ) : ViewModel() {
 
     private val rawApps = MutableStateFlow<List<InstalledApp>>(emptyList())
@@ -282,8 +287,9 @@ class LauncherViewModel(
     private val clockAndHintBundle = combine(
         clockSettingsRepository.settings,
         showGesturesHintFlow,
-    ) { clockSettings, showGesturesHint ->
-        clockSettings to showGesturesHint
+        languageRepository.language,
+    ) { clockSettings, showGesturesHint, language ->
+        Triple(clockSettings, showGesturesHint, language)
     }
 
     private val appearanceUiBundle = combine(
@@ -292,7 +298,7 @@ class LauncherViewModel(
         liveCustomIndicatorColors,
         liveFontOverridesBundle,
         clockAndHintBundle,
-    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet), (clockSettings, showGesturesHint) ->
+    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet), (clockSettings, showGesturesHint, language) ->
         val effectiveIndicator = if (liveCustom != null) {
             indicatorColors.copy(
                 selectedPreset = IndicatorPalettePreset.CUSTOM,
@@ -312,6 +318,7 @@ class LauncherViewModel(
             fontSettings = effectiveFont,
             clockSettings = clockSettings,
             showGesturesHint = showGesturesHint,
+            currentLanguage = language,
         )
     }
 
@@ -344,11 +351,14 @@ class LauncherViewModel(
             fontSettings = appearance.fontSettings,
             clockSettings = appearance.clockSettings,
             showGesturesHint = appearance.showGesturesHint,
+            currentLanguage = appearance.currentLanguage,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = LauncherUiState(),
+        initialValue = LauncherUiState(
+            currentLanguage = languageRepository.getResolvedLanguageBlocking(),
+        ),
     )
 
     init {
@@ -872,6 +882,16 @@ class LauncherViewModel(
         }
     }
 
+    suspend fun setLanguageAndAwait(language: AppLanguage) {
+        languageRepository.setLanguage(language)
+    }
+
+    fun onSelectLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            languageRepository.setLanguage(language)
+        }
+    }
+
     fun dismissError() {
         launchErrorAppLabel.value = null
     }
@@ -1088,6 +1108,7 @@ class LauncherViewModel(
         val fontSettings: LauncherFontSettings,
         val clockSettings: ClockSettings,
         val showGesturesHint: Boolean,
+        val currentLanguage: AppLanguage,
     )
 
     class Factory(
@@ -1098,6 +1119,7 @@ class LauncherViewModel(
         private val fontSettingsRepository: FontSettingsRepository = NoOpFontSettingsRepository,
         private val clockSettingsRepository: ClockSettingsRepository = NoOpClockSettingsRepository,
         private val gesturesHintRepository: GesturesHintRepository = NoOpGesturesHintRepository,
+        private val languageRepository: LanguageRepository = NoOpLanguageRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1109,6 +1131,7 @@ class LauncherViewModel(
                 fontSettingsRepository = fontSettingsRepository,
                 clockSettingsRepository = clockSettingsRepository,
                 gesturesHintRepository = gesturesHintRepository,
+                languageRepository = languageRepository,
             ) as T
         }
     }

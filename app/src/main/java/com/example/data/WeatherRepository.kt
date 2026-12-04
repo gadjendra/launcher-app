@@ -147,13 +147,20 @@ object NoOpWeatherRepository : WeatherRepository {
     override suspend fun refreshIfNeeded(force: Boolean) {}
 }
 
-class OpenMeteoApiClient : WeatherApiClient {
+class OpenMeteoApiClient(
+    private val languageTagProvider: () -> String = { AppLanguage.ENGLISH.tag },
+) : WeatherApiClient {
 
     override suspend fun searchCities(query: String): List<CitySearchResult> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=10&language=ru&format=json"
+        val langTag = if (languageTagProvider().equals(AppLanguage.RUSSIAN.tag, ignoreCase = true)) {
+            AppLanguage.RUSSIAN.tag
+        } else {
+            AppLanguage.ENGLISH.tag
+        }
+        val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=10&language=$langTag&format=json"
         val body = executeGet(url)
         parseGeocodingJson(body)
     }
@@ -241,7 +248,9 @@ internal fun parseCurrentWeatherJson(json: String): CurrentWeatherResponse {
 
 class DefaultWeatherRepository(
     private val context: Context,
-    private val apiClient: WeatherApiClient = OpenMeteoApiClient(),
+    private val apiClient: WeatherApiClient = OpenMeteoApiClient {
+        DefaultLanguageRepository(context).getResolvedLanguageBlocking().tag
+    },
     private val locationProvider: WeatherLocationProvider = AndroidWeatherLocationProvider(context),
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) : WeatherRepository {

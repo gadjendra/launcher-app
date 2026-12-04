@@ -58,13 +58,15 @@ enum class LauncherFontOption(
     val category: LauncherFontCategory,
     @FontRes val regularRes: Int?,
     @FontRes val boldRes: Int?,
+    val displayNameRes: Int? = null,
 ) {
     DEFAULT(
         id = "default",
-        displayName = "По умолчанию",
+        displayName = "Default",
         category = LauncherFontCategory.DEFAULT,
         regularRes = null,
         boldRes = null,
+        displayNameRes = R.string.font_option_default,
     ),
     ROBOTO(
         id = "roboto",

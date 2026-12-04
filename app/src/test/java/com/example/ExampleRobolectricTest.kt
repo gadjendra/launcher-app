@@ -111,7 +111,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "ru")
 class ExampleRobolectricTest {
 
     @get:Rule
@@ -522,7 +522,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("battery_charging_bolt", useUnmergedTree = true).assertDoesNotExist()
     }
 
-    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h780dp-xhdpi")
     @Test
     fun `home app list is left-aligned with icon on left and label on right clearing alphabet rail`() {
         val fakeRepo = FakeAppsRepository(
@@ -3082,7 +3082,7 @@ class ExampleRobolectricTest {
         assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `horizontal mobile and Wi-Fi rows align exactly, compact mobile styles keep compact size, and signal loss works`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -3212,7 +3212,7 @@ class ExampleRobolectricTest {
         assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `new Wi-Fi DIGITS and mobile DIGITS, CUBE, MOON styles follow signal levels, palettes, and dialog previews`() {
         assertEquals(0, com.example.ui.signalDiscreteStep(0f))
@@ -3656,7 +3656,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wifi_leading_icon", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `home mobile row renders fixed leading white icon for compact styles without level tinting`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -3771,7 +3771,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("5G")
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `mobile data plate sits in operator row, ellipsizes long operator before battery ring, and preserves row heights`() {
         val sampleApps = listOf(
@@ -3918,7 +3918,7 @@ class ExampleRobolectricTest {
         Unit
     }
 
-    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h780dp-xhdpi")
     @Test
     fun `font dialog shows Console category, all 10 new fonts, and text style effects apply cleanly across launcher`() {
         val googlePlay = InstalledApp("Google Play", "com.android.vending", "Main")
@@ -4026,7 +4026,7 @@ class ExampleRobolectricTest {
         assertEquals(com.example.data.LauncherTextStyle.NONE, viewModel.uiState.value.fontSettings.textStyle)
     }
 
-    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h780dp-xhdpi")
     @Test
     fun `font dialog updates monospace font and color without overlapping or left-truncating`() {
         val googlePlay = InstalledApp("Google Play", "com.android.vending", "Main")
@@ -4141,7 +4141,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertIsNotEnabled()
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `home screen element coordinates stay invariant across proportional, condensed, and monospace fonts`() {
         val sampleApps = listOf(
@@ -4279,7 +4279,7 @@ class ExampleRobolectricTest {
         }
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `crop template matches real home screen fractional positions with realistic system bars and renders live status plus adjustments`() {
         val sampleApps = listOf(
@@ -4403,7 +4403,7 @@ class ExampleRobolectricTest {
         assertEquals("Weather block Y fraction mismatch", realWeather.y, cropWeather.y, fracTol)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `crop template preserves status and navigation bar insets so battery ring stays at 14 percent Y instead of 10 percent`() {
         val sampleApps = listOf(
@@ -4478,7 +4478,7 @@ class ExampleRobolectricTest {
         assertEquals(0.1406f, cropYFrac, 0.008f)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `wifi strength bar renders with positive width across all fonts including monospace without overlapping battery ring`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -4549,7 +4549,7 @@ class ExampleRobolectricTest {
         }
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `font and custom indicator swatches fit 7 equal columns inside dialog and unified gradient sliders respond to tap and drag`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -4703,7 +4703,7 @@ class ExampleRobolectricTest {
         Unit
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `all settings sliders obey tap and drag without snapping back, do not scroll parent sheet, and debounce saves`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -4872,7 +4872,7 @@ class ExampleRobolectricTest {
         assertTrue("Expected blue/purple custom indicator color after drag to 75%, got $indHigh", indHigh.blue > 0.7f)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `wallpaper opens as bottom panel at most 45 percent height over live home screen and hides or restores on tap`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -4946,7 +4946,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wallpaper_reveal_touch_layer").assertDoesNotExist()
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `crop dialog fills screen, supports crosshair toggle, 0_25x precise drag, 1px arrows with hold repeat, 0_5pct zoom, and metrics readout`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -5232,7 +5232,7 @@ class ExampleRobolectricTest {
         monitor.stop() // Idempotent stop
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `mobile network type shows registered label when data is disconnected and shows nothing when out of service`() {
         // 1. Resolution rules: voice or data registration IN_SERVICE resolves short label without active data connection
@@ -5389,7 +5389,7 @@ class ExampleRobolectricTest {
         assertTrue(Manifest.permission.ACCESS_FINE_LOCATION !in permissions)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `favorites star stays topmost in rail, 8 home apps remain unclipped without star heading, and tapping star returns to home favorites`() {
         val favoriteApps = listOf(
@@ -5503,7 +5503,7 @@ class ExampleRobolectricTest {
         repo2.resetToDefault()
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `font dialog alphabet section updates letter size and touch width live without bounce and resets defaults`() {
         val sampleApps = listOf(
@@ -5610,7 +5610,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("alphabet_reset_button").assertIsNotEnabled()
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `extended 80dp alphabet touch zone triggers on empty space, yields to overlapping home apps, and fits dense 22sp rail safely`() {
         val longHomeApp = InstalledApp(
@@ -6004,17 +6004,21 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_hub_title").assertTextEquals("Настройки Void Home")
 
+        val langRow = composeRule.onNodeWithTag("settings_hub_row_language").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val fontRow = composeRule.onNodeWithTag("settings_hub_row_font").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val clockRow = composeRule.onNodeWithTag("settings_hub_row_clock").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val alphabetRow = composeRule.onNodeWithTag("settings_hub_row_alphabet").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val indRow = composeRule.onNodeWithTag("settings_hub_row_indicators").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val iconRow = composeRule.onNodeWithTag("settings_hub_row_icon_style").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val wallRow = composeRule.onNodeWithTag("settings_hub_row_wallpaper").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(langRow.bottom <= fontRow.top)
         assertTrue(fontRow.bottom <= clockRow.top)
         assertTrue(clockRow.bottom <= alphabetRow.top)
         assertTrue(alphabetRow.bottom <= indRow.top)
         assertTrue(indRow.bottom <= iconRow.top)
-        assertTrue(iconRow.bottom <= wallRow.top)
+
+        val wallRow = composeRule.onNodeWithTag("settings_hub_row_wallpaper").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val iconRowAfterScroll = composeRule.onNodeWithTag("settings_hub_row_icon_style").fetchSemanticsNode().boundsInRoot
+        assertTrue(iconRowAfterScroll.bottom <= wallRow.top)
 
         val aboutRow = composeRule.onNodeWithTag("settings_hub_row_about").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val wallRowAfterScroll = composeRule.onNodeWithTag("settings_hub_row_wallpaper").fetchSemanticsNode().boundsInRoot
@@ -6095,7 +6099,7 @@ class ExampleRobolectricTest {
         assertEquals(0, composeRule.onAllNodesWithTag("settings_hub_dialog").fetchSemanticsNodes().size)
     }
 
-    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h780dp-xhdpi")
     @Test
     fun `clock long press opens Clock dialog, toggles 12h AM-PM without leading zero, seconds, date near clock, and resets`() {
         val sampleApps = listOf(
@@ -6692,7 +6696,7 @@ class ExampleRobolectricTest {
         assertTrue(viewModel.uiState.value.clockSettings.is12Hour)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `one-time gestures hint shows on fresh install, fits one line per row, persists dismissal, and never blocks afterwards`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -6878,7 +6882,7 @@ class ExampleRobolectricTest {
         }
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `home mobile row renders smooth percentage with constant Wi-Fi label color preview sync and DIGITS exception`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -6975,7 +6979,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("network_type_text", useUnmergedTree = true).assertTextEquals("")
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `mobile percentage label matches Wi-Fi percentage label color across 25 50 and 100 percent levels and styles`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -7064,7 +7068,7 @@ class ExampleRobolectricTest {
         }
     }
 
-    @Config(qualifiers = "w240dp-h400dp-xhdpi")
+    @Config(qualifiers = "ru-w240dp-h400dp-xhdpi")
     @Test
     fun `narrow screen mobile row keeps smooth percentage unclipped and shortens network type text last`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -7132,7 +7136,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("88%")
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `network type sits in operator row aligned to percentage column, handles plate push and long operators, and keeps percentage columns aligned across mixed styles`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
@@ -7297,7 +7301,7 @@ class ExampleRobolectricTest {
         assertEquals(0, composeRule.onAllNodesWithTag("cellular_percent_text", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `mobile radio technologies map 2G 3G 4G 5G SA and 5G NSA accurately, map NR SS-RSRP dBm with fallback, and render 5G in operator row`() {
         // 1. All 2G, 3G, 4G, 5G standalone, and unknown radio technology mappings
@@ -7495,7 +7499,7 @@ class ExampleRobolectricTest {
         monitor.stop()
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `ril technology codes, ServiceState fallback, HSPA connected or disconnected without READ_PHONE_STATE, LTE overrides, and OUT_OF_SERVICE resolve accurately`() {
         // 1. RIL_RADIO_TECHNOLOGY_* -> TelephonyManager.NETWORK_TYPE_* -> short label
@@ -7648,7 +7652,7 @@ class ExampleRobolectricTest {
         monitor.stop()
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `search mode centers result rows horizontally on full screen while normal home layout stays unchanged`() {
         val shortApp = InstalledApp("Alpha One", "com.example.alpha", "Main")
@@ -7772,7 +7776,7 @@ class ExampleRobolectricTest {
         assertEquals(initialRailBounds.right, restoredRailBounds.right, 1.5f)
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `About dialog opens the same gestures hint card without resetting or changing one-time flag`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -7962,7 +7966,7 @@ class ExampleRobolectricTest {
         monitor.stop()
     }
 
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
     fun `MobileDataTrafficIndicator shows steady dim when idle, pulses smoothly on traffic, and stops pulsing when screen is off`() {
         val fakeRepo = FakeAppsRepository(emptyList())

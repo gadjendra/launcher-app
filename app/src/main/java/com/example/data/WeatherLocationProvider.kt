@@ -45,6 +45,9 @@ interface WeatherLocationProvider {
 
 class AndroidWeatherLocationProvider(
     private val context: Context,
+    private val languageProvider: () -> AppLanguage = {
+        DefaultLanguageRepository(context).getResolvedLanguageBlocking()
+    },
 ) : WeatherLocationProvider {
 
     private val appContext = context.applicationContext
@@ -183,7 +186,7 @@ class AndroidWeatherLocationProvider(
 
     private suspend fun reverseGeocodeWithAndroid(latitude: Double, longitude: Double): SavedCity? {
         if (!Geocoder.isPresent()) return null
-        val geocoder = Geocoder(appContext, Locale("ru", "RU"))
+        val geocoder = Geocoder(appContext, languageProvider().locale)
         val address: Address? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             withTimeoutOrNull(3_000L) {
                 suspendCancellableCoroutine { cont ->
@@ -234,11 +237,13 @@ class AndroidWeatherLocationProvider(
     private suspend fun reverseGeocodeWithNominatim(latitude: Double, longitude: Double): SavedCity? =
         withContext(Dispatchers.IO) {
             runCatching {
+                val langTag = languageProvider().tag
                 val url = String.format(
                     Locale.US,
-                    "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.6f&lon=%.6f&zoom=10&accept-language=ru",
+                    "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.6f&lon=%.6f&zoom=10&accept-language=%s",
                     latitude,
                     longitude,
+                    langTag,
                 )
                 val connection = (URL(url).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"

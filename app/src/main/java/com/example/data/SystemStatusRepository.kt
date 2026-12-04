@@ -249,13 +249,19 @@ class SystemStatusMonitor(
         TrafficStats.getMobileRxBytes() to TrafficStats.getMobileTxBytes()
     },
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
+    initialLanguage: AppLanguage? = null,
 ) {
     private val appContext = context.applicationContext
-    private val ruLocale = Locale("ru", "RU")
-    private val clockFormat = SimpleDateFormat("HH:mm", ruLocale)
-    private val dayShortFormat = SimpleDateFormat("EEE", ruLocale)
-    private val dayNumFormat = SimpleDateFormat("d", ruLocale)
-    private val monthShortFormat = SimpleDateFormat("MMM", ruLocale)
+    private val dateFormatLock = Any()
+
+    @Volatile
+    private var activeLanguage: AppLanguage = initialLanguage
+        ?: DefaultLanguageRepository(appContext).getResolvedLanguageBlocking()
+    private var activeLocale: Locale = activeLanguage.locale
+    private var clockFormat = SimpleDateFormat("HH:mm", activeLocale)
+    private var dayShortFormat = SimpleDateFormat("EEE", activeLocale)
+    private var dayNumFormat = SimpleDateFormat("d", activeLocale)
+    private var monthShortFormat = SimpleDateFormat("MMM", activeLocale)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val powerManager: PowerManager? by lazy {
@@ -1000,18 +1006,37 @@ class SystemStatusMonitor(
         updated?.let(streams::update)
     }
 
+    fun setAppLanguage(language: AppLanguage) {
+        var changed = false
+        synchronized(dateFormatLock) {
+            if (activeLanguage != language) {
+                activeLanguage = language
+                val nextLocale = language.locale
+                activeLocale = nextLocale
+                clockFormat = SimpleDateFormat("HH:mm", nextLocale)
+                dayShortFormat = SimpleDateFormat("EEE", nextLocale)
+                dayNumFormat = SimpleDateFormat("d", nextLocale)
+                monthShortFormat = SimpleDateFormat("MMM", nextLocale)
+                changed = true
+            }
+        }
+        if (changed) {
+            updateClockAndDate()
+        }
+    }
+
     private fun readInitialSnapshot(): DeviceStatus {
         val now = Date()
         return DeviceStatus(
             timeText = formatClock(now),
-            dateText = formatRussianDate(now),
+            dateText = formatLocalizedDate(now),
         )
     }
 
     private fun updateClockAndDate() {
         val now = Date()
         val timeText = formatClock(now)
-        val dateText = formatRussianDate(now)
+        val dateText = formatLocalizedDate(now)
         updateStatus { current ->
             if (current.timeText == timeText && current.dateText == dateText) {
                 current
@@ -1021,21 +1046,22 @@ class SystemStatusMonitor(
         }
     }
 
-    private fun formatClock(date: Date): String = synchronized(clockFormat) {
+    private fun formatClock(date: Date): String = synchronized(dateFormatLock) {
         clockFormat.format(date)
     }
 
-    private fun formatRussianDate(date: Date): String = synchronized(clockFormat) {
+    private fun formatLocalizedDate(date: Date): String = synchronized(dateFormatLock) {
+        val locale = activeLocale
         val dayShort = dayShortFormat.format(date)
             .replace(".", "")
             .trim()
-            .uppercase(ruLocale)
+            .uppercase(locale)
         val dayNum = dayNumFormat.format(date)
         val monthShort = monthShortFormat.format(date)
             .replace(".", "")
             .trim()
             .take(3)
-            .uppercase(ruLocale)
+            .uppercase(locale)
         "$dayShort, $dayNum $monthShort"
     }
 

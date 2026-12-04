@@ -22,23 +22,47 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.AndroidAppsRepository
+import com.example.data.AppLanguage
 import com.example.data.DefaultClockSettingsRepository
 import com.example.data.DefaultFontSettingsRepository
 import com.example.data.DefaultGesturesHintRepository
 import com.example.data.DefaultIndicatorColorRepository
+import com.example.data.DefaultLanguageRepository
 import com.example.data.DefaultWallpaperRepository
 import com.example.data.DefaultWeatherRepository
+import com.example.data.LanguageRepository
 import com.example.data.SystemStatusMonitor
 import com.example.data.WEATHER_REFRESH_INTERVAL_MS
+import com.example.data.createLocalizedContext
+import com.example.data.readSystemLocale
+import com.example.data.resolveEffectiveLanguage
 import com.example.ui.LauncherScreen
 import com.example.ui.LauncherViewModel
 import com.example.ui.theme.VoidHomeTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    private val languageRepository: LanguageRepository by lazy {
+        DefaultLanguageRepository(applicationContext)
+    }
+
+    private var initialResolvedLanguage: AppLanguage? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        val resolvedLanguage = runCatching {
+            DefaultLanguageRepository(newBase).getResolvedLanguageBlocking()
+        }.getOrElse {
+            resolveEffectiveLanguage(null, readSystemLocale(newBase))
+        }
+        initialResolvedLanguage = resolvedLanguage
+        super.attachBaseContext(createLocalizedContext(newBase, resolvedLanguage))
+    }
 
     private val viewModel: LauncherViewModel by viewModels {
         LauncherViewModel.Factory(
@@ -49,6 +73,7 @@ class MainActivity : ComponentActivity() {
             fontSettingsRepository = DefaultFontSettingsRepository(applicationContext),
             clockSettingsRepository = DefaultClockSettingsRepository(applicationContext),
             gesturesHintRepository = DefaultGesturesHintRepository(applicationContext),
+            languageRepository = languageRepository,
         )
     }
 
@@ -66,7 +91,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        statusMonitor = SystemStatusMonitor(applicationContext)
+        val startLanguage = initialResolvedLanguage ?: languageRepository.getResolvedLanguageBlocking()
+        statusMonitor = SystemStatusMonitor(
+            context = applicationContext,
+            initialLanguage = startLanguage,
+        )
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -77,6 +106,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(uiState.currentLanguage) {
+                statusMonitor.setAppLanguage(uiState.currentLanguage)
+            }
             VoidHomeTheme(fontOption = uiState.fontSettings.fontOption) {
                 val listState: LazyListState = rememberLazyListState()
                 var resetOverlaySignal by remember { mutableIntStateOf(0) }
@@ -163,6 +195,25 @@ class MainActivity : ComponentActivity() {
                     onSetClockShowDateNearClock = viewModel::onSetClockShowDateNearClock,
                     onResetClockSettings = viewModel::onResetClockSettings,
                     onDismissGesturesHint = viewModel::onDismissGesturesHint,
+                    onSelectLanguage = { selected ->
+                        lifecycleScope.launch {
+                            viewModel.setLanguageAndAwait(selected)
+                            statusMonitor.setAppLanguage(selected)
+                            val currentResourceLocale = resources.configuration.let { config ->
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !config.locales.isEmpty) {
+                                    config.locales[0]
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    config.locale
+                                }
+                            }
+                            val needsRecreate = currentResourceLocale?.language
+                                ?.equals(selected.tag, ignoreCase = true) != true
+                            if (needsRecreate && !isFinishing && !isDestroyed) {
+                                recreate()
+                            }
+                        }
+                    },
                 )
             }
         }

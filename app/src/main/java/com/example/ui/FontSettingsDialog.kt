@@ -728,7 +728,7 @@ private fun FontOptionChip(
         }
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = option.displayName,
+            text = option.displayNameRes?.let { stringResource(it) } ?: option.displayName,
             fontFamily = option.fontFamily,
             fontWeight = FontWeight.Normal,
             fontStyle = FontStyle.Normal,

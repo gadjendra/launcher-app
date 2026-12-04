@@ -112,7 +112,11 @@ internal fun extractPickedImageUri(data: Intent?): Uri? {
     return null
 }
 
-internal fun resolvePickedPhotoOutcome(resultCode: Int, data: Intent?): PickedPhotoOutcome {
+internal fun resolvePickedPhotoOutcome(
+    resultCode: Int,
+    data: Intent?,
+    missingUriErrorText: String = "No photo URI received (resultCode=$resultCode, hasData=${data != null})",
+): PickedPhotoOutcome {
     val uri = extractPickedImageUri(data)
     if (uri != null) {
         return PickedPhotoOutcome.Success(uri)
@@ -121,7 +125,7 @@ internal fun resolvePickedPhotoOutcome(resultCode: Int, data: Intent?): PickedPh
         return PickedPhotoOutcome.Cancelled
     }
     return PickedPhotoOutcome.Failed(
-        errorDetail = "IllegalStateException: Не получен URI фото (resultCode=$resultCode, hasData=${data != null})",
+        errorDetail = "IllegalStateException: $missingUriErrorText",
     )
 }
 
@@ -316,7 +320,12 @@ internal fun WallpaperSettingsDialog(
     ) { result ->
         isOpeningPicker = false
         pausedDuringPicker = false
-        when (val outcome = resolvePickedPhotoOutcome(result.resultCode, result.data)) {
+        val missingUriMsg = context.getString(
+            R.string.wallpaper_pick_missing_uri_error,
+            result.resultCode,
+            (result.data != null).toString(),
+        )
+        when (val outcome = resolvePickedPhotoOutcome(result.resultCode, result.data, missingUriMsg)) {
             is PickedPhotoOutcome.Success -> {
                 onClearError()
                 onPickImageUri(outcome.uri)

@@ -159,6 +159,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.AppLanguage
 import com.example.data.AutoLocationStatus
 import com.example.data.BatteryIndicatorStyle
 import com.example.data.BatteryIndicatorStatus
@@ -267,6 +268,7 @@ fun LauncherScreen(
     onSetClockShowDateNearClock: (Boolean) -> Unit = {},
     onResetClockSettings: () -> Unit = {},
     onDismissGesturesHint: () -> Unit = {},
+    onSelectLanguage: (AppLanguage) -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -292,6 +294,7 @@ fun LauncherScreen(
     var isAlphabetDialogOpen by remember { mutableStateOf(false) }
     var isClockDialogOpen by remember { mutableStateOf(false) }
     var isSettingsHubOpen by remember { mutableStateOf(false) }
+    var isLanguageDialogOpen by remember { mutableStateOf(false) }
     var isAboutDialogOpen by remember { mutableStateOf(false) }
     var isManualGesturesHintOpen by remember { mutableStateOf(false) }
 
@@ -309,6 +312,7 @@ fun LauncherScreen(
             isAlphabetDialogOpen = false
             isClockDialogOpen = false
             isSettingsHubOpen = false
+            isLanguageDialogOpen = false
             isAboutDialogOpen = false
             isManualGesturesHintOpen = false
             onCancelWallpaperCrop()
@@ -328,6 +332,7 @@ fun LauncherScreen(
     BackHandler(
         enabled = isManualGesturesHintOpen ||
             isAboutDialogOpen ||
+            isLanguageDialogOpen ||
             isClockDialogOpen ||
             isFontDialogOpen ||
             isAlphabetDialogOpen ||
@@ -344,6 +349,7 @@ fun LauncherScreen(
         when {
             isManualGesturesHintOpen -> isManualGesturesHintOpen = false
             isAboutDialogOpen -> isAboutDialogOpen = false
+            isLanguageDialogOpen -> isLanguageDialogOpen = false
             isClockDialogOpen -> isClockDialogOpen = false
             isFontDialogOpen -> isFontDialogOpen = false
             isAlphabetDialogOpen -> isAlphabetDialogOpen = false
@@ -560,6 +566,7 @@ fun LauncherScreen(
             val showGesturesHintOverlay = uiState.showGesturesHint &&
                 !isManualGesturesHintOpen &&
                 !isSettingsHubOpen &&
+                !isLanguageDialogOpen &&
                 !isClockDialogOpen &&
                 !isFontDialogOpen &&
                 !isAlphabetDialogOpen &&
@@ -794,6 +801,7 @@ fun LauncherScreen(
     }
 
     val showSettingsHub = isSettingsHubOpen &&
+        !isLanguageDialogOpen &&
         !isClockDialogOpen &&
         !isFontDialogOpen &&
         !isAlphabetDialogOpen &&
@@ -806,6 +814,8 @@ fun LauncherScreen(
         !isAboutDialogOpen
     if (showSettingsHub) {
         SettingsHubDialog(
+            currentLanguage = uiState.currentLanguage,
+            onOpenLanguage = { isLanguageDialogOpen = true },
             onOpenFontSettings = { isFontDialogOpen = true },
             onOpenClockSettings = { isClockDialogOpen = true },
             onOpenAlphabetSettings = { isAlphabetDialogOpen = true },
@@ -814,6 +824,17 @@ fun LauncherScreen(
             onOpenWallpaper = { isWallpaperDialogOpen = true },
             onOpenAbout = { isAboutDialogOpen = true },
             onDismiss = { isSettingsHubOpen = false },
+        )
+    }
+
+    if (isLanguageDialogOpen) {
+        LanguageSelectionDialog(
+            selectedLanguage = uiState.currentLanguage,
+            onSelectLanguage = { selected ->
+                isLanguageDialogOpen = false
+                onSelectLanguage(selected)
+            },
+            onDismiss = { isLanguageDialogOpen = false },
         )
     }
 
