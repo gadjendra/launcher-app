@@ -212,6 +212,7 @@ import kotlinx.coroutines.yield
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -291,6 +292,14 @@ fun LauncherScreen(
             isSearchFieldFocused = false
             runCatching { inertFocusRequester.requestFocus() }
                 .onFailure { focusManager.clearFocus(force = true) }
+            Unit
+        }
+    }
+    val onExitSearch = remember(onClearSearch, clearSearchFocus, keyboardController) {
+        {
+            onClearSearch()
+            clearSearchFocus()
+            keyboardController?.hide()
             Unit
         }
     }
@@ -391,9 +400,8 @@ fun LauncherScreen(
             }
             isSearchFieldFocused || uiState.searchQuery.isNotEmpty() -> {
                 // Back #2 while search field is focused (or query non-empty) with IME hidden:
-                // clear query, clear focus, and return to the normal home screen.
-                onClearSearch()
-                clearSearchFocus()
+                // run the exact same exit sequence and transition as close button / tap outside.
+                onExitSearch()
             }
             else -> {
                 // Plain home screen: consume and ignore Back so Void Home stays resumed.
@@ -476,14 +484,6 @@ fun LauncherScreen(
             onSearchQueryChange(newQuery)
         }
     }
-    val onExitSearch = remember(onClearSearch, clearSearchFocus, keyboardController) {
-        {
-            onClearSearch()
-            clearSearchFocus()
-            keyboardController?.hide()
-            Unit
-        }
-    }
     val onHomeSearchAction = remember(clearSearchFocus, onLaunchTopMatch) {
         {
             clearSearchFocus()
@@ -494,7 +494,7 @@ fun LauncherScreen(
     val fontOption = uiState.fontSettings.fontOption
     val fontColor = uiState.fontSettings.fontColor
     val activeTypography = remember(fontOption) { launcherTypography(fontOption) }
-    val sharedTextMeasurer = rememberTextMeasurer(cacheSize = 64)
+    val sharedTextMeasurer = rememberTextMeasurer(cacheSize = 256)
     val layoutDirection = LocalLayoutDirection.current
     val systemBarsInsets = WindowInsets.statusBars.union(WindowInsets.navigationBars).asPaddingValues()
     val capturedSystemBarsPadding = PaddingValues(
@@ -888,6 +888,9 @@ fun LauncherScreen(
         ) {
             GesturesHintCard(
                 onDismiss = { isManualGesturesHintOpen = false },
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
             )
         }
     }
@@ -955,6 +958,34 @@ internal fun LauncherHomeContent(
     val densityForWidth = LocalDensity.current
     val currentIsSearching by rememberUpdatedState(isSearchActive)
     val currentOnExitSearch by rememberUpdatedState(onExitSearch)
+    val searchExpandProgress by if (interactive) {
+        animateFloatAsState(
+            targetValue = if (isSearchActive) 1f else 0f,
+            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+            label = "search_expand_progress",
+        )
+    } else {
+        rememberUpdatedState(0f)
+    }
+    val homeRevealAlpha = if (interactive) (1f - searchExpandProgress).coerceIn(0f, 1f) else 1f
+    val rawImeBottomPx = if (interactive) WindowInsets.ime.getBottom(densityForWidth) else 0
+    var imeAtExitStartPx by remember { mutableIntStateOf(0) }
+    if (isSearchActive) {
+        if (imeAtExitStartPx != rawImeBottomPx) {
+            imeAtExitStartPx = rawImeBottomPx
+        }
+    } else if (searchExpandProgress <= 0.001f && imeAtExitStartPx != 0) {
+        imeAtExitStartPx = 0
+    }
+    val bottomBarLiftPx = when {
+        !interactive -> 0f
+        isSearchActive -> rawImeBottomPx.toFloat()
+        searchExpandProgress > 0.001f -> minOf(rawImeBottomPx, imeAtExitStartPx) * searchExpandProgress
+        else -> 0f
+    }
+    val searchImeBottomDp = with(densityForWidth) {
+        if (interactive && isSearchActive) rawImeBottomPx.toDp() else 0.dp
+    }
 
     Column(
         modifier = modifier
@@ -975,7 +1006,6 @@ internal fun LauncherHomeContent(
                 },
             )
             .padding(systemBarsPadding)
-            .then(if (interactive) Modifier.imePadding() else Modifier)
             .onSizeChanged { size ->
                 if (size.width > 0) {
                     val widthDp = with(densityForWidth) { size.width.toDp() }
@@ -989,6 +1019,7 @@ internal fun LauncherHomeContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = homeRevealAlpha }
                     .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp)
                     .height(134.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1239,7 +1270,7 @@ internal fun LauncherHomeContent(
                         .graphicsLayer {
                             if (interactive && !isSearchActive) {
                                 val p = popupProgressState.value
-                                alpha = (1f - p * 1.25f).coerceIn(0f, 1f)
+                                alpha = ((1f - p * 1.25f).coerceIn(0f, 1f)) * homeRevealAlpha
                                 translationY = 10.dp.toPx() * p
                             } else {
                                 alpha = 1f
@@ -1269,7 +1300,12 @@ internal fun LauncherHomeContent(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                                            .padding(
+                                                start = 24.dp,
+                                                end = 24.dp,
+                                                top = 16.dp,
+                                                bottom = 16.dp + searchImeBottomDp,
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         LauncherStyledText(
@@ -1299,7 +1335,7 @@ internal fun LauncherHomeContent(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         contentPadding = PaddingValues(
                                             top = 20.dp,
-                                            bottom = 16.dp,
+                                            bottom = 16.dp + searchImeBottomDp,
                                             start = 24.dp,
                                             end = 24.dp,
                                         ),
@@ -1464,6 +1500,7 @@ internal fun LauncherHomeContent(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()
+                        .graphicsLayer { alpha = homeRevealAlpha }
                         .padding(end = 20.dp)
                         .testTag("${tagPrefix}alphabet_rail"),
                 )
@@ -1474,84 +1511,122 @@ internal fun LauncherHomeContent(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { translationY = -bottomBarLiftPx }
                 .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 12.dp),
         ) {
             val gearSlotWidth = 4.dp + 48.dp + 4.dp
             val minSearchWidth = 120.dp.coerceAtMost(maxWidth * 0.44f)
             val maxWeatherWidth = (maxWidth - gearSlotWidth - minSearchWidth).coerceAtLeast(96.dp)
-            Row(
+            val barHeightPx = with(densityForWidth) { 48.dp.roundToPx() }
+            val minSearchWidthPx = with(densityForWidth) { minSearchWidth.roundToPx() }
+
+            Layout(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (!isSearchActive) {
-                    BottomLeftDateAndWeather(
-                        dateTextFlow = activeStreams.dateText,
-                        weatherState = uiState.weatherState,
-                        textColor = secondaryFontColor,
-                        textRenderSpec = textRenderSpec,
-                        textMeasurer = textMeasurer,
-                        interactive = interactive,
-                        showWeather = isWeatherVisible,
-                        tagPrefix = tagPrefix,
-                        onLongClickWeather = onLongClickWeather,
-                        modifier = Modifier.widthIn(max = maxWeatherWidth),
-                    )
-
-                    Spacer(modifier = Modifier.width(4.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .then(
-                                if (interactive) {
-                                    Modifier.combinedClickable(
-                                        onClick = {},
-                                        onLongClick = onOpenSettingsHub,
-                                    )
-                                } else {
-                                    Modifier
-                                },
+                content = {
+                    if (!isSearchActive) {
+                        Row(
+                            modifier = Modifier.graphicsLayer {
+                                alpha = homeRevealAlpha
+                                translationX = -10.dp.toPx() * searchExpandProgress
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BottomLeftDateAndWeather(
+                                dateTextFlow = activeStreams.dateText,
+                                weatherState = uiState.weatherState,
+                                textColor = secondaryFontColor,
+                                textRenderSpec = textRenderSpec,
+                                textMeasurer = textMeasurer,
+                                interactive = interactive,
+                                showWeather = isWeatherVisible,
+                                tagPrefix = tagPrefix,
+                                onLongClickWeather = onLongClickWeather,
+                                modifier = Modifier.widthIn(max = maxWeatherWidth),
                             )
-                            .testTag("${tagPrefix}settings_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = stringResource(R.string.settings_button_description),
-                            tint = fontColor.copy(alpha = 0.5f),
-                            modifier = Modifier.size(24.dp),
-                        )
+
+                            Spacer(modifier = Modifier.width(4.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (interactive) {
+                                            Modifier.combinedClickable(
+                                                onClick = {},
+                                                onLongClick = onOpenSettingsHub,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .testTag("${tagPrefix}settings_button"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = stringResource(R.string.settings_button_description),
+                                    tint = fontColor.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
+                    key("launcher_search_bar") {
+                        MinimalSearchBar(
+                            query = if (interactive) uiState.searchQuery else "",
+                            isSearchActive = isSearchActive,
+                            fontColor = fontColor,
+                            textRenderSpec = textRenderSpec,
+                            textMeasurer = textMeasurer,
+                            interactive = interactive,
+                            tagPrefix = tagPrefix,
+                            onQueryChange = onSearchQueryChange,
+                            onCloseSearch = onExitSearch,
+                            onSearchAction = onSearchAction,
+                            onFocusChanged = onSearchFocusChanged,
+                            modifier = Modifier.height(48.dp),
+                        )
+                    }
+                },
+            ) { measurables, constraints ->
+                val maxBarW = constraints.maxWidth.coerceAtLeast(1)
+                val barH = barHeightPx.coerceIn(constraints.minHeight, constraints.maxHeight)
+                val fixedHeightConstraints = Constraints.fixedHeight(barH)
 
-                key("launcher_search_bar") {
-                    MinimalSearchBar(
-                        query = if (interactive) uiState.searchQuery else "",
-                        isSearchActive = isSearchActive,
-                        fontColor = fontColor,
-                        textRenderSpec = textRenderSpec,
-                        textMeasurer = textMeasurer,
-                        interactive = interactive,
-                        tagPrefix = tagPrefix,
-                        onQueryChange = onSearchQueryChange,
-                        onCloseSearch = onExitSearch,
-                        onSearchAction = onSearchAction,
-                        onFocusChanged = onSearchFocusChanged,
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                if (isSearchActive) {
-                                    Modifier.fillMaxWidth()
-                                } else {
-                                    Modifier.widthIn(min = minSearchWidth)
-                                },
-                            )
-                            .height(48.dp),
+                val leftPlaceable = if (measurables.size > 1) {
+                    val maxLeftW = (maxBarW - minSearchWidthPx).coerceAtLeast(0)
+                    measurables[0].measure(
+                        fixedHeightConstraints.copy(minWidth = 0, maxWidth = maxLeftW),
+                    )
+                } else {
+                    null
+                }
+                val searchMeasurable = measurables.last()
+                val leftW = leftPlaceable?.width ?: 0
+                val searchX = if (isSearchActive || leftW == 0) {
+                    0
+                } else {
+                    (leftW * (1f - searchExpandProgress)).roundToInt().coerceIn(0, leftW)
+                }
+                val searchW = (maxBarW - searchX).coerceAtLeast(1)
+                val searchPlaceable = searchMeasurable.measure(
+                    Constraints.fixed(width = searchW, height = barH),
+                )
+
+                layout(maxBarW, barH) {
+                    leftPlaceable?.placeRelative(
+                        x = 0,
+                        y = ((barH - leftPlaceable.height) / 2f).roundToInt(),
+                    )
+                    searchPlaceable.placeRelative(
+                        x = searchX,
+                        y = ((barH - searchPlaceable.height) / 2f).roundToInt(),
                     )
                 }
             }
@@ -4275,84 +4350,93 @@ private fun GesturesHintCard(
         stringResource(R.string.gestures_hint_line_empty),
     )
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
-            .widthIn(max = 380.dp)
+            .padding(horizontal = 16.dp, vertical = 20.dp)
+            .widthIn(max = 520.dp)
+            .fillMaxHeight(0.82f)
             .clip(RoundedCornerShape(20.dp))
             .background(ObsidianSurface)
             .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
             .pointerInput(Unit) {
                 detectTapGestures { }
             }
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp)
             .testTag("gestures_hint_card"),
     ) {
-        Text(
-            text = stringResource(R.string.gestures_hint_title),
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontSize = 22.sp,
-                lineHeight = 29.sp,
-            ),
-            color = PureWhite,
-            modifier = Modifier.testTag("gestures_hint_title"),
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
+        val minScrollContentHeight = maxHeight
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(VoidBlack)
-                .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            lines.forEachIndexed { index, line ->
-                Text(
-                    text = line,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 18.sp,
-                        lineHeight = 24.sp,
-                    ),
-                    color = PureWhite,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("gestures_hint_line_$index"),
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(ObsidianSurfaceVariant)
-                .border(
-                    width = 1.dp,
-                    color = PureWhite.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                .clickable(onClick = onDismiss)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-                .testTag("gestures_hint_confirm_button"),
-            contentAlignment = Alignment.Center,
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = minScrollContentHeight)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = stringResource(R.string.gestures_hint_confirm),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 18.sp,
-                    lineHeight = 23.sp,
+                text = stringResource(R.string.gestures_hint_title),
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 26.sp,
+                    lineHeight = 33.sp,
                 ),
                 color = PureWhite,
-                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("gestures_hint_title"),
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(VoidBlack)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                lines.forEachIndexed { index, line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 21.sp,
+                            lineHeight = 28.sp,
+                        ),
+                        color = PureWhite,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gestures_hint_line_$index"),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianSurfaceVariant)
+                    .border(
+                        width = 1.dp,
+                        color = PureWhite.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("gestures_hint_confirm_button"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.gestures_hint_confirm),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                    ),
+                    color = PureWhite,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

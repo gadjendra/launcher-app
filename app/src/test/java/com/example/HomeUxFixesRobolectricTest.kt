@@ -147,6 +147,8 @@ class HomeUxFixesRobolectricTest {
             lateinit var activity: MainActivity
             scenario.onActivity { activity = it }
 
+            val initialSearchBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
+
             composeRule.onNodeWithTag("search_field").performClick()
             composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
             composeRule.waitForIdle()
@@ -180,6 +182,10 @@ class HomeUxFixesRobolectricTest {
             composeRule.onNodeWithTag("clock_text").assertIsDisplayed()
             composeRule.onNodeWithTag("alphabet_rail").assertIsDisplayed()
             composeRule.onNodeWithText("Search").assertIsDisplayed()
+            val restoredSearchBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
+            assertEquals(initialSearchBounds.left, restoredSearchBounds.left, 2f)
+            assertEquals(initialSearchBounds.right, restoredSearchBounds.right, 2f)
+            assertEquals(initialSearchBounds.top, restoredSearchBounds.top, 2f)
 
             // Back #3: plain home screen consumes Back and keeps MainActivity resumed & not finishing
             activity.onBackPressedDispatcher.onBackPressed()
@@ -311,7 +317,7 @@ class HomeUxFixesRobolectricTest {
     }
 
     @Test
-    fun `English gestures hint rows all contain Long press and Russian strings stay unchanged`() {
+    fun `English gestures hint rows keep Long press and every Russian gesture row starts with uppercase`() {
         val baseContext = ApplicationProvider.getApplicationContext<Context>()
         val enContext = createLocalizedContext(baseContext, AppLanguage.ENGLISH)
         val ruContext = createLocalizedContext(baseContext, AppLanguage.RUSSIAN)
@@ -325,19 +331,21 @@ class HomeUxFixesRobolectricTest {
         )
         lineResIds.forEach { resId ->
             val enText = enContext.getString(resId)
+            assertTrue("Expected '$enText' to start with uppercase", enText.first().isUpperCase())
             assertTrue("Expected '$enText' to start with 'Long press '", enText.startsWith("Long press "))
             assertTrue("Expected '$enText' to contain 'Long press'", enText.contains("Long press"))
         }
 
         val expectedRu = listOf(
             R.string.gestures_hint_line_clock to "Долгое нажатие на часы — меню часов",
-            R.string.gestures_hint_line_battery to "на заряд — меню заряда",
-            R.string.gestures_hint_line_signal to "на сеть и Wi-Fi — меню сети",
-            R.string.gestures_hint_line_gear to "на шестерёнку — настройки",
-            R.string.gestures_hint_line_empty to "на пустое место — обои",
+            R.string.gestures_hint_line_battery to "На заряд — меню заряда",
+            R.string.gestures_hint_line_signal to "На сеть и Wi-Fi — меню сети",
+            R.string.gestures_hint_line_gear to "На шестерёнку — настройки",
+            R.string.gestures_hint_line_empty to "На пустое место — обои",
         )
         expectedRu.forEach { (resId, expected) ->
             val ruText = ruContext.getString(resId)
+            assertTrue("Expected RU line '$ruText' to start with uppercase letter", ruText.first().isUpperCase())
             assertEquals(expected, ruText)
             assertFalse("RU row must not contain 'Long press'", ruText.contains("Long press"))
         }

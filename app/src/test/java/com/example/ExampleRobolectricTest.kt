@@ -6739,22 +6739,25 @@ class ExampleRobolectricTest {
             composeRule.onAllNodesWithTag("gestures_hint_card").fetchSemanticsNodes().isNotEmpty()
         }
 
-        composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed()
+        val cardBounds = composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected card to span most of screen width", cardBounds.width >= rootBounds.width * 0.85f)
+        assertTrue("Expected card to occupy most of screen height, got ${cardBounds.height}/${rootBounds.height}", cardBounds.height >= rootBounds.height * 0.72f)
         composeRule.onNodeWithTag("gestures_hint_title").assertTextEquals("Жесты")
 
         val titleLayouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag("gestures_hint_title", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
         val titleStyle = titleLayouts.first().layoutInput.style
-        assertTrue("Expected title fontSize ~22sp, got ${titleStyle.fontSize}", titleStyle.fontSize.value >= 21.5f)
+        assertTrue("Expected title fontSize >= 25.5sp, got ${titleStyle.fontSize}", titleStyle.fontSize.value >= 25.5f)
         assertEquals(com.example.ui.theme.PureWhite, titleStyle.color)
 
         val expectedLines = listOf(
             "Долгое нажатие на часы — меню часов",
-            "на заряд — меню заряда",
-            "на сеть и Wi-Fi — меню сети",
-            "на шестерёнку — настройки",
-            "на пустое место — обои",
+            "На заряд — меню заряда",
+            "На сеть и Wi-Fi — меню сети",
+            "На шестерёнку — настройки",
+            "На пустое место — обои",
         )
         var prevBottom: Float? = null
         expectedLines.forEachIndexed { idx, expected ->
@@ -6763,8 +6766,8 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("gestures_hint_line_$idx", useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val lineStyle = layouts.first().layoutInput.style
-            assertTrue("Line $idx font must stay >= 18sp without shrinking, got ${lineStyle.fontSize}", lineStyle.fontSize.value >= 17.5f)
-            assertTrue("Line $idx lineHeight must be ~1.3x (~23-24sp), got ${lineStyle.lineHeight}", lineStyle.lineHeight.value >= 23f)
+            assertTrue("Line $idx font must stay >= 20.5sp without shrinking, got ${lineStyle.fontSize}", lineStyle.fontSize.value >= 20.5f)
+            assertTrue("Line $idx lineHeight must be >= 27sp, got ${lineStyle.lineHeight}", lineStyle.lineHeight.value >= 27f)
             assertEquals("Line $idx must be pure white", com.example.ui.theme.PureWhite, lineStyle.color)
             assertTrue("Line $idx must not truncate/ellipsize", !layouts.first().hasVisualOverflow)
             val lineBounds = composeRule.onNodeWithTag("gestures_hint_line_$idx", useUnmergedTree = true)
@@ -6780,7 +6783,7 @@ class ExampleRobolectricTest {
         confirmNode.assertTextEquals("Понятно")
         val confirmHeightDp = with(composeRule.density) { confirmNode.fetchSemanticsNode().boundsInRoot.height.toDp() }
         assertTrue("Confirm button height must be >= 56dp, got $confirmHeightDp", confirmHeightDp >= 55.5.dp)
-        confirmNode.performClick()
+        confirmNode.performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("gestures_hint_card").assertDoesNotExist()

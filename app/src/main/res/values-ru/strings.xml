@@ -200,9 +200,9 @@
     <string name="clock_preview_date_fallback">ВС, 29 НОЯ</string>
     <string name="gestures_hint_title">Жесты</string>
     <string name="gestures_hint_line_clock">Долгое нажатие на часы — меню часов</string>
-    <string name="gestures_hint_line_battery">на заряд — меню заряда</string>
-    <string name="gestures_hint_line_signal">на сеть и Wi-Fi — меню сети</string>
-    <string name="gestures_hint_line_gear">на шестерёнку — настройки</string>
-    <string name="gestures_hint_line_empty">на пустое место — обои</string>
+    <string name="gestures_hint_line_battery">На заряд — меню заряда</string>
+    <string name="gestures_hint_line_signal">На сеть и Wi-Fi — меню сети</string>
+    <string name="gestures_hint_line_gear">На шестерёнку — настройки</string>
+    <string name="gestures_hint_line_empty">На пустое место — обои</string>
     <string name="gestures_hint_confirm">Понятно</string>
 </resources>
