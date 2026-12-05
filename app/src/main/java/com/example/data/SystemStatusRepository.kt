@@ -74,6 +74,78 @@ internal fun resolveMobileDataIndicatorState(
     }
 }
 
+internal fun resolveActiveDataSubscriptionId(
+    @Suppress("UNUSED_PARAMETER") context: Context? = null,
+): Int {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val activeId = runCatching { SubscriptionManager.getActiveDataSubscriptionId() }
+            .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        if (activeId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            return activeId
+        }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val activeId = runCatching {
+            SubscriptionManager::class.java.getMethod("getActiveDataSubscriptionId").invoke(null) as? Int
+        }.getOrNull() ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        if (activeId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            return activeId
+        }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        val defaultDataId = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }
+            .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        if (defaultDataId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            return defaultDataId
+        }
+    }
+    return SubscriptionManager.INVALID_SUBSCRIPTION_ID
+}
+
+internal fun resolveMobileDataEnabledFromSources(
+    activeSubscriptionId: Int,
+    activeSubscriptionDataEnabled: Boolean?,
+    activeSubscriptionSetting: Int?,
+    globalSetting: Int?,
+    activeSubscriptionDataState: Int,
+): Boolean {
+    if (activeSubscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+        if (activeSubscriptionSetting == 0) {
+            return false
+        }
+        if (activeSubscriptionDataEnabled != null) {
+            return activeSubscriptionDataEnabled
+        }
+        if (activeSubscriptionSetting == 1) {
+            return true
+        }
+        if (
+            activeSubscriptionDataState == TelephonyManager.DATA_CONNECTED ||
+            activeSubscriptionDataState == TelephonyManager.DATA_CONNECTING ||
+            activeSubscriptionDataState == TelephonyManager.DATA_SUSPENDED
+        ) {
+            return true
+        }
+        return globalSetting == 1
+    }
+    if (globalSetting == 0) {
+        return false
+    }
+    if (activeSubscriptionDataEnabled == true) {
+        return true
+    }
+    if (
+        activeSubscriptionDataState == TelephonyManager.DATA_CONNECTED ||
+        activeSubscriptionDataState == TelephonyManager.DATA_CONNECTING ||
+        activeSubscriptionDataState == TelephonyManager.DATA_SUSPENDED
+    ) {
+        return true
+    }
+    if (activeSubscriptionDataEnabled != null) {
+        return false
+    }
+    return globalSetting == 1
+}
+
 @Immutable
 data class DeviceStatus(
     val timeText: String = "00:00",
@@ -250,6 +322,8 @@ class SystemStatusMonitor(
     },
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
     initialLanguage: AppLanguage? = null,
+    private val activeDataSubIdProvider: () -> Int = { resolveActiveDataSubscriptionId(context.applicationContext) },
+    private val activeDataEnabledProvider: ((TelephonyManager, Int) -> Boolean?)? = null,
 ) {
     private val appContext = context.applicationContext
     private val dateFormatLock = Any()
@@ -355,10 +429,15 @@ class SystemStatusMonitor(
                 return
             }
             pollTickCount += 1
+            if (isStarted) {
+                if (pollTickCount % 2 == 0) {
+                    reconcileMobileDataState()
+                }
+                updateConnectivity()
+            }
             if (pollTickCount % 2 == 0) {
                 sampleMobileTrafficOnce()
             }
-            updateConnectivity()
             mainHandler.postDelayed(this, ACTIVE_POLL_INTERVAL_MS)
         }
     }
@@ -659,6 +738,31 @@ class SystemStatusMonitor(
         }
         if (_status.value.isMobileDataActive != activeWithinHold) {
             updateStatus { it.copy(isMobileDataActive = activeWithinHold) }
+        }
+    }
+
+    internal fun reconcileMobileDataState() {
+        val isMobileDataEnabled = readIsMobileDataEnabled(telephonyManager)
+        val currentRegistered = _status.value.isCellularRegistered ?: (
+            _status.value.networkType.isNotEmpty() || _status.value.cellularBars > 0
+        )
+        if (!isMobileDataEnabled || !currentRegistered) {
+            lastMobileTrafficDetectedAtMs = null
+            mainHandler.removeCallbacks(trafficHoldExpiryRunnable)
+            updateStatus { current ->
+                if (current.isMobileDataEnabled == isMobileDataEnabled && !current.isMobileDataActive) {
+                    current
+                } else {
+                    current.copy(
+                        isMobileDataEnabled = isMobileDataEnabled,
+                        isMobileDataActive = false,
+                    )
+                }
+            }
+            return
+        }
+        if (_status.value.isMobileDataEnabled != isMobileDataEnabled) {
+            updateStatus { it.copy(isMobileDataEnabled = isMobileDataEnabled) }
         }
     }
 
@@ -1106,8 +1210,14 @@ class SystemStatusMonitor(
             CellularRegistrationStatus.UNKNOWN -> networkType.isNotEmpty() || rawBars > 0
         }
         val isMobileDataEnabled = readIsMobileDataEnabled(telephonyManager)
+        val clearTraffic = !isCellularRegistered || !isMobileDataEnabled
+        if (clearTraffic) {
+            lastMobileTrafficDetectedAtMs = null
+            mainHandler.removeCallbacks(trafficHoldExpiryRunnable)
+        }
 
         updateStatus { current ->
+            val nextMobileActive = if (clearTraffic) false else current.isMobileDataActive
             if (
                 current.operatorName == operator &&
                 current.networkType == networkType &&
@@ -1115,6 +1225,7 @@ class SystemStatusMonitor(
                 current.cellularPercent == cellularPercent &&
                 current.isCellularRegistered == isCellularRegistered &&
                 current.isMobileDataEnabled == isMobileDataEnabled &&
+                current.isMobileDataActive == nextMobileActive &&
                 current.isWifiConnected == wifiConnected &&
                 current.wifiPercent == wifiPct
             ) {
@@ -1127,6 +1238,7 @@ class SystemStatusMonitor(
                     cellularPercent = cellularPercent,
                     isCellularRegistered = isCellularRegistered,
                     isMobileDataEnabled = isMobileDataEnabled,
+                    isMobileDataActive = nextMobileActive,
                     isWifiConnected = wifiConnected,
                     wifiPercent = wifiPct,
                 )
@@ -1165,51 +1277,57 @@ class SystemStatusMonitor(
     }
 
     private fun readIsMobileDataEnabled(tm: TelephonyManager?): Boolean {
-        if (tm != null) {
-            val dataState = runCatching { tm.dataState }.getOrDefault(TelephonyManager.DATA_DISCONNECTED)
-            if (
-                dataState == TelephonyManager.DATA_CONNECTED ||
-                dataState == TelephonyManager.DATA_CONNECTING ||
-                dataState == TelephonyManager.DATA_SUSPENDED
-            ) {
-                return true
-            }
-            val dataSubTm = resolveDefaultDataTelephonyManager(tm)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val enabled = runCatching { dataSubTm.isDataEnabled }.getOrNull()
-                if (enabled != null) {
-                    return enabled
-                }
-            } else {
-                val legacyEnabled = runCatching {
-                    TelephonyManager::class.java.getMethod("getDataEnabled").invoke(dataSubTm) as? Boolean
-                }.getOrNull()
-                if (legacyEnabled != null) {
-                    return legacyEnabled
-                }
-            }
+        val activeSubId = runCatching { activeDataSubIdProvider() }
+            .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        val dataSubTm = tm?.let { resolveTelephonyManagerForSubscription(it, activeSubId) }
+        val activeSubEnabled = if (dataSubTm != null) {
+            val overrideValue = activeDataEnabledProvider?.invoke(dataSubTm, activeSubId)
+            overrideValue ?: readTelephonyDataEnabled(dataSubTm)
+        } else {
+            null
         }
         val cr = appContext.contentResolver
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val subId = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }
-                .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-            if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-                val subSetting = runCatching { Settings.Global.getInt(cr, "mobile_data$subId", -1) }
-                    .getOrDefault(-1)
-                if (subSetting == 0 || subSetting == 1) {
-                    return subSetting == 1
-                }
-            }
+        val activeSubSetting = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            activeSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        ) {
+            runCatching { Settings.Global.getInt(cr, "mobile_data$activeSubId", -1) }
+                .getOrDefault(-1)
+                .takeIf { it == 0 || it == 1 }
+        } else {
+            null
         }
         val globalSetting = runCatching { Settings.Global.getInt(cr, "mobile_data", -1) }
             .getOrDefault(-1)
-        return globalSetting == 1
+            .takeIf { it == 0 || it == 1 }
+        val dataState = dataSubTm?.let {
+            runCatching { it.dataState }.getOrDefault(TelephonyManager.DATA_DISCONNECTED)
+        } ?: TelephonyManager.DATA_DISCONNECTED
+
+        return resolveMobileDataEnabledFromSources(
+            activeSubscriptionId = activeSubId,
+            activeSubscriptionDataEnabled = activeSubEnabled,
+            activeSubscriptionSetting = activeSubSetting,
+            globalSetting = globalSetting,
+            activeSubscriptionDataState = dataState,
+        )
     }
 
-    private fun resolveDefaultDataTelephonyManager(fallback: TelephonyManager): TelephonyManager {
+    private fun readTelephonyDataEnabled(dataSubTm: TelephonyManager): Boolean? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { dataSubTm.isDataEnabled }.getOrNull()
+        } else {
+            runCatching {
+                TelephonyManager::class.java.getMethod("getDataEnabled").invoke(dataSubTm) as? Boolean
+            }.getOrNull()
+        }
+    }
+
+    private fun resolveTelephonyManagerForSubscription(
+        fallback: TelephonyManager,
+        subId: Int,
+    ): TelephonyManager {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return fallback
-        val subId = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }
-            .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
         if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) return fallback
         return runCatching { fallback.createForSubscriptionId(subId) }.getOrDefault(fallback)
     }

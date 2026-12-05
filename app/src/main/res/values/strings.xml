@@ -200,9 +200,9 @@
     <string name="clock_preview_date_fallback">SUN, 29 NOV</string>
     <string name="gestures_hint_title">Gestures</string>
     <string name="gestures_hint_line_clock">Long press the clock — clock menu</string>
-    <string name="gestures_hint_line_battery">the battery — battery menu</string>
-    <string name="gestures_hint_line_signal">signal &amp; Wi-Fi — network menu</string>
-    <string name="gestures_hint_line_gear">the gear icon — settings</string>
-    <string name="gestures_hint_line_empty">empty space — wallpaper</string>
+    <string name="gestures_hint_line_battery">Long press the battery — battery menu</string>
+    <string name="gestures_hint_line_signal">Long press signal &amp; Wi-Fi — network menu</string>
+    <string name="gestures_hint_line_gear">Long press the gear icon — settings</string>
+    <string name="gestures_hint_line_empty">Long press empty space — wallpaper</string>
     <string name="gestures_hint_confirm">Got it</string>
 </resources>

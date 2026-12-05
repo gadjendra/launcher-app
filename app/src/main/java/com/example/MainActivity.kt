@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -101,6 +102,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+
+        // Safety guard: never finish() or fall back to the system launcher on Back.
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    // Intentionally consumed: Compose BackHandler handles inner overlays/search;
+                    // plain home Back keeps Void Home as the resumed home activity.
+                }
+            },
         )
 
         registerPackageReceiver()

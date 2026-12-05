@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -102,7 +103,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -130,6 +133,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -269,8 +273,14 @@ fun LauncherScreen(
     onResetClockSettings: () -> Unit = {},
     onDismissGesturesHint: () -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    isImeVisibleOverride: Boolean? = null,
 ) {
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val densityForIme = LocalDensity.current
+    val isSystemImeVisible = WindowInsets.ime.getBottom(densityForIme) > 0
+    val isImeVisible = isImeVisibleOverride ?: isSystemImeVisible
+    var isSearchFieldFocused by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val errorTemplate = stringResource(R.string.app_launch_error)
@@ -329,23 +339,7 @@ fun LauncherScreen(
         }
     }
 
-    BackHandler(
-        enabled = isManualGesturesHintOpen ||
-            isAboutDialogOpen ||
-            isLanguageDialogOpen ||
-            isClockDialogOpen ||
-            isFontDialogOpen ||
-            isAlphabetDialogOpen ||
-            isIndicatorColorsDialogOpen ||
-            isBatteryQuickDialogOpen ||
-            isSignalQuickDialogOpen ||
-            isWallpaperDialogOpen ||
-            isIconStyleDialogOpen ||
-            isSettingsHubOpen ||
-            uiState.selectedAppForMenu != null ||
-            hasSelectedBucket ||
-            uiState.searchQuery.isNotEmpty(),
-    ) {
+    BackHandler(enabled = true) {
         when {
             isManualGesturesHintOpen -> isManualGesturesHintOpen = false
             isAboutDialogOpen -> isAboutDialogOpen = false
@@ -376,9 +370,18 @@ fun LauncherScreen(
             isSettingsHubOpen -> isSettingsHubOpen = false
             uiState.selectedAppForMenu != null -> onSelectAppForMenu(null)
             selectedBucketState.value != null -> selectedBucketState.value = null
-            uiState.searchQuery.isNotEmpty() -> {
+            isImeVisible -> {
+                // Back #1 while IME is shown: dismiss keyboard only, keep query, results and focus.
+                keyboardController?.hide()
+            }
+            isSearchFieldFocused || uiState.searchQuery.isNotEmpty() -> {
+                // Back #2 while search field is focused (or query non-empty) with IME hidden:
+                // clear query, clear focus, and return to the normal home screen.
                 onClearSearch()
                 focusManager.clearFocus()
+            }
+            else -> {
+                // Plain home screen: consume and ignore Back so Void Home stays resumed.
             }
         }
     }
@@ -538,6 +541,8 @@ fun LauncherScreen(
                     onSearchQueryChange = onHomeSearchQueryChange,
                     onClearSearch = onClearSearch,
                     onSearchAction = onHomeSearchAction,
+                    isImeVisible = isImeVisible,
+                    onSearchFocusChanged = { focused -> isSearchFieldFocused = focused },
                 )
             } // closes Scaffold
 
@@ -886,10 +891,13 @@ internal fun LauncherHomeContent(
     onSearchQueryChange: (String) -> Unit = {},
     onClearSearch: () -> Unit = {},
     onSearchAction: () -> Unit = {},
+    isImeVisible: Boolean = false,
+    onSearchFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tagPrefix = if (isTemplatePreview) "crop_template_" else ""
     val interactive = !isTemplatePreview
+    val isWeatherVisible = isTemplatePreview || !isImeVisible
     val isSearching = !isTemplatePreview && uiState.searchQuery.isNotBlank()
     val isLoading = !isTemplatePreview && uiState.isLoading
     val showAlphabetRail = !isLoading && !isSearching && uiState.indexData.railSymbols.isNotEmpty()
@@ -1228,6 +1236,7 @@ internal fun LauncherHomeContent(
                                     state = listState,
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .clipToBounds()
                                         .testTag("search_results_list"),
                                     contentPadding = PaddingValues(
                                         top = 8.dp,
@@ -1423,6 +1432,7 @@ internal fun LauncherHomeContent(
                     textRenderSpec = textRenderSpec,
                     textMeasurer = textMeasurer,
                     interactive = interactive,
+                    showWeather = isWeatherVisible,
                     tagPrefix = tagPrefix,
                     onLongClickWeather = onLongClickWeather,
                     modifier = Modifier.widthIn(max = maxWeatherWidth),
@@ -1467,6 +1477,7 @@ internal fun LauncherHomeContent(
                     onQueryChange = onSearchQueryChange,
                     onClear = onClearSearch,
                     onSearchAction = onSearchAction,
+                    onFocusChanged = onSearchFocusChanged,
                     modifier = Modifier
                         .weight(1f)
                         .widthIn(min = minSearchWidth)
@@ -3355,6 +3366,8 @@ internal fun scaledTextStyle(baseStyle: TextStyle, scale: Float): TextStyle {
     )
 }
 
+internal val WeatherRowVisibleKey = SemanticsPropertyKey<Boolean>("WeatherRowVisible")
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BottomLeftDateAndWeather(
@@ -3363,6 +3376,7 @@ private fun BottomLeftDateAndWeather(
     textColor: Color,
     textMeasurer: TextMeasurer,
     interactive: Boolean,
+    showWeather: Boolean = true,
     tagPrefix: String,
     onLongClickWeather: () -> Unit,
     modifier: Modifier = Modifier,
@@ -3374,7 +3388,7 @@ private fun BottomLeftDateAndWeather(
             .height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .then(
-                if (interactive) {
+                if (interactive && showWeather) {
                     Modifier.combinedClickable(
                         interactionSource = interactionSource,
                         indication = null,
@@ -3385,6 +3399,7 @@ private fun BottomLeftDateAndWeather(
                     Modifier
                 },
             )
+            .semantics { this[WeatherRowVisibleKey] = showWeather }
             .testTag("${tagPrefix}weather_block"),
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.Center,
@@ -3396,67 +3411,69 @@ private fun BottomLeftDateAndWeather(
             textMeasurer = textMeasurer,
             tagPrefix = tagPrefix,
         )
-        Spacer(modifier = Modifier.height(2.dp))
-        val city = weatherState.selectedCity
-        val snapshot = weatherState.snapshot
-        Row(
-            modifier = Modifier.height(24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when {
-                city == null -> {
-                    AutoFitEndEllipsisText(
-                        text = stringResource(R.string.weather_choose_city),
-                        baseStyle = MaterialTheme.typography.bodyMedium,
-                        color = textColor,
-                        textRenderSpec = textRenderSpec,
-                        minScale = 0.70f,
-                        contentAlignment = Alignment.CenterStart,
-                        textMeasurer = textMeasurer,
-                        modifier = Modifier.fillMaxHeight(),
-                        textModifier = Modifier.testTag("${tagPrefix}weather_text"),
-                    )
-                }
+        if (showWeather) {
+            Spacer(modifier = Modifier.height(2.dp))
+            val city = weatherState.selectedCity
+            val snapshot = weatherState.snapshot
+            Row(
+                modifier = Modifier.height(24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                when {
+                    city == null -> {
+                        AutoFitEndEllipsisText(
+                            text = stringResource(R.string.weather_choose_city),
+                            baseStyle = MaterialTheme.typography.bodyMedium,
+                            color = textColor,
+                            textRenderSpec = textRenderSpec,
+                            minScale = 0.70f,
+                            contentAlignment = Alignment.CenterStart,
+                            textMeasurer = textMeasurer,
+                            modifier = Modifier.fillMaxHeight(),
+                            textModifier = Modifier.testTag("${tagPrefix}weather_text"),
+                        )
+                    }
 
-                snapshot == null -> {
-                    AutoFitEndEllipsisText(
-                        text = stringResource(R.string.weather_unavailable),
-                        baseStyle = MaterialTheme.typography.bodyMedium,
-                        color = textColor,
-                        textRenderSpec = textRenderSpec,
-                        minScale = 0.70f,
-                        contentAlignment = Alignment.CenterStart,
-                        textMeasurer = textMeasurer,
-                        modifier = Modifier.fillMaxHeight(),
-                        textModifier = Modifier.testTag("${tagPrefix}weather_text"),
-                    )
-                }
+                    snapshot == null -> {
+                        AutoFitEndEllipsisText(
+                            text = stringResource(R.string.weather_unavailable),
+                            baseStyle = MaterialTheme.typography.bodyMedium,
+                            color = textColor,
+                            textRenderSpec = textRenderSpec,
+                            minScale = 0.70f,
+                            contentAlignment = Alignment.CenterStart,
+                            textMeasurer = textMeasurer,
+                            modifier = Modifier.fillMaxHeight(),
+                            textModifier = Modifier.testTag("${tagPrefix}weather_text"),
+                        )
+                    }
 
-                else -> {
-                    val condition = snapshot.condition
-                    val conditionText = weatherConditionLabel(condition)
-                    AutoFitEndEllipsisText(
-                        text = "${snapshot.temperatureC}°C, $conditionText",
-                        baseStyle = MaterialTheme.typography.bodyMedium,
-                        color = textColor,
-                        textRenderSpec = textRenderSpec,
-                        minScale = 0.70f,
-                        contentAlignment = Alignment.CenterStart,
-                        textMeasurer = textMeasurer,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .fillMaxHeight(),
-                        textModifier = Modifier.testTag("${tagPrefix}weather_text"),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = weatherConditionIcon(condition),
-                        contentDescription = if (interactive) conditionText else null,
-                        tint = weatherConditionColor(condition),
-                        modifier = Modifier
-                            .size(16.dp)
-                            .testTag("${tagPrefix}weather_icon"),
-                    )
+                    else -> {
+                        val condition = snapshot.condition
+                        val conditionText = weatherConditionLabel(condition)
+                        AutoFitEndEllipsisText(
+                            text = "${snapshot.temperatureC}°C, $conditionText",
+                            baseStyle = MaterialTheme.typography.bodyMedium,
+                            color = textColor,
+                            textRenderSpec = textRenderSpec,
+                            minScale = 0.70f,
+                            contentAlignment = Alignment.CenterStart,
+                            textMeasurer = textMeasurer,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxHeight(),
+                            textModifier = Modifier.testTag("${tagPrefix}weather_text"),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = weatherConditionIcon(condition),
+                            contentDescription = if (interactive) conditionText else null,
+                            tint = weatherConditionColor(condition),
+                            modifier = Modifier
+                                .size(16.dp)
+                                .testTag("${tagPrefix}weather_icon"),
+                        )
+                    }
                 }
             }
         }
@@ -3916,6 +3933,7 @@ private fun MinimalSearchBar(
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
     onSearchAction: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
@@ -3974,6 +3992,7 @@ private fun MinimalSearchBar(
                     keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { onFocusChanged(it.isFocused) }
                         .testTag("search_field"),
                 )
             }

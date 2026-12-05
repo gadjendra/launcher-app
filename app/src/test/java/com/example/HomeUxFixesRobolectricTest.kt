@@ -1,0 +1,453 @@
+package com.example
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.os.Looper
+import android.provider.Settings
+import android.telephony.ServiceState
+import android.telephony.TelephonyManager
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.datastore.preferences.core.edit
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import com.example.data.AppLanguage
+import com.example.data.AppsRepository
+import com.example.data.DefaultGesturesHintRepository
+import com.example.data.DeviceStatus
+import com.example.data.DeviceStatusStreams
+import com.example.data.MobileDataIndicatorState
+import com.example.data.SavedCity
+import com.example.data.StoredWeatherState
+import com.example.data.SystemStatusMonitor
+import com.example.data.WeatherRepository
+import com.example.data.WeatherSnapshot
+import com.example.data.createLocalizedContext
+import com.example.data.launcherDataStore
+import com.example.data.resolveMobileDataEnabledFromSources
+import com.example.model.HomeIconStyle
+import com.example.model.InstalledApp
+import com.example.ui.LauncherScreen
+import com.example.ui.LauncherViewModel
+import com.example.ui.WeatherRowVisibleKey
+import com.example.ui.theme.VoidHomeTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "en-w360dp-h640dp-xhdpi")
+class HomeUxFixesRobolectricTest {
+
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
+    private fun prepareMainActivityTestApps(context: Context) {
+        val shadowPm = Shadows.shadowOf(context.packageManager)
+        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        listOf(
+            "Alpha" to "com.test.alpha",
+            "Beta" to "com.test.beta",
+            "Camera" to "com.test.camera",
+        ).forEach { (label, pkg) ->
+            val appInfo = ApplicationInfo().apply {
+                packageName = pkg
+                name = pkg
+            }
+            val actInfo = android.content.pm.ActivityInfo().apply {
+                packageName = pkg
+                name = "$pkg.MainActivity"
+                applicationInfo = appInfo
+                nonLocalizedLabel = label
+            }
+            val resolveInfo = ResolveInfo().apply {
+                activityInfo = actInfo
+                nonLocalizedLabel = label
+            }
+            @Suppress("DEPRECATION")
+            shadowPm.addResolveInfoForIntent(launcherIntent, resolveInfo)
+        }
+    }
+
+    private fun dispatchImeBottomInsets(activity: MainActivity, imeBottomPx: Int) {
+        activity.runOnUiThread {
+            val imeInsets = if (imeBottomPx > 0) {
+                Insets.of(0, 0, 0, imeBottomPx)
+            } else {
+                Insets.NONE
+            }
+            val compatInsets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), imeInsets)
+                .build()
+            ViewCompat.dispatchApplyWindowInsets(activity.window.decorView, compatInsets)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `search handles two Back dispatches then stays resumed home on third Back`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gesturesRepo = DefaultGesturesHintRepository(context)
+        runBlocking {
+            context.launcherDataStore.edit { it.clear() }
+            gesturesRepo.dismiss()
+        }
+        prepareMainActivityTestApps(context)
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("search_field").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            lateinit var activity: MainActivity
+            scenario.onActivity { activity = it }
+
+            composeRule.onNodeWithTag("search_field").performClick()
+            composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+
+            // Simulate visible IME on search
+            dispatchImeBottomInsets(activity, 520)
+            composeRule.waitForIdle()
+
+            // Back #1: while IME is shown -> activity stays resumed and search query/results stay intact
+            activity.onBackPressedDispatcher.onBackPressed()
+            composeRule.waitForIdle()
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            assertFalse(activity.isFinishing)
+            composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+            composeRule.onNodeWithTag("search_field").assertTextContains("Alpha")
+
+            // IME is now hidden while search field remains focused with query
+            dispatchImeBottomInsets(activity, 0)
+            composeRule.waitForIdle()
+
+            // Back #2: clears search query & focus and closes search results
+            activity.onBackPressedDispatcher.onBackPressed()
+            composeRule.waitForIdle()
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            assertFalse(activity.isFinishing)
+            composeRule.onNodeWithTag("search_results_list").assertDoesNotExist()
+            composeRule.onNodeWithText("Search").assertIsDisplayed()
+
+            // Back #3: plain home screen consumes Back and keeps MainActivity resumed & not finishing
+            activity.onBackPressedDispatcher.onBackPressed()
+            composeRule.waitForIdle()
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            assertFalse(activity.isFinishing)
+            assertFalse(activity.isDestroyed)
+            val resumedHome = ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>()
+            assertTrue("Void Home MainActivity must remain resumed", resumedHome.contains(activity))
+        }
+    }
+
+    @Test
+    fun `plain home Back leaves MainActivity resumed and not finishing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gesturesRepo = DefaultGesturesHintRepository(context)
+        runBlocking {
+            context.launcherDataStore.edit { it.clear() }
+            gesturesRepo.dismiss()
+        }
+        prepareMainActivityTestApps(context)
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("settings_button").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            lateinit var activity: MainActivity
+            scenario.onActivity { activity = it }
+
+            activity.onBackPressedDispatcher.onBackPressed()
+            composeRule.waitForIdle()
+            activity.onBackPressedDispatcher.onBackPressed()
+            composeRule.waitForIdle()
+
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            assertFalse(activity.isFinishing)
+            assertFalse(activity.isDestroyed)
+            val resumedActivities = ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>()
+            assertTrue(resumedActivities.contains(activity))
+        }
+    }
+
+    @Test
+    fun `dual SIM active subscription disabled reconciles to disabled within interval without callbacks`() {
+        assertFalse(
+            resolveMobileDataEnabledFromSources(
+                activeSubscriptionId = 1,
+                activeSubscriptionDataEnabled = false,
+                activeSubscriptionSetting = 0,
+                globalSetting = 1,
+                activeSubscriptionDataState = TelephonyManager.DATA_CONNECTED,
+            ),
+        )
+        assertFalse(
+            resolveMobileDataEnabledFromSources(
+                activeSubscriptionId = 1,
+                activeSubscriptionDataEnabled = false,
+                activeSubscriptionSetting = null,
+                globalSetting = 1,
+                activeSubscriptionDataState = TelephonyManager.DATA_CONNECTED,
+            ),
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as android.app.Application
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.grantPermissions(
+            android.Manifest.permission.ACCESS_NETWORK_STATE,
+            android.Manifest.permission.READ_PHONE_STATE,
+        )
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+        val shadowTm = Shadows.shadowOf(tm)
+        val inServiceLte = ServiceState().apply {
+            state = ServiceState.STATE_IN_SERVICE
+            runCatching {
+                ServiceState::class.java
+                    .getMethod("setRilDataRadioTechnology", Int::class.javaPrimitiveType)
+                    .invoke(this, 14) // LTE
+            }
+        }
+        shadowTm.setServiceState(inServiceLte)
+        shadowTm.setDataNetworkType(TelephonyManager.NETWORK_TYPE_LTE)
+        shadowTm.setDataState(TelephonyManager.DATA_DISCONNECTED)
+        Settings.Global.putInt(context.contentResolver, "mobile_data", 1)
+        Settings.Global.putInt(context.contentResolver, "mobile_data1", 1)
+
+        var activeSimDataEnabled = true
+        val monitor = SystemStatusMonitor(
+            context = context,
+            readMobileBytes = { 1_000L to 500L },
+            activeDataSubIdProvider = { 1 },
+            activeDataEnabledProvider = { _, _ -> activeSimDataEnabled },
+        )
+        try {
+            monitor.start()
+            monitor.startTrafficPolling()
+            assertEquals(true, monitor.status.value.isMobileDataEnabled)
+            assertEquals(MobileDataIndicatorState.ENABLED_IDLE, monitor.streams.mobileDataState.value)
+
+            // Disable SIM1 data WITHOUT delivering any callback; master "mobile_data" remains 1
+            activeSimDataEnabled = false
+            Settings.Global.putInt(context.contentResolver, "mobile_data1", 0)
+
+            // Advance main looper within the 1-2s reconcile window -> self-heals to OFFLINE_OR_DISABLED
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_500L, TimeUnit.MILLISECONDS)
+            assertEquals(false, monitor.status.value.isMobileDataEnabled)
+            assertEquals(MobileDataIndicatorState.OFFLINE_OR_DISABLED, monitor.streams.mobileDataState.value)
+
+            // Re-enable and verify direct reconcileMobileDataState() also flips back cleanly
+            activeSimDataEnabled = true
+            Settings.Global.putInt(context.contentResolver, "mobile_data1", 1)
+            monitor.reconcileMobileDataState()
+            assertEquals(true, monitor.status.value.isMobileDataEnabled)
+            assertEquals(MobileDataIndicatorState.ENABLED_IDLE, monitor.streams.mobileDataState.value)
+
+            activeSimDataEnabled = false
+            Settings.Global.putInt(context.contentResolver, "mobile_data1", 0)
+            monitor.reconcileMobileDataState()
+            assertEquals(false, monitor.status.value.isMobileDataEnabled)
+            assertEquals(MobileDataIndicatorState.OFFLINE_OR_DISABLED, monitor.streams.mobileDataState.value)
+        } finally {
+            monitor.stop()
+        }
+    }
+
+    @Test
+    fun `English gestures hint rows all contain Long press and Russian strings stay unchanged`() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val enContext = createLocalizedContext(baseContext, AppLanguage.ENGLISH)
+        val ruContext = createLocalizedContext(baseContext, AppLanguage.RUSSIAN)
+
+        val lineResIds = listOf(
+            R.string.gestures_hint_line_clock,
+            R.string.gestures_hint_line_battery,
+            R.string.gestures_hint_line_signal,
+            R.string.gestures_hint_line_gear,
+            R.string.gestures_hint_line_empty,
+        )
+        lineResIds.forEach { resId ->
+            val enText = enContext.getString(resId)
+            assertTrue("Expected '$enText' to start with 'Long press '", enText.startsWith("Long press "))
+            assertTrue("Expected '$enText' to contain 'Long press'", enText.contains("Long press"))
+        }
+
+        val expectedRu = listOf(
+            R.string.gestures_hint_line_clock to "Долгое нажатие на часы — меню часов",
+            R.string.gestures_hint_line_battery to "на заряд — меню заряда",
+            R.string.gestures_hint_line_signal to "на сеть и Wi-Fi — меню сети",
+            R.string.gestures_hint_line_gear to "на шестерёнку — настройки",
+            R.string.gestures_hint_line_empty to "на пустое место — обои",
+        )
+        expectedRu.forEach { (resId, expected) ->
+            val ruText = ruContext.getString(resId)
+            assertEquals(expected, ruText)
+            assertFalse("RU row must not contain 'Long press'", ruText.contains("Long press"))
+        }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "en-w360dp-h640dp-xhdpi")
+class HomeWeatherImeVisibilityRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `weather block hides when search IME is visible and restores immediately when closed`() {
+        val fakeApps = listOf(
+            InstalledApp("Alpha", "com.test.alpha", "Main"),
+            InstalledApp("Beta", "com.test.beta", "Main"),
+        )
+        val appsRepo = object : AppsRepository {
+            override val homeAppKeys: Flow<List<String>> = MutableStateFlow(fakeApps.map { it.componentKey })
+            override val homeIconStyle: Flow<HomeIconStyle> = MutableStateFlow(HomeIconStyle.SYSTEM)
+            override suspend fun loadInstalledApps(): List<InstalledApp> = fakeApps
+            override suspend fun addHomeApp(componentKey: String): Boolean = false
+            override suspend fun removeHomeApp(componentKey: String) {}
+            override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {}
+            override suspend fun setHomeIconStyle(style: HomeIconStyle) {}
+            override fun launchApp(app: InstalledApp): Boolean = false
+            override fun openAppInfo(packageName: String) {}
+            override fun uninstallApp(packageName: String) {}
+            override fun isDefaultLauncher(): Boolean = true
+            override fun openHomeSettings() {}
+        }
+        val weatherRepo = object : WeatherRepository {
+            override val weatherState: Flow<StoredWeatherState> = MutableStateFlow(
+                StoredWeatherState(
+                    selectedCity = SavedCity("London", "London", "UK", 51.5, -0.1),
+                    manualCity = SavedCity("London", "London", "UK", 51.5, -0.1),
+                    snapshot = WeatherSnapshot(
+                        temperatureC = 18,
+                        weatherCode = 0,
+                        fetchedAtMs = 1_000L,
+                        latitude = 51.5,
+                        longitude = -0.1,
+                    ),
+                ),
+            )
+            override suspend fun searchCities(query: String): Result<List<com.example.data.CitySearchResult>> =
+                Result.success(emptyList())
+            override suspend fun selectCity(city: com.example.data.CitySearchResult) {}
+            override suspend fun setLocationMode(mode: com.example.data.WeatherLocationMode) {}
+            override suspend fun refreshIfNeeded(force: Boolean) {}
+        }
+        val viewModel = LauncherViewModel(
+            repository = appsRepo,
+            weatherRepository = weatherRepo,
+        )
+        val deviceStatus = DeviceStatus(dateText = "SAT, 5 DEC")
+        val statusStreams = DeviceStatusStreams(deviceStatus)
+        var imeVisible by mutableStateOf(false)
+
+        composeRule.setContent {
+            val uiState by viewModel.uiState.collectAsState()
+            VoidHomeTheme {
+                LauncherScreen(
+                    uiState = uiState,
+                    deviceStatus = deviceStatus,
+                    statusStreams = statusStreams,
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = {},
+                    onLaunchTopMatch = {},
+                    onAddToHomeScreen = {},
+                    onRemoveFromHomeScreen = {},
+                    onOpenAppInfo = {},
+                    onUninstallApp = {},
+                    onSelectAppForMenu = {},
+                    onDismissError = {},
+                    isImeVisibleOverride = imeVisible,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("weather_text", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("weather_block")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(WeatherRowVisibleKey, true))
+        composeRule.onNodeWithTag("weather_text", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("18°", substring = true)
+        composeRule.onNodeWithTag("weather_icon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("date_text", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_field").assertIsDisplayed()
+
+        // Focus search & open IME: weather block (temp + icon) hides completely; bottom date/gear/search stay visible
+        composeRule.onNodeWithTag("search_field").performClick()
+        composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
+        imeVisible = true
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("weather_block")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(WeatherRowVisibleKey, false))
+        composeRule.onNodeWithTag("weather_text", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("weather_icon", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("date_text", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_field").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+
+        // Close IME: weather restores immediately
+        imeVisible = false
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("weather_block")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(WeatherRowVisibleKey, true))
+        composeRule.onNodeWithTag("weather_text", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("18°", substring = true)
+        composeRule.onNodeWithTag("weather_icon", useUnmergedTree = true).assertIsDisplayed()
+    }
+}
