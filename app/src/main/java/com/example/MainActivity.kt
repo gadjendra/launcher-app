@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -210,12 +211,23 @@ class MainActivity : ComponentActivity() {
                             val needsRecreate = currentResourceLocale?.language
                                 ?.equals(selected.tag, ignoreCase = true) != true
                             if (needsRecreate && !isFinishing && !isDestroyed) {
+                                pendingLanguageHomeRelaunch.set(true)
                                 recreate()
+                                @Suppress("DEPRECATION")
+                                overridePendingTransition(0, 0)
                             }
                         }
                     },
                 )
             }
+        }
+
+        if (pendingLanguageHomeRelaunch.compareAndSet(true, false)) {
+            val homeIntent = createHomeLauncherIntent()
+            setIntent(homeIntent)
+            startActivity(homeIntent)
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
         }
     }
 
@@ -279,5 +291,22 @@ class MainActivity : ComponentActivity() {
             registerReceiver(packageChangeReceiver, filter)
         }
         isPackageReceiverRegistered = true
+    }
+
+    private fun createHomeLauncherIntent(): Intent =
+        Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_HOME)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
+        }
+
+    private companion object {
+        val pendingLanguageHomeRelaunch = AtomicBoolean(false)
     }
 }

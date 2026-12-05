@@ -1,6 +1,9 @@
 package com.example
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -45,6 +48,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -783,6 +788,122 @@ class MainActivityAlphabetPersistenceRobolectricTest {
                 0.05f,
             )
             assertEquals(61f * density, railAfter.boundsInRoot.width, 1.5f * density)
+        }
+    }
+
+    @Test
+    fun `switching language through settings recreates MainActivity and re-launches CATEGORY_HOME foreground intent`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gesturesRepo = com.example.data.DefaultGesturesHintRepository(context)
+        runBlocking {
+            context.launcherDataStore.edit { it.clear() }
+            gesturesRepo.dismiss()
+        }
+
+        fun findResumedMainActivity(excluding: MainActivity?): MainActivity? =
+            androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
+                .filterIsInstance<MainActivity>()
+                .firstOrNull { it !== excluding }
+
+        fun collectStartedIntents(activity: Activity): List<Intent> {
+            val shadowActivity = org.robolectric.Shadows.shadowOf(activity)
+            val intents = mutableListOf<Intent>()
+            while (true) {
+                val next = shadowActivity.nextStartedActivity ?: break
+                intents += next
+            }
+            return intents
+        }
+
+        val appShadow = org.robolectric.Shadows.shadowOf(context as Application)
+        while (appShadow.nextStartedActivity != null) {
+            // drain prior intents
+        }
+
+        androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Search").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            lateinit var initialActivity: MainActivity
+            scenario.onActivity { initialActivity = it }
+            collectStartedIntents(initialActivity)
+            while (appShadow.nextStartedActivity != null) {
+                // drain
+            }
+
+            // Switch en -> ru via Settings Hub -> Language
+            composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_hub_row_language").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("language_option_ru").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Поиск").fetchSemanticsNodes().isNotEmpty() &&
+                    findResumedMainActivity(excluding = initialActivity) != null
+            }
+
+            val recreatedActivity = findResumedMainActivity(excluding = initialActivity)!!
+            assertNotSame(initialActivity, recreatedActivity)
+            assertTrue(initialActivity.isDestroyed)
+
+            val allEnToRuIntents = collectStartedIntents(initialActivity) +
+                collectStartedIntents(recreatedActivity) +
+                buildList {
+                    while (true) {
+                        add(appShadow.nextStartedActivity ?: break)
+                    }
+                }
+            val homeRelaunchRu = allEnToRuIntents.firstOrNull { intent ->
+                intent.component?.className == MainActivity::class.java.name &&
+                    intent.action == Intent.ACTION_MAIN &&
+                    intent.hasCategory(Intent.CATEGORY_HOME)
+            }
+            assertNotNull("Expected CATEGORY_HOME relaunch intent on en->ru switch", homeRelaunchRu)
+            assertTrue((homeRelaunchRu!!.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+            assertTrue((homeRelaunchRu.flags and Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED) != 0)
+            assertTrue((homeRelaunchRu.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
+            assertTrue((homeRelaunchRu.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+            assertEquals(Intent.ACTION_MAIN, recreatedActivity.intent.action)
+            assertTrue(recreatedActivity.intent.hasCategory(Intent.CATEGORY_HOME))
+
+            // Switch ru -> en via Settings Hub -> Language
+            composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_hub_row_language").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("language_option_en").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Search").fetchSemanticsNodes().isNotEmpty() &&
+                    findResumedMainActivity(excluding = recreatedActivity) != null
+            }
+
+            val restoredActivity = findResumedMainActivity(excluding = recreatedActivity)!!
+            assertNotSame(recreatedActivity, restoredActivity)
+            assertTrue(recreatedActivity.isDestroyed)
+
+            val allRuToEnIntents = collectStartedIntents(recreatedActivity) +
+                collectStartedIntents(restoredActivity) +
+                buildList {
+                    while (true) {
+                        add(appShadow.nextStartedActivity ?: break)
+                    }
+                }
+            val homeRelaunchEn = allRuToEnIntents.firstOrNull { intent ->
+                intent.component?.className == MainActivity::class.java.name &&
+                    intent.action == Intent.ACTION_MAIN &&
+                    intent.hasCategory(Intent.CATEGORY_HOME)
+            }
+            assertNotNull("Expected CATEGORY_HOME relaunch intent on ru->en switch", homeRelaunchEn)
+            assertTrue((homeRelaunchEn!!.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+            assertTrue((homeRelaunchEn.flags and Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED) != 0)
+            assertTrue((homeRelaunchEn.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
+            assertTrue((homeRelaunchEn.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+            assertEquals(Intent.ACTION_MAIN, restoredActivity.intent.action)
+            assertTrue(restoredActivity.intent.hasCategory(Intent.CATEGORY_HOME))
         }
     }
 }
