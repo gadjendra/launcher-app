@@ -953,10 +953,27 @@ internal fun LauncherHomeContent(
 
     var maxNameWidthDp by remember { mutableStateOf(260.dp) }
     val densityForWidth = LocalDensity.current
+    val currentIsSearching by rememberUpdatedState(isSearchActive)
+    val currentOnExitSearch by rememberUpdatedState(onExitSearch)
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .then(
+                if (interactive) {
+                    Modifier.pointerInput(interactive) {
+                        detectTapGestures(
+                            onTap = {
+                                if (currentIsSearching) {
+                                    currentOnExitSearch()
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .padding(systemBarsPadding)
             .then(if (interactive) Modifier.imePadding() else Modifier)
             .onSizeChanged { size ->
@@ -1066,7 +1083,6 @@ internal fun LauncherHomeContent(
         var coreRailLeftInRoot by remember { mutableFloatStateOf(0f) }
         val currentSymbols by rememberUpdatedState(uiState.indexData.railSymbols)
         val currentShowAlphabetRail by rememberUpdatedState(showAlphabetRail)
-        val currentIsSearching by rememberUpdatedState(isSearchActive)
         val currentOnBucketSelected by rememberUpdatedState(onBucketSelected)
 
         // Pre-warm popup label measurements off the critical touch frame so first alphabet press is lag-free
@@ -1194,7 +1210,10 @@ internal fun LauncherHomeContent(
                             .pointerInput(interactive) {
                                 detectTapGestures(
                                     onTap = {
-                                        if (!isPopupVisibleState.value && !currentIsSearching) currentTapHomeEmptySpace()
+                                        when {
+                                            currentIsSearching -> currentOnExitSearch()
+                                            !isPopupVisibleState.value -> currentTapHomeEmptySpace()
+                                        }
                                     },
                                     onLongPress = {
                                         if (!isPopupVisibleState.value && !currentIsSearching) currentLongPressHomeEmptySpace()
@@ -3996,6 +4015,8 @@ private fun MinimalSearchBar(
         fontColor.copy(alpha = 0.65f)
     }
     val showCloseButton = interactive && isSearchActive
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     Row(
         modifier = modifier
             .height(48.dp)
@@ -4003,6 +4024,18 @@ private fun MinimalSearchBar(
             .background(ObsidianSurface)
             .border(1.dp, HairlineBorder, RoundedCornerShape(24.dp))
             .testTag("${tagPrefix}search_bar_container")
+            .then(
+                if (interactive) {
+                    Modifier.pointerInput(searchFocusRequester, keyboardController) {
+                        detectTapGestures {
+                            runCatching { searchFocusRequester.requestFocus() }
+                            keyboardController?.show()
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .padding(start = 14.dp, end = if (showCloseButton) 0.dp else 14.dp)
             .then(if (!interactive) Modifier.testTag("${tagPrefix}search_field") else Modifier),
         verticalAlignment = Alignment.CenterVertically,
@@ -4046,6 +4079,7 @@ private fun MinimalSearchBar(
                     keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(searchFocusRequester)
                         .onFocusChanged { onFocusChanged(it.isFocused) }
                         .testTag("search_field"),
                 )

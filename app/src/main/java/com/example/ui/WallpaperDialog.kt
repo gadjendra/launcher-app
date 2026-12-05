@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -510,9 +509,10 @@ internal fun WallpaperSettingsDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                WallpaperSecondaryButton(
+                WallpaperActionButton(
                     label = stringResource(R.string.wallpaper_remove),
                     enabled = settings.hasWallpaper && !isBusy,
+                    emphasized = false,
                     onClick = onRemoveWallpaper,
                     testTag = "wallpaper_remove_button",
                     modifier = Modifier.fillMaxWidth(),
@@ -659,44 +659,6 @@ private fun WallpaperActionButton(
             color = textColor,
             textAlign = TextAlign.Center,
         )
-    }
-}
-
-@Composable
-private fun WallpaperSecondaryButton(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .testTag(testTag),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(VoidBlack.copy(alpha = if (enabled) 0.45f else 0.20f))
-                .border(
-                    width = 1.dp,
-                    color = if (enabled) HairlineBorder else HairlineBorder.copy(alpha = 0.40f),
-                    shape = RoundedCornerShape(10.dp),
-                )
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) SoftWhite else MutedSilver.copy(alpha = 0.45f),
-                textAlign = TextAlign.Center,
-            )
-        }
     }
 }
 

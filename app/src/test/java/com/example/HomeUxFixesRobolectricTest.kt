@@ -13,6 +13,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -28,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -58,6 +61,7 @@ import com.example.model.HomeIconStyle
 import com.example.model.InstalledApp
 import com.example.ui.LauncherScreen
 import com.example.ui.LauncherViewModel
+import com.example.ui.WallpaperSettingsDialog
 import com.example.ui.theme.VoidHomeTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -537,5 +541,215 @@ class HomeSearchModeRobolectricTest {
         composeRule.onNodeWithTag("search_field").assertIsFocused()
         composeRule.onNodeWithTag("clear_search_button").assertIsDisplayed()
         composeRule.onNodeWithTag("clock_text").assertDoesNotExist()
+    }
+
+    @Test
+    fun `tap outside search pill and results closes search with or without wallpaper while pill and result keep working`() {
+        val fakeApps = listOf(
+            InstalledApp("Alpha", "com.test.alpha", "Main"),
+            InstalledApp("Beta", "com.test.beta", "Main"),
+        )
+        val appsRepo = object : AppsRepository {
+            override val homeAppKeys: Flow<List<String>> = MutableStateFlow(fakeApps.map { it.componentKey })
+            override val homeIconStyle: Flow<HomeIconStyle> = MutableStateFlow(HomeIconStyle.SYSTEM)
+            override suspend fun loadInstalledApps(): List<InstalledApp> = fakeApps
+            override suspend fun addHomeApp(componentKey: String): Boolean = false
+            override suspend fun removeHomeApp(componentKey: String) {}
+            override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {}
+            override suspend fun setHomeIconStyle(style: HomeIconStyle) {}
+            override fun launchApp(app: InstalledApp): Boolean = false
+            override fun openAppInfo(packageName: String) {}
+            override fun uninstallApp(packageName: String) {}
+            override fun isDefaultLauncher(): Boolean = true
+            override fun openHomeSettings() {}
+        }
+        val weatherRepo = object : WeatherRepository {
+            override val weatherState: Flow<StoredWeatherState> = MutableStateFlow(
+                StoredWeatherState(
+                    selectedCity = SavedCity("London", "London", "UK", 51.5, -0.1),
+                    manualCity = SavedCity("London", "London", "UK", 51.5, -0.1),
+                    snapshot = WeatherSnapshot(
+                        temperatureC = 18,
+                        weatherCode = 0,
+                        fetchedAtMs = 1_000L,
+                        latitude = 51.5,
+                        longitude = -0.1,
+                    ),
+                ),
+            )
+            override suspend fun searchCities(query: String): Result<List<com.example.data.CitySearchResult>> =
+                Result.success(emptyList())
+            override suspend fun selectCity(city: com.example.data.CitySearchResult) {}
+            override suspend fun setLocationMode(mode: com.example.data.WeatherLocationMode) {}
+            override suspend fun refreshIfNeeded(force: Boolean) {}
+        }
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.RGB_565).asImageBitmap()
+        val wallpaperSettingsFlow = MutableStateFlow(WallpaperSettings(hasWallpaper = true))
+        val wallpaperBitmapFlow = MutableStateFlow<ImageBitmap?>(bmp)
+        val wallpaperRepo = object : WallpaperRepository {
+            override val settings: Flow<WallpaperSettings> = wallpaperSettingsFlow
+            override val wallpaperBitmap: StateFlow<ImageBitmap?> = wallpaperBitmapFlow
+            override suspend fun setWallpaperFromUri(uri: android.net.Uri) =
+                com.example.data.WallpaperLoadResult.Success
+            override suspend fun removeWallpaper() {}
+            override suspend fun saveAdjustments(brightness: Float, saturation: Float, contrast: Float) {}
+            override suspend fun resetAdjustments() {}
+        }
+        val viewModel = LauncherViewModel(
+            repository = appsRepo,
+            weatherRepository = weatherRepo,
+            wallpaperRepository = wallpaperRepo,
+        )
+        val deviceStatus = DeviceStatus(
+            timeText = "12:34",
+            dateText = "SAT, 5 DEC",
+            operatorName = "TestNet",
+            networkType = "4G",
+            cellularBars = 3,
+            cellularPercent = 75,
+            isCellularRegistered = true,
+            isWifiConnected = true,
+            wifiPercent = 80,
+            batteryPercent = 90,
+        )
+        val launchedApps = mutableListOf<InstalledApp>()
+
+        composeRule.setContent {
+            val uiState by viewModel.uiState.collectAsState()
+            VoidHomeTheme {
+                LauncherScreen(
+                    uiState = uiState,
+                    deviceStatus = deviceStatus,
+                    statusStreams = DeviceStatusStreams(deviceStatus),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = { launchedApps.add(it) },
+                    onLaunchTopMatch = {},
+                    onAddToHomeScreen = {},
+                    onRemoveFromHomeScreen = {},
+                    onOpenAppInfo = {},
+                    onUninstallApp = {},
+                    onSelectAppForMenu = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("home_app_list").fetchSemanticsNodes().isNotEmpty()
+        }
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+
+        // 1. Focus search & type query; tapping the search pill's left icon area keeps search active and focused
+        composeRule.onNodeWithTag("search_field").performClick()
+        composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+
+        val pillBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("search_bar_container").performTouchInput {
+            click(Offset(x = 12f, y = pillBounds.height / 2f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_field").assertIsFocused()
+        composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_search_button").assertIsDisplayed()
+
+        // 2. Tapping a search result opens the app cleanly
+        composeRule.onNodeWithTag("search_item_com.test.alpha").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("com.test.alpha"), launchedApps.map { it.packageName })
+
+        // 3. Re-enter search and tap empty space above centered results -> full exit & home restored
+        viewModel.clearSearch()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_field").performClick()
+        composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
+        composeRule.waitForIdle()
+        val resultBounds = composeRule.onNodeWithTag("search_item_com.test.alpha").fetchSemanticsNode().boundsInRoot
+        assertTrue(resultBounds.top > 40f)
+
+        composeRule.onRoot().performTouchInput {
+            click(Offset(x = rootBounds.center.x, y = 20f))
+        }
+        composeRule.waitForIdle()
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        composeRule.onNodeWithTag("search_field").assertIsNotFocused()
+        composeRule.onNodeWithTag("search_results_list").assertDoesNotExist()
+        composeRule.onNodeWithTag("clear_search_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("alphabet_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("weather_block").assertIsDisplayed()
+
+        // 4. Tap outer margin outside the search pill when query is empty -> exits search too
+        composeRule.onNodeWithTag("search_field").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clear_search_button").assertIsDisplayed()
+        composeRule.onRoot().performTouchInput {
+            click(Offset(x = 4f, y = pillBounds.center.y))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("clear_search_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("search_field").assertIsNotFocused()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+
+        // 5. Without wallpaper (flat black background): tapping background still exits search
+        wallpaperSettingsFlow.value = WallpaperSettings(hasWallpaper = false)
+        wallpaperBitmapFlow.value = null
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("launcher_wallpaper_image").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("search_field").performClick()
+        composeRule.onNodeWithTag("search_field").performTextInput("Beta")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+
+        composeRule.onRoot().performTouchInput {
+            click(Offset(x = rootBounds.center.x, y = 20f))
+        }
+        composeRule.waitForIdle()
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        composeRule.onNodeWithTag("clear_search_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("search_field").assertIsNotFocused()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `wallpaper Remove Wallpaper button matches Choose Photo and Adjust Wallpaper size and still removes wallpaper`() {
+        val bmp = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        var removeClicks = 0
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                WallpaperSettingsDialog(
+                    bitmap = bmp,
+                    settings = WallpaperSettings(hasWallpaper = true),
+                    onPickImageUri = {},
+                    onRemoveWallpaper = { removeClicks += 1 },
+                    onAdjustmentsChange = { _, _, _, _ -> },
+                    onResetAdjustments = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val pickBounds = composeRule.onNodeWithTag("wallpaper_pick_button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val adjustBounds = composeRule.onNodeWithTag("wallpaper_adjust_button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val removeNode = composeRule.onNodeWithTag("wallpaper_remove_button").assertIsDisplayed()
+        val removeBounds = removeNode.fetchSemanticsNode().boundsInRoot
+
+        assertEquals(pickBounds.width, removeBounds.width, 1f)
+        assertEquals(adjustBounds.width, removeBounds.width, 1f)
+        assertEquals(pickBounds.height, removeBounds.height, 1f)
+        assertEquals(adjustBounds.height, removeBounds.height, 1f)
+        assertTrue("Expected Remove Wallpaper below Adjust Wallpaper", removeBounds.top >= adjustBounds.bottom - 1f)
+
+        removeNode.performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, removeClicks)
     }
 }
