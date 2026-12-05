@@ -2,6 +2,7 @@
     <string name="app_name">Void Home</string>
     <string name="search_placeholder">Поиск</string>
     <string name="clear_search">Очистить поиск</string>
+    <string name="close_search">Закрыть поиск</string>
     <string name="empty_home_hint">Удерживайте приложение в списке по буквам справа, чтобы добавить на главный экран</string>
     <string name="no_apps_found">Ничего не найдено: «%1$s»</string>
     <string name="loading_apps">Загрузка…</string>
@@ -85,7 +86,6 @@
     <string name="wallpaper_crop_nudge_down">Сдвинуть вниз на 1 пиксель</string>
     <string name="wallpaper_crop_zoom_out">Уменьшить масштаб на 0.5%</string>
     <string name="wallpaper_crop_zoom_in">Увеличить масштаб на 0.5%</string>
-    <string name="wallpaper_hide_panel">Скрыть панель</string>
     <string name="wallpaper_brightness">Яркость</string>
     <string name="wallpaper_saturation">Насыщенность</string>
     <string name="wallpaper_contrast">Контраст</string>

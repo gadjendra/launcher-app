@@ -16,7 +16,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -382,29 +381,8 @@ internal fun WallpaperSettingsDialog(
         }
     }
 
-    var isPanelHidden by remember { mutableStateOf(false) }
-    val noIndicationInteraction = remember { MutableInteractionSource() }
-
     BackHandler {
-        if (isPanelHidden) {
-            isPanelHidden = false
-        } else {
-            onDismiss()
-        }
-    }
-
-    if (isPanelHidden) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = noIndicationInteraction,
-                    indication = null,
-                    onClick = { isPanelHidden = false },
-                )
-                .testTag("wallpaper_reveal_touch_layer"),
-        )
-        return
+        onDismiss()
     }
 
     BoxWithConstraints(
@@ -450,30 +428,6 @@ internal fun WallpaperSettingsDialog(
                         .weight(1f)
                         .testTag("wallpaper_dialog_title"),
                 )
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { isPanelHidden = true }
-                        .padding(horizontal = 6.dp)
-                        .testTag("wallpaper_hide_panel_button"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ObsidianSurfaceVariant)
-                            .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.wallpaper_hide_panel),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SoftWhite,
-                            maxLines = 1,
-                        )
-                    }
-                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier

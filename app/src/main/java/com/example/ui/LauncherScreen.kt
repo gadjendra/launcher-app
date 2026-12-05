@@ -94,6 +94,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +106,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -281,6 +285,15 @@ fun LauncherScreen(
     val isSystemImeVisible = WindowInsets.ime.getBottom(densityForIme) > 0
     val isImeVisible = isImeVisibleOverride ?: isSystemImeVisible
     var isSearchFieldFocused by remember { mutableStateOf(false) }
+    val inertFocusRequester = remember { FocusRequester() }
+    val clearSearchFocus = remember(focusManager, inertFocusRequester) {
+        {
+            isSearchFieldFocused = false
+            runCatching { inertFocusRequester.requestFocus() }
+                .onFailure { focusManager.clearFocus(force = true) }
+            Unit
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val errorTemplate = stringResource(R.string.app_launch_error)
@@ -325,6 +338,8 @@ fun LauncherScreen(
             isLanguageDialogOpen = false
             isAboutDialogOpen = false
             isManualGesturesHintOpen = false
+            clearSearchFocus()
+            keyboardController?.hide()
             onCancelWallpaperCrop()
             if (isWallpaperDialogOpen) {
                 isWallpaperDialogOpen = false
@@ -378,7 +393,7 @@ fun LauncherScreen(
                 // Back #2 while search field is focused (or query non-empty) with IME hidden:
                 // clear query, clear focus, and return to the normal home screen.
                 onClearSearch()
-                focusManager.clearFocus()
+                clearSearchFocus()
             }
             else -> {
                 // Plain home screen: consume and ignore Back so Void Home stays resumed.
@@ -401,55 +416,55 @@ fun LauncherScreen(
     val onDismissPopup = remember(selectedBucketState) {
         { selectedBucketState.value = null }
     }
-    val onAppClick = remember(onLaunchApp, focusManager, selectedBucketState) {
+    val onAppClick = remember(onLaunchApp, clearSearchFocus, selectedBucketState) {
         { app: InstalledApp ->
             selectedBucketState.value = null
-            focusManager.clearFocus()
+            clearSearchFocus()
             onLaunchApp(app)
         }
     }
-    val onAppLongClick = remember(onSelectAppForMenu, focusManager) {
+    val onAppLongClick = remember(onSelectAppForMenu, clearSearchFocus) {
         { app: InstalledApp ->
-            focusManager.clearFocus()
+            clearSearchFocus()
             onSelectAppForMenu(app)
         }
     }
-    val onClockLongPress = remember(focusManager) {
+    val onClockLongPress = remember(clearSearchFocus) {
         {
-            focusManager.clearFocus()
+            clearSearchFocus()
             isClockDialogOpen = true
         }
     }
-    val onOpenSettingsHub = remember(focusManager) {
+    val onOpenSettingsHub = remember(clearSearchFocus) {
         {
-            focusManager.clearFocus()
+            clearSearchFocus()
             isSettingsHubOpen = true
         }
     }
-    val onBatteryLongPress = remember(focusManager) {
+    val onBatteryLongPress = remember(clearSearchFocus) {
         {
-            focusManager.clearFocus()
+            clearSearchFocus()
             isBatteryQuickDialogOpen = true
         }
     }
-    val onSignalLongPress = remember(focusManager) {
+    val onSignalLongPress = remember(clearSearchFocus) {
         {
-            focusManager.clearFocus()
+            clearSearchFocus()
             isSignalQuickDialogOpen = true
         }
     }
-    val onEmptySpaceTap = remember(focusManager) {
-        { focusManager.clearFocus() }
+    val onEmptySpaceTap = remember(clearSearchFocus) {
+        { clearSearchFocus() }
     }
-    val onEmptySpaceLongPress = remember(focusManager) {
+    val onEmptySpaceLongPress = remember(clearSearchFocus) {
         {
-            focusManager.clearFocus()
+            clearSearchFocus()
             isWallpaperDialogOpen = true
         }
     }
-    val onWeatherLongPress = remember(focusManager, onOpenCityPicker) {
+    val onWeatherLongPress = remember(clearSearchFocus, onOpenCityPicker) {
         {
-            focusManager.clearFocus()
+            clearSearchFocus()
             onOpenCityPicker()
         }
     }
@@ -461,9 +476,17 @@ fun LauncherScreen(
             onSearchQueryChange(newQuery)
         }
     }
-    val onHomeSearchAction = remember(focusManager, onLaunchTopMatch) {
+    val onExitSearch = remember(onClearSearch, clearSearchFocus, keyboardController) {
         {
-            focusManager.clearFocus()
+            onClearSearch()
+            clearSearchFocus()
+            keyboardController?.hide()
+            Unit
+        }
+    }
+    val onHomeSearchAction = remember(clearSearchFocus, onLaunchTopMatch) {
+        {
+            clearSearchFocus()
             onLaunchTopMatch()
         }
     }
@@ -496,6 +519,12 @@ fun LauncherScreen(
                     }
                 },
         ) {
+            Spacer(
+                modifier = Modifier
+                    .size(0.dp)
+                    .focusRequester(inertFocusRequester)
+                    .focusTarget(),
+            )
             WallpaperBackgroundLayer(
                 bitmap = uiState.wallpaperBitmap,
                 settings = uiState.wallpaperSettings,
@@ -540,8 +569,10 @@ fun LauncherScreen(
                     onLongClickWeather = onWeatherLongPress,
                     onSearchQueryChange = onHomeSearchQueryChange,
                     onClearSearch = onClearSearch,
+                    onExitSearch = onExitSearch,
                     onSearchAction = onHomeSearchAction,
                     isImeVisible = isImeVisible,
+                    isSearchFocused = isSearchFieldFocused,
                     onSearchFocusChanged = { focused -> isSearchFieldFocused = focused },
                 )
             } // closes Scaffold
@@ -890,17 +921,21 @@ internal fun LauncherHomeContent(
     onLongClickWeather: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
     onClearSearch: () -> Unit = {},
+    onExitSearch: () -> Unit = onClearSearch,
     onSearchAction: () -> Unit = {},
     isImeVisible: Boolean = false,
+    isSearchFocused: Boolean = false,
     onSearchFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tagPrefix = if (isTemplatePreview) "crop_template_" else ""
     val interactive = !isTemplatePreview
-    val isWeatherVisible = isTemplatePreview || !isImeVisible
-    val isSearching = !isTemplatePreview && uiState.searchQuery.isNotBlank()
+    val hasSearchQuery = !isTemplatePreview && uiState.searchQuery.isNotBlank()
+    val isSearchActive = !isTemplatePreview && (isSearchFocused || uiState.searchQuery.isNotEmpty())
+    val isWeatherVisible = isTemplatePreview || (!isImeVisible && !isSearchActive)
+    val isSearching = hasSearchQuery
     val isLoading = !isTemplatePreview && uiState.isLoading
-    val showAlphabetRail = !isLoading && !isSearching && uiState.indexData.railSymbols.isNotEmpty()
+    val showAlphabetRail = !isLoading && !isSearchActive && uiState.indexData.railSymbols.isNotEmpty()
     val fontOption = uiState.fontSettings.fontOption
     val fontFamily = fontOption.fontFamily
     val fontColor = uiState.fontSettings.fontColor
@@ -931,73 +966,75 @@ internal fun LauncherHomeContent(
                 }
             },
     ) {
-        // Fixed top cluster height (12 + 134 + 8 = 154.dp below status bar) so elements never shift across fonts
-        val indicatorColors = uiState.indicatorColorSettings.activeColors
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp)
-                .height(134.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
-        ) {
-            TopLeftStatusCluster(
-                streams = activeStreams,
-                clockSettings = uiState.clockSettings,
-                wifiStyle = uiState.indicatorColorSettings.wifiStyle,
-                mobileSignalStyle = uiState.indicatorColorSettings.mobileSignalStyle,
-                wifiPreviewPercentState = wifiPreviewPercentState,
-                mobilePreviewPercentState = mobilePreviewPercentState,
-                paletteColors = indicatorColors,
-                fontOption = fontOption,
-                fontColor = fontColor,
-                secondaryFontColor = secondaryFontColor,
-                textRenderSpec = textRenderSpec,
-                textMeasurer = textMeasurer,
-                interactive = interactive,
-                tagPrefix = tagPrefix,
-                onLongClickClock = onLongClickClock,
-                onLongClickSignal = onLongClickSignal,
+        if (!isSearchActive) {
+            // Fixed top cluster height (12 + 134 + 8 = 154.dp below status bar) so elements never shift across fonts
+            val indicatorColors = uiState.indicatorColorSettings.activeColors
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            BatteryRingSlot(
-                batteryFlow = activeStreams.battery,
-                screenOnFlow = activeStreams.isScreenOn,
-                isScrubbingFlow = activeStreams.isScrubbing,
-                batteryStyle = uiState.indicatorColorSettings.batteryStyle,
-                previewPercentState = batteryPreviewPercentState,
-                paletteColors = indicatorColors,
-                fontFamily = fontFamily,
-                isMonospace = fontOption.isMonospace,
-                fontColor = fontColor,
-                textRenderSpec = textRenderSpec,
-                disableAnimations = isTemplatePreview,
-                tagPrefix = tagPrefix,
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .then(
-                        if (interactive) {
-                            Modifier.pointerInput(onLongClickBatteryRing) {
-                                detectTapGestures(
-                                    onLongPress = { onLongClickBatteryRing() },
-                                )
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .testTag("${tagPrefix}battery_ring"),
-            )
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp)
+                    .height(134.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                TopLeftStatusCluster(
+                    streams = activeStreams,
+                    clockSettings = uiState.clockSettings,
+                    wifiStyle = uiState.indicatorColorSettings.wifiStyle,
+                    mobileSignalStyle = uiState.indicatorColorSettings.mobileSignalStyle,
+                    wifiPreviewPercentState = wifiPreviewPercentState,
+                    mobilePreviewPercentState = mobilePreviewPercentState,
+                    paletteColors = indicatorColors,
+                    fontOption = fontOption,
+                    fontColor = fontColor,
+                    secondaryFontColor = secondaryFontColor,
+                    textRenderSpec = textRenderSpec,
+                    textMeasurer = textMeasurer,
+                    interactive = interactive,
+                    tagPrefix = tagPrefix,
+                    onLongClickClock = onLongClickClock,
+                    onLongClickSignal = onLongClickSignal,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                BatteryRingSlot(
+                    batteryFlow = activeStreams.battery,
+                    screenOnFlow = activeStreams.isScreenOn,
+                    isScrubbingFlow = activeStreams.isScrubbing,
+                    batteryStyle = uiState.indicatorColorSettings.batteryStyle,
+                    previewPercentState = batteryPreviewPercentState,
+                    paletteColors = indicatorColors,
+                    fontFamily = fontFamily,
+                    isMonospace = fontOption.isMonospace,
+                    fontColor = fontColor,
+                    textRenderSpec = textRenderSpec,
+                    disableAnimations = isTemplatePreview,
+                    tagPrefix = tagPrefix,
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .then(
+                            if (interactive) {
+                                Modifier.pointerInput(onLongClickBatteryRing) {
+                                    detectTapGestures(
+                                        onLongPress = { onLongClickBatteryRing() },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .testTag("${tagPrefix}battery_ring"),
+                )
+            }
         }
 
         // Middle & Bottom-Right app zone: isolate selectedBucketState reads inside sub-composables
-        val isPopupVisibleState = remember(selectedBucketState, interactive, isSearching) {
-            derivedStateOf { interactive && selectedBucketState.value != null && !isSearching }
+        val isPopupVisibleState = remember(selectedBucketState, interactive, isSearchActive) {
+            derivedStateOf { interactive && selectedBucketState.value != null && !isSearchActive }
         }
-        val popupProgressState = if (interactive && !isSearching) {
+        val popupProgressState = if (interactive && !isSearchActive) {
             animateFloatAsState(
                 targetValue = if (isPopupVisibleState.value) 1f else 0f,
                 animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
@@ -1029,7 +1066,7 @@ internal fun LauncherHomeContent(
         var coreRailLeftInRoot by remember { mutableFloatStateOf(0f) }
         val currentSymbols by rememberUpdatedState(uiState.indexData.railSymbols)
         val currentShowAlphabetRail by rememberUpdatedState(showAlphabetRail)
-        val currentIsSearching by rememberUpdatedState(isSearching)
+        val currentIsSearching by rememberUpdatedState(isSearchActive)
         val currentOnBucketSelected by rememberUpdatedState(onBucketSelected)
 
         // Pre-warm popup label measurements off the critical touch frame so first alphabet press is lag-free
@@ -1172,7 +1209,7 @@ internal fun LauncherHomeContent(
             val isHomeFullyHidden by remember(popupProgressState) {
                 derivedStateOf { popupProgressState.value >= 0.999f }
             }
-            val showHomeLayer = !interactive || isSearching || !isPopupVisibleState.value || !isHomeFullyHidden
+            val showHomeLayer = !interactive || isSearchActive || !isPopupVisibleState.value || !isHomeFullyHidden
 
             if (showHomeLayer) {
                 val listEndPadding = if (showAlphabetRail) 70.dp else 24.dp
@@ -1181,7 +1218,7 @@ internal fun LauncherHomeContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            if (interactive && !isSearching) {
+                            if (interactive && !isSearchActive) {
                                 val p = popupProgressState.value
                                 alpha = (1f - p * 1.25f).coerceIn(0f, 1f)
                                 translationY = 10.dp.toPx() * p
@@ -1207,60 +1244,64 @@ internal fun LauncherHomeContent(
                             }
                         }
 
-                        isSearching -> {
-                            if (uiState.filteredApps.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(end = listEndPadding),
-                                    contentAlignment = Alignment.CenterEnd,
-                                ) {
-                                    LauncherStyledText(
-                                        text = stringResource(
-                                            R.string.no_apps_found,
-                                            uiState.searchQuery.trim(),
-                                        ),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = mutedFontColor,
-                                        textRenderSpec = textRenderSpec,
-                                        textAlign = TextAlign.End,
-                                        contentAlignment = Alignment.CenterEnd,
-                                    )
-                                }
-                            } else {
-                                val maxSearchTextWidthDp = (maxNameWidthDp - 38.dp).coerceAtLeast(120.dp)
-                                val maxSearchTextWidthPx = with(densityForWidth) {
-                                    maxSearchTextWidthDp.roundToPx().coerceAtLeast(1)
-                                }
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clipToBounds()
-                                        .testTag("search_results_list"),
-                                    contentPadding = PaddingValues(
-                                        top = 8.dp,
-                                        bottom = 8.dp,
-                                        start = listEndPadding,
-                                        end = listEndPadding,
-                                    ),
-                                ) {
-                                    items(
-                                        items = uiState.filteredApps,
-                                        key = { it.componentKey },
-                                        contentType = { "app_row" },
-                                    ) { app ->
-                                        AppListRow(
-                                            app = app,
-                                            maxNameWidth = maxSearchTextWidthDp,
-                                            maxTextWidthPx = maxSearchTextWidthPx,
-                                            textMeasurer = textMeasurer,
-                                            fontColor = fontColor,
+                        isSearchActive -> {
+                            if (hasSearchQuery) {
+                                if (uiState.filteredApps.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        LauncherStyledText(
+                                            text = stringResource(
+                                                R.string.no_apps_found,
+                                                uiState.searchQuery.trim(),
+                                            ),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = mutedFontColor,
                                             textRenderSpec = textRenderSpec,
-                                            onLaunch = onAppClick,
-                                            onLongClick = onAppLongClick,
-                                            testTagPrefix = "search_item_",
+                                            textAlign = TextAlign.Center,
+                                            contentAlignment = Alignment.Center,
                                         )
+                                    }
+                                } else {
+                                    val maxSearchTextWidthDp = (maxNameWidthDp - 38.dp).coerceAtLeast(120.dp)
+                                    val maxSearchTextWidthPx = with(densityForWidth) {
+                                        maxSearchTextWidthDp.roundToPx().coerceAtLeast(1)
+                                    }
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clipToBounds()
+                                            .testTag("search_results_list"),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        contentPadding = PaddingValues(
+                                            top = 20.dp,
+                                            bottom = 16.dp,
+                                            start = 24.dp,
+                                            end = 24.dp,
+                                        ),
+                                    ) {
+                                        items(
+                                            items = uiState.filteredApps,
+                                            key = { it.componentKey },
+                                            contentType = { "app_row" },
+                                        ) { app ->
+                                            AppListRow(
+                                                app = app,
+                                                maxNameWidth = maxSearchTextWidthDp,
+                                                maxTextWidthPx = maxSearchTextWidthPx,
+                                                textMeasurer = textMeasurer,
+                                                fontColor = fontColor,
+                                                textRenderSpec = textRenderSpec,
+                                                onLaunch = onAppClick,
+                                                onLongClick = onAppLongClick,
+                                                testTagPrefix = "search_item_",
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1352,7 +1393,7 @@ internal fun LauncherHomeContent(
                 }
             }
 
-            if (interactive && !isSearching) {
+            if (interactive && !isSearchActive) {
                 val popupMaxTextWidthPx = remember(homeZoneWidthPx, popupHorizontalPaddingPx) {
                     if (homeZoneWidthPx > 0) {
                         ((homeZoneWidthPx * 0.75f).toInt() - popupHorizontalPaddingPx).coerceAtLeast(1)
@@ -1425,64 +1466,75 @@ internal fun LauncherHomeContent(
                     .height(48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BottomLeftDateAndWeather(
-                    dateTextFlow = activeStreams.dateText,
-                    weatherState = uiState.weatherState,
-                    textColor = secondaryFontColor,
-                    textRenderSpec = textRenderSpec,
-                    textMeasurer = textMeasurer,
-                    interactive = interactive,
-                    showWeather = isWeatherVisible,
-                    tagPrefix = tagPrefix,
-                    onLongClickWeather = onLongClickWeather,
-                    modifier = Modifier.widthIn(max = maxWeatherWidth),
-                )
-
-                Spacer(modifier = Modifier.width(4.dp))
-
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .then(
-                            if (interactive) {
-                                Modifier.combinedClickable(
-                                    onClick = {},
-                                    onLongClick = onOpenSettingsHub,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .testTag("${tagPrefix}settings_button"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = stringResource(R.string.settings_button_description),
-                        tint = fontColor.copy(alpha = 0.5f),
-                        modifier = Modifier.size(24.dp),
+                if (!isSearchActive) {
+                    BottomLeftDateAndWeather(
+                        dateTextFlow = activeStreams.dateText,
+                        weatherState = uiState.weatherState,
+                        textColor = secondaryFontColor,
+                        textRenderSpec = textRenderSpec,
+                        textMeasurer = textMeasurer,
+                        interactive = interactive,
+                        showWeather = isWeatherVisible,
+                        tagPrefix = tagPrefix,
+                        onLongClickWeather = onLongClickWeather,
+                        modifier = Modifier.widthIn(max = maxWeatherWidth),
                     )
+
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .then(
+                                if (interactive) {
+                                    Modifier.combinedClickable(
+                                        onClick = {},
+                                        onLongClick = onOpenSettingsHub,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .testTag("${tagPrefix}settings_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = stringResource(R.string.settings_button_description),
+                            tint = fontColor.copy(alpha = 0.5f),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
-
-                MinimalSearchBar(
-                    query = if (interactive) uiState.searchQuery else "",
-                    fontColor = fontColor,
-                    textRenderSpec = textRenderSpec,
-                    textMeasurer = textMeasurer,
-                    interactive = interactive,
-                    tagPrefix = tagPrefix,
-                    onQueryChange = onSearchQueryChange,
-                    onClear = onClearSearch,
-                    onSearchAction = onSearchAction,
-                    onFocusChanged = onSearchFocusChanged,
-                    modifier = Modifier
-                        .weight(1f)
-                        .widthIn(min = minSearchWidth)
-                        .height(48.dp),
-                )
+                key("launcher_search_bar") {
+                    MinimalSearchBar(
+                        query = if (interactive) uiState.searchQuery else "",
+                        isSearchActive = isSearchActive,
+                        fontColor = fontColor,
+                        textRenderSpec = textRenderSpec,
+                        textMeasurer = textMeasurer,
+                        interactive = interactive,
+                        tagPrefix = tagPrefix,
+                        onQueryChange = onSearchQueryChange,
+                        onCloseSearch = onExitSearch,
+                        onSearchAction = onSearchAction,
+                        onFocusChanged = onSearchFocusChanged,
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (isSearchActive) {
+                                    Modifier.fillMaxWidth()
+                                } else {
+                                    Modifier.widthIn(min = minSearchWidth)
+                                },
+                            )
+                            .height(48.dp),
+                    )
+                }
             }
         }
     }
@@ -3926,12 +3978,13 @@ private fun WeatherModeSwitcher(
 @Composable
 private fun MinimalSearchBar(
     query: String,
+    isSearchActive: Boolean,
     fontColor: Color,
     textMeasurer: TextMeasurer,
     interactive: Boolean,
     tagPrefix: String,
     onQueryChange: (String) -> Unit,
-    onClear: () -> Unit,
+    onCloseSearch: () -> Unit,
     onSearchAction: () -> Unit,
     onFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -3942,6 +3995,7 @@ private fun MinimalSearchBar(
     } else {
         fontColor.copy(alpha = 0.65f)
     }
+    val showCloseButton = interactive && isSearchActive
     Row(
         modifier = modifier
             .height(48.dp)
@@ -3949,7 +4003,7 @@ private fun MinimalSearchBar(
             .background(ObsidianSurface)
             .border(1.dp, HairlineBorder, RoundedCornerShape(24.dp))
             .testTag("${tagPrefix}search_bar_container")
-            .padding(start = 14.dp, end = 4.dp)
+            .padding(start = 14.dp, end = if (showCloseButton) 0.dp else 14.dp)
             .then(if (!interactive) Modifier.testTag("${tagPrefix}search_field") else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3997,22 +4051,21 @@ private fun MinimalSearchBar(
                 )
             }
         }
-        if (interactive && query.isNotEmpty()) {
+        if (showCloseButton) {
             IconButton(
-                onClick = onClear,
+                onClick = onCloseSearch,
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
+                    .size(48.dp)
+                    .clip(CircleShape)
                     .testTag("clear_search_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.clear_search),
-                    tint = SoftWhite,
-                    modifier = Modifier.size(18.dp),
+                    contentDescription = stringResource(R.string.close_search),
+                    tint = PureWhite,
+                    modifier = Modifier.size(24.dp),
                 )
             }
-        } else {
-            Spacer(modifier = Modifier.width(10.dp))
         }
     }
 }

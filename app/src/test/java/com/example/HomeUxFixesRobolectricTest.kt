@@ -13,17 +13,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,6 +47,8 @@ import com.example.data.MobileDataIndicatorState
 import com.example.data.SavedCity
 import com.example.data.StoredWeatherState
 import com.example.data.SystemStatusMonitor
+import com.example.data.WallpaperRepository
+import com.example.data.WallpaperSettings
 import com.example.data.WeatherRepository
 import com.example.data.WeatherSnapshot
 import com.example.data.createLocalizedContext
@@ -51,10 +58,10 @@ import com.example.model.HomeIconStyle
 import com.example.model.InstalledApp
 import com.example.ui.LauncherScreen
 import com.example.ui.LauncherViewModel
-import com.example.ui.WeatherRowVisibleKey
 import com.example.ui.theme.VoidHomeTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -163,6 +170,11 @@ class HomeUxFixesRobolectricTest {
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
             assertFalse(activity.isFinishing)
             composeRule.onNodeWithTag("search_results_list").assertDoesNotExist()
+            composeRule.onNodeWithTag("clear_search_button").assertDoesNotExist()
+            composeRule.onNodeWithTag("search_field").assertIsNotFocused()
+            composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("clock_text").assertIsDisplayed()
+            composeRule.onNodeWithTag("alphabet_rail").assertIsDisplayed()
             composeRule.onNodeWithText("Search").assertIsDisplayed()
 
             // Back #3: plain home screen consumes Back and keeps MainActivity resumed & not finishing
@@ -330,13 +342,13 @@ class HomeUxFixesRobolectricTest {
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "en-w360dp-h640dp-xhdpi")
-class HomeWeatherImeVisibilityRobolectricTest {
+class HomeSearchModeRobolectricTest {
 
     @get:Rule
     val composeRule = createComposeRule()
 
     @Test
-    fun `weather block hides when search IME is visible and restores immediately when closed`() {
+    fun `active search hides all home content, keeps wallpaper, centers results, expands pill with close button, and restores home on close tap`() {
         val fakeApps = listOf(
             InstalledApp("Alpha", "com.test.alpha", "Main"),
             InstalledApp("Beta", "com.test.beta", "Main"),
@@ -375,11 +387,33 @@ class HomeWeatherImeVisibilityRobolectricTest {
             override suspend fun setLocationMode(mode: com.example.data.WeatherLocationMode) {}
             override suspend fun refreshIfNeeded(force: Boolean) {}
         }
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.RGB_565).asImageBitmap()
+        val wallpaperRepo = object : WallpaperRepository {
+            override val settings: Flow<WallpaperSettings> = MutableStateFlow(WallpaperSettings(hasWallpaper = true))
+            override val wallpaperBitmap: StateFlow<ImageBitmap?> = MutableStateFlow(bmp)
+            override suspend fun setWallpaperFromUri(uri: android.net.Uri) =
+                com.example.data.WallpaperLoadResult.Success
+            override suspend fun removeWallpaper() {}
+            override suspend fun saveAdjustments(brightness: Float, saturation: Float, contrast: Float) {}
+            override suspend fun resetAdjustments() {}
+        }
         val viewModel = LauncherViewModel(
             repository = appsRepo,
             weatherRepository = weatherRepo,
+            wallpaperRepository = wallpaperRepo,
         )
-        val deviceStatus = DeviceStatus(dateText = "SAT, 5 DEC")
+        val deviceStatus = DeviceStatus(
+            timeText = "12:34",
+            dateText = "SAT, 5 DEC",
+            operatorName = "TestNet",
+            networkType = "4G",
+            cellularBars = 3,
+            cellularPercent = 75,
+            isCellularRegistered = true,
+            isWifiConnected = true,
+            wifiPercent = 80,
+            batteryPercent = 90,
+        )
         val statusStreams = DeviceStatusStreams(deviceStatus)
         var imeVisible by mutableStateOf(false)
 
@@ -408,46 +442,100 @@ class HomeWeatherImeVisibilityRobolectricTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithTag("weather_text", useUnmergedTree = true)
                 .fetchSemanticsNodes()
-                .isNotEmpty()
+                .isNotEmpty() &&
+                composeRule.onAllNodesWithTag("home_app_list")
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
         }
 
-        composeRule.onNodeWithTag("weather_block")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(WeatherRowVisibleKey, true))
-        composeRule.onNodeWithTag("weather_text", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextContains("18°", substring = true)
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val initialSearchBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
+        val initialSettingsBounds = composeRule.onNodeWithTag("settings_button").fetchSemanticsNode().boundsInRoot
+        assertTrue(initialSearchBounds.left > initialSettingsBounds.right)
+
+        composeRule.onNodeWithTag("launcher_wallpaper_image").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_ring").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("alphabet_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("weather_block").assertIsDisplayed()
+        composeRule.onNodeWithTag("weather_text", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("weather_icon", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("date_text", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("search_field").assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_search_button").assertDoesNotExist()
 
-        // Focus search & open IME: weather block (temp + icon) hides completely; bottom date/gear/search stay visible
+        // 1. Focus empty search bar (with IME open): ALL home content hides; wallpaper stays; pill expands full width with large >=48dp close button
         composeRule.onNodeWithTag("search_field").performClick()
-        composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
         imeVisible = true
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("weather_block")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(WeatherRowVisibleKey, false))
+        composeRule.onNodeWithTag("launcher_wallpaper_image").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("battery_ring").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_app_list").assertDoesNotExist()
+        composeRule.onNodeWithTag("alphabet_rail").assertDoesNotExist()
+        composeRule.onNodeWithTag("weather_block").assertDoesNotExist()
         composeRule.onNodeWithTag("weather_text", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("weather_icon", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("date_text", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("search_field").assertIsDisplayed()
-        composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("date_text", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_button").assertDoesNotExist()
 
-        // Close IME: weather restores immediately
-        imeVisible = false
+        val expandedSearchBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
+        val horizontalMarginPx = with(composeRule.density) { 20.dp.toPx() }
+        val expectedHeightPx = with(composeRule.density) { 48.dp.toPx() }
+        assertEquals(horizontalMarginPx, expandedSearchBounds.left, 2f)
+        assertEquals(rootBounds.width - horizontalMarginPx, expandedSearchBounds.right, 2f)
+        assertEquals(expectedHeightPx, expandedSearchBounds.height, 2f)
+        assertEquals(initialSearchBounds.right, expandedSearchBounds.right, 2f)
+
+        val closeNode = composeRule.onNodeWithTag("clear_search_button")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Close search")
+        val closeBounds = closeNode.fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected close button width >= 48dp, got ${closeBounds.width}", closeBounds.width >= expectedHeightPx - 1f)
+        assertTrue("Expected close button height >= 48dp, got ${closeBounds.height}", closeBounds.height >= expectedHeightPx - 1f)
+
+        // 2. Type query -> search results render centered horizontally and vertically without overlapping search pill
+        composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("weather_block")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(WeatherRowVisibleKey, true))
-        composeRule.onNodeWithTag("weather_text", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextContains("18°", substring = true)
+        composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
+        val resultBounds = composeRule.onNodeWithTag("search_item_com.test.alpha").fetchSemanticsNode().boundsInRoot
+        val resultsContainerBounds = composeRule.onNodeWithTag("search_results_list").fetchSemanticsNode().boundsInRoot
+        assertEquals(rootBounds.center.x, resultBounds.center.x, 3f)
+        assertEquals(resultsContainerBounds.center.y, resultBounds.center.y, 6f)
+        assertTrue("Expected results strictly above search bar", resultBounds.bottom <= expandedSearchBounds.top)
+        assertTrue("Expected left margin from screen edge", resultBounds.left > horizontalMarginPx)
+        assertTrue("Expected right margin from screen edge", resultBounds.right < rootBounds.width - horizontalMarginPx)
+
+        // 3. Tap "×" -> complete exit: clears query, clears focus, restores all home content & normal search pill
+        imeVisible = false
+        composeRule.onNodeWithTag("clear_search_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        composeRule.onNodeWithTag("search_results_list").assertDoesNotExist()
+        composeRule.onNodeWithTag("clear_search_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("search_field").assertIsNotFocused()
+        composeRule.onNodeWithTag("clock_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_ring").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("alphabet_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("weather_block").assertIsDisplayed()
+        composeRule.onNodeWithTag("weather_text", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("weather_icon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("date_text", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
+        val restoredSearchBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
+        assertEquals(initialSearchBounds.left, restoredSearchBounds.left, 2f)
+        assertEquals(initialSearchBounds.right, restoredSearchBounds.right, 2f)
+
+        // 4. Re-entering search by tapping search_field works cleanly after exit
+        composeRule.onNodeWithTag("search_field").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_field").assertIsFocused()
+        composeRule.onNodeWithTag("clear_search_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("clock_text").assertDoesNotExist()
     }
 }

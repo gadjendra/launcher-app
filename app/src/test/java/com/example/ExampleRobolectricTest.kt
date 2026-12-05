@@ -4874,7 +4874,7 @@ class ExampleRobolectricTest {
 
     @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
-    fun `wallpaper opens as bottom panel at most 45 percent height over live home screen and hides or restores on tap`() {
+    fun `wallpaper opens as bottom panel at most 45 percent height over live home screen and closes only on close button`() {
         val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
         val fakeWallpaperRepo = FakeWallpaperRepository()
         val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.RGB_565).asImageBitmap()
@@ -4931,19 +4931,21 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wallpaper_preview_box").assertDoesNotExist()
         composeRule.onNodeWithTag("wallpaper_preview_image").assertDoesNotExist()
         composeRule.onNodeWithTag("launcher_wallpaper_image").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallpaper_hide_panel_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("wallpaper_reveal_touch_layer").assertDoesNotExist()
 
-        // Tap "Скрыть панель" -> panel disappears so full home screen is visible
-        composeRule.onNodeWithTag("wallpaper_hide_panel_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("wallpaper_dialog").assertDoesNotExist()
-        composeRule.onNodeWithTag("wallpaper_reveal_touch_layer").assertIsDisplayed()
-        composeRule.onNodeWithTag("clock_text").assertIsDisplayed()
-
-        // Tap anywhere on screen -> panel returns
-        composeRule.onNodeWithTag("wallpaper_reveal_touch_layer").performClick()
+        // Tapping outside the bottom panel does not dismiss it or open other overlays
+        composeRule.onRoot().performTouchInput {
+            click(Offset(rootBounds.center.x, rootBounds.top + 40f))
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("wallpaper_reveal_touch_layer").assertDoesNotExist()
+
+        // Only tapping the close button dismisses the wallpaper dialog
+        composeRule.onNodeWithTag("wallpaper_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallpaper_dialog").assertDoesNotExist()
     }
 
     @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")

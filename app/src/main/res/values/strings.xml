@@ -2,6 +2,7 @@
     <string name="app_name">Void Home</string>
     <string name="search_placeholder">Search</string>
     <string name="clear_search">Clear search</string>
+    <string name="close_search">Close search</string>
     <string name="empty_home_hint">Long-press an app in the A–Z list on the right to add it to the home screen</string>
     <string name="no_apps_found">No results for “%1$s”</string>
     <string name="loading_apps">Loading…</string>
@@ -85,7 +86,6 @@
     <string name="wallpaper_crop_nudge_down">Nudge down by 1 pixel</string>
     <string name="wallpaper_crop_zoom_out">Zoom out by 0.5%</string>
     <string name="wallpaper_crop_zoom_in">Zoom in by 0.5%</string>
-    <string name="wallpaper_hide_panel">Hide panel</string>
     <string name="wallpaper_brightness">Brightness</string>
     <string name="wallpaper_saturation">Saturation</string>
     <string name="wallpaper_contrast">Contrast</string>
