@@ -220,6 +220,7 @@ class MainActivity : ComponentActivity() {
                     onUpdateTextStyleStrengthChange = viewModel::onUpdateTextStyleStrengthChange,
                     onResetFontSettings = viewModel::onResetFontSettings,
                     onUpdateAlphabetSettingsChange = viewModel::onUpdateAlphabetSettingsChange,
+                    onSetAlphabetVibration = viewModel::onSetAlphabetVibration,
                     onResetAlphabetSettings = viewModel::onResetAlphabetSettings,
                     onSetClock12Hour = viewModel::onSetClock12Hour,
                     onSetClockShowSeconds = viewModel::onSetClockShowSeconds,
@@ -227,6 +228,7 @@ class MainActivity : ComponentActivity() {
                     onResetClockSettings = viewModel::onResetClockSettings,
                     onDismissGesturesHint = viewModel::onDismissGesturesHint,
                     onDismissBeerTip = viewModel::onDismissBeerTip,
+                    onHomeAppLimitChanged = viewModel::onHomeAppLimitChanged,
                     onUpdateSearchBackInterceptor = { canExit, exitAction ->
                         canSingleBackExitSearch = canExit
                         exitSearchFromPreIme = exitAction

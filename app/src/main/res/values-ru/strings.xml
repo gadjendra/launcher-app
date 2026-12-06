@@ -27,7 +27,7 @@
     <string name="icon_style_accent_line">Линия-акцент</string>
     <string name="icon_style_text_only">Только название</string>
     <string name="icon_style_preview_sample">Пример</string>
-    <string name="home_limit_reached">Выбрано максимум 8 приложений</string>
+    <string name="home_limit_reached">Выбрано максимум %1$d приложений</string>
     <string name="action_app_info">О приложении</string>
     <string name="action_uninstall_app">Удалить</string>
     <string name="no_operator">Нет сети</string>
@@ -173,6 +173,7 @@
     <string name="alphabet_section_title">Алфавит</string>
     <string name="alphabet_letter_size_label">Размер букв алфавита</string>
     <string name="alphabet_touch_width_label">Ширина зоны касания алфавита</string>
+    <string name="alphabet_vibration_label">Вибрация алфавита</string>
     <string name="alphabet_reset">Сбросить алфавит</string>
     <string name="settings_button_description">Настройки Void Home</string>
     <string name="settings_hub_title">Настройки Void Home</string>

@@ -3,6 +3,8 @@ package com.example.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
@@ -186,6 +188,7 @@ import com.example.data.MAX_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
+import com.example.data.MIN_HOME_APPS_LIMIT
 import com.example.data.MobileDataIndicatorState
 import com.example.data.SignalIndicatorStyle
 import com.example.data.StoredWeatherState
@@ -212,7 +215,18 @@ import kotlinx.coroutines.yield
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.roundToInt
+
+internal val HOME_APP_ROW_HEIGHT_DP = 48.dp
+internal val HOME_TOP_CLUSTER_HEIGHT_DP = 154.dp
+internal val HOME_BOTTOM_BAR_HEIGHT_DP = 66.dp
+
+internal fun computeAdaptiveHomeAppLimit(availableListHeightDp: Float): Int {
+    if (availableListHeightDp <= 0f) return MIN_HOME_APPS_LIMIT
+    val rows = floor((availableListHeightDp + 0.05f) / HOME_APP_ROW_HEIGHT_DP.value).toInt()
+    return rows.coerceAtLeast(MIN_HOME_APPS_LIMIT)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -271,6 +285,7 @@ fun LauncherScreen(
     onUpdateTextStyleStrengthChange: (Float, Boolean) -> Unit = { _, _ -> },
     onResetFontSettings: () -> Unit = {},
     onUpdateAlphabetSettingsChange: (Float?, Float?, Boolean) -> Unit = { _, _, _ -> },
+    onSetAlphabetVibration: (Boolean) -> Unit = {},
     onResetAlphabetSettings: () -> Unit = {},
     onSetClock12Hour: (Boolean) -> Unit = {},
     onSetClockShowSeconds: (Boolean) -> Unit = {},
@@ -279,6 +294,7 @@ fun LauncherScreen(
     onDismissGesturesHint: () -> Unit = {},
     onDismissBeerTip: () -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onHomeAppLimitChanged: (Int) -> Unit = {},
     onUpdateSearchBackInterceptor: (canExitSearch: Boolean, exitAction: () -> Unit) -> Unit = { _, _ -> },
     isImeVisibleOverride: Boolean? = null,
 ) {
@@ -606,6 +622,7 @@ fun LauncherScreen(
                     isImeVisible = isImeVisible,
                     isSearchFocused = isSearchFieldFocused,
                     onSearchFocusChanged = { focused -> isSearchFieldFocused = focused },
+                    onHomeAppLimitChanged = onHomeAppLimitChanged,
                 )
             } // closes Scaffold
 
@@ -663,11 +680,12 @@ fun LauncherScreen(
     val menuApp = uiState.selectedAppForMenu
     if (menuApp != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val homeIndex = remember(menuApp.componentKey, uiState.homeApps) {
-            uiState.homeApps.indexOfFirst { it.componentKey == menuApp.componentKey }
+        val orderedPinnedApps = uiState.pinnedAppsForOrdering
+        val homeIndex = remember(menuApp.componentKey, orderedPinnedApps) {
+            orderedPinnedApps.indexOfFirst { it.componentKey == menuApp.componentKey }
         }
         val isFirstHomeApp = homeIndex == 0
-        val isLastHomeApp = homeIndex >= 0 && homeIndex == uiState.homeApps.lastIndex
+        val isLastHomeApp = homeIndex >= 0 && homeIndex == orderedPinnedApps.lastIndex
         ModalBottomSheet(
             onDismissRequest = { onSelectAppForMenu(null) },
             sheetState = sheetState,
@@ -678,6 +696,7 @@ fun LauncherScreen(
                 app = menuApp,
                 homeIconStyle = uiState.homeIconStyle,
                 canAddMoreHomeApps = uiState.canAddMoreHomeApps,
+                homeAppLimit = uiState.homeAppLimit,
                 isFirstHomeApp = isFirstHomeApp,
                 isLastHomeApp = isLastHomeApp,
                 onOpen = {
@@ -836,6 +855,7 @@ fun LauncherScreen(
         AlphabetSettingsDialog(
             settings = uiState.fontSettings,
             onUpdateAlphabetSettings = onUpdateAlphabetSettingsChange,
+            onToggleAlphabetVibration = onSetAlphabetVibration,
             onResetAlphabet = onResetAlphabetSettings,
             onDismiss = { isAlphabetDialogOpen = false },
         )
@@ -967,6 +987,7 @@ internal fun LauncherHomeContent(
     isImeVisible: Boolean = false,
     isSearchFocused: Boolean = false,
     onSearchFocusChanged: (Boolean) -> Unit = {},
+    onHomeAppLimitChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tagPrefix = if (isTemplatePreview) "crop_template_" else ""
@@ -996,6 +1017,7 @@ internal fun LauncherHomeContent(
     val densityForWidth = LocalDensity.current
     val currentIsSearching by rememberUpdatedState(isSearchActive)
     val currentOnExitSearch by rememberUpdatedState(onExitSearch)
+    val currentOnHomeAppLimitChanged by rememberUpdatedState(onHomeAppLimitChanged)
     val searchExpandProgress by if (interactive) {
         animateFloatAsState(
             targetValue = if (isSearchActive) 1f else 0f,
@@ -1048,6 +1070,13 @@ internal fun LauncherHomeContent(
                 if (size.width > 0) {
                     val widthDp = with(densityForWidth) { size.width.toDp() }
                     maxNameWidthDp = (widthDp - 80.dp).coerceAtLeast(180.dp)
+                }
+                if (interactive && size.height > 0) {
+                    val contentHeightDp = with(densityForWidth) { size.height.toDp().value }
+                    val availableListHeightDp = contentHeightDp -
+                        HOME_TOP_CLUSTER_HEIGHT_DP.value -
+                        HOME_BOTTOM_BAR_HEIGHT_DP.value
+                    currentOnHomeAppLimitChanged(computeAdaptiveHomeAppLimit(availableListHeightDp))
                 }
             },
     ) {
@@ -1152,6 +1181,7 @@ internal fun LauncherHomeContent(
         var coreRailLeftInRoot by remember { mutableFloatStateOf(0f) }
         val currentSymbols by rememberUpdatedState(uiState.indexData.railSymbols)
         val currentShowAlphabetRail by rememberUpdatedState(showAlphabetRail)
+        val currentAlphabetVibrationEnabled by rememberUpdatedState(uiState.fontSettings.alphabetVibrationEnabled)
         val currentOnBucketSelected by rememberUpdatedState(onBucketSelected)
 
         // Pre-warm popup label measurements off the critical touch frame so first alphabet press is lag-free
@@ -1252,6 +1282,7 @@ internal fun LauncherHomeContent(
                                             rawY = rootPos.y - railBoundsInRoot.top,
                                             symbols = syms,
                                             view = viewForScrubber,
+                                            hapticEnabled = currentAlphabetVibrationEnabled,
                                             onSymbolSelected = currentOnBucketSelected,
                                         )
                                         while (true) {
@@ -1268,6 +1299,7 @@ internal fun LauncherHomeContent(
                                                 rawY = (middleBoxOriginInRoot.y + change.position.y) - railBoundsInRoot.top,
                                                 symbols = currentSymbols,
                                                 view = viewForScrubber,
+                                                hapticEnabled = currentAlphabetVibrationEnabled,
                                                 onSymbolSelected = currentOnBucketSelected,
                                             )
                                         }
@@ -1400,7 +1432,7 @@ internal fun LauncherHomeContent(
                             }
                         }
 
-                        uiState.homeApps.isEmpty() -> {
+                        uiState.pinnedAppsForOrdering.isEmpty() -> {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1672,24 +1704,39 @@ internal fun LauncherHomeContent(
     }
 }
 
-private class RailLayoutMetrics {
+internal class RailLayoutMetrics {
     var maxHeightPx: Float = 1f
     var railHeightPx: Float = 1f
     var railTopOffsetPx: Float = 0f
     var slotHeightPx: Float = 1f
 }
 
-private class AlphabetScrubberState {
+internal const val ALPHABET_HAPTIC_MIN_INTERVAL_MS = 45L
+
+internal fun alphabetScrubHapticConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int {
+    return if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+    } else {
+        HapticFeedbackConstants.CLOCK_TICK
+    }
+}
+
+internal class AlphabetScrubberState(
+    private val nowMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val sdkInt: Int = Build.VERSION.SDK_INT,
+) {
     val isTouchingState = mutableStateOf(false)
     val fingerYState = mutableFloatStateOf(0f)
     val activeIndexState = mutableIntStateOf(-1)
     val metrics = RailLayoutMetrics()
     var onScrubbingChanged: ((Boolean) -> Unit)? = null
+    private var lastHapticTimeMs: Long = Long.MIN_VALUE
 
     fun applyPointerY(
         rawY: Float,
         symbols: StableList<Char>,
         view: android.view.View,
+        hapticEnabled: Boolean = true,
         onSymbolSelected: (Char) -> Unit,
     ) {
         if (symbols.isEmpty()) return
@@ -1709,7 +1756,13 @@ private class AlphabetScrubberState {
             .coerceIn(0, symbols.lastIndex)
         if (newIndex != activeIndexState.intValue) {
             activeIndexState.intValue = newIndex
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (hapticEnabled) {
+                val now = nowMs()
+                if (lastHapticTimeMs == Long.MIN_VALUE || now - lastHapticTimeMs >= ALPHABET_HAPTIC_MIN_INTERVAL_MS) {
+                    lastHapticTimeMs = now
+                    view.performHapticFeedback(alphabetScrubHapticConstant(sdkInt))
+                }
+            }
             onSymbolSelected(symbols[newIndex])
         }
     }
@@ -4222,6 +4275,7 @@ private fun AppActionsSheetContent(
     app: InstalledApp,
     homeIconStyle: HomeIconStyle,
     canAddMoreHomeApps: Boolean,
+    homeAppLimit: Int,
     isFirstHomeApp: Boolean,
     isLastHomeApp: Boolean,
     onOpen: () -> Unit,
@@ -4305,7 +4359,7 @@ private fun AppActionsSheetContent(
         } else {
             SheetActionItem(
                 label = stringResource(R.string.action_add_to_home),
-                subtitle = if (!canAddMoreHomeApps) stringResource(R.string.home_limit_reached) else null,
+                subtitle = if (!canAddMoreHomeApps) stringResource(R.string.home_limit_reached, homeAppLimit) else null,
                 enabled = canAddMoreHomeApps,
                 onClick = onAddToHome,
                 testTag = "sheet_add_to_home",

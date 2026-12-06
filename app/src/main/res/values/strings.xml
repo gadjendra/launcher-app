@@ -27,7 +27,7 @@
     <string name="icon_style_accent_line">Accent line</string>
     <string name="icon_style_text_only">Text only</string>
     <string name="icon_style_preview_sample">Sample</string>
-    <string name="home_limit_reached">Maximum of 8 apps selected</string>
+    <string name="home_limit_reached">Maximum of %1$d apps selected</string>
     <string name="action_app_info">App info</string>
     <string name="action_uninstall_app">Uninstall</string>
     <string name="no_operator">No service</string>
@@ -173,6 +173,7 @@
     <string name="alphabet_section_title">Alphabet</string>
     <string name="alphabet_letter_size_label">Alphabet letter size</string>
     <string name="alphabet_touch_width_label">Alphabet touch width</string>
+    <string name="alphabet_vibration_label">Alphabet vibration</string>
     <string name="alphabet_reset">Reset alphabet</string>
     <string name="settings_button_description">Void Home settings</string>
     <string name="settings_hub_title">Void Home settings</string>

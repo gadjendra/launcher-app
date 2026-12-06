@@ -8192,10 +8192,13 @@ class ExampleRobolectricTest {
         override fun getCachedAppColor(app: InstalledApp): androidx.compose.ui.graphics.Color? =
             cachedColors[app.componentKey]
 
-        override suspend fun addHomeApp(componentKey: String): Boolean {
+        override suspend fun addHomeApp(componentKey: String): Boolean =
+            addHomeApp(componentKey, MAX_HOME_APPS)
+
+        override suspend fun addHomeApp(componentKey: String, maxHomeApps: Int): Boolean {
             val current = keys.value.toMutableList()
             if (componentKey in current) return true
-            if (current.size >= MAX_HOME_APPS) return false
+            if (current.size >= maxHomeApps) return false
             current.add(componentKey)
             keys.value = current
             return true
@@ -8206,7 +8209,7 @@ class ExampleRobolectricTest {
         }
 
         override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {
-            keys.value = orderedKeys.distinct().take(MAX_HOME_APPS)
+            keys.value = orderedKeys.filter { it.isNotBlank() }.distinct()
         }
 
         override suspend fun setHomeIconStyle(style: HomeIconStyle) {
@@ -8489,10 +8492,15 @@ class ExampleRobolectricTest {
             )
         }
 
+        override suspend fun updateAlphabetVibration(enabled: Boolean) {
+            state.value = state.value.copy(alphabetVibrationEnabled = enabled)
+        }
+
         override suspend fun resetAlphabetSettings() {
             state.value = state.value.copy(
                 alphabetTextSizeSp = com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP,
                 alphabetTouchWidthDp = com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP,
+                alphabetVibrationEnabled = com.example.data.DEFAULT_ALPHABET_VIBRATION_ENABLED,
             )
         }
     }

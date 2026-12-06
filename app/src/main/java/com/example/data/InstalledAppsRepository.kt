@@ -33,7 +33,9 @@ import kotlin.math.roundToInt
 
 internal val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(name = "void_home_prefs")
 
-const val MAX_HOME_APPS = 8
+const val MIN_HOME_APPS_LIMIT = 3
+const val DEFAULT_HOME_APPS_LIMIT = 8
+const val MAX_HOME_APPS = DEFAULT_HOME_APPS_LIMIT
 
 interface AppsRepository {
     val homeAppKeys: Flow<List<String>>
@@ -48,6 +50,7 @@ interface AppsRepository {
     fun getCachedAppIcon(app: InstalledApp): ImageBitmap? = null
     fun getCachedAppColor(app: InstalledApp): Color? = null
     suspend fun addHomeApp(componentKey: String): Boolean
+    suspend fun addHomeApp(componentKey: String, maxHomeApps: Int): Boolean = addHomeApp(componentKey)
     suspend fun removeHomeApp(componentKey: String)
     suspend fun saveHomeAppOrder(orderedKeys: List<String>)
     suspend fun setHomeIconStyle(style: HomeIconStyle) {}
@@ -87,7 +90,6 @@ class AndroidAppsRepository(
                 raw.split('\n')
                     .filter { it.isNotBlank() }
                     .distinct()
-                    .take(MAX_HOME_APPS)
             }
         }
 
@@ -188,7 +190,11 @@ class AndroidAppsRepository(
         return if (argb == NO_EXTRACTED_COLOR_SENTINEL) null else Color(argb)
     }
 
-    override suspend fun addHomeApp(componentKey: String): Boolean {
+    override suspend fun addHomeApp(componentKey: String): Boolean =
+        addHomeApp(componentKey, DEFAULT_HOME_APPS_LIMIT)
+
+    override suspend fun addHomeApp(componentKey: String, maxHomeApps: Int): Boolean {
+        val effectiveLimit = maxHomeApps.coerceAtLeast(MIN_HOME_APPS_LIMIT)
         var added = false
         context.launcherDataStore.edit { prefs ->
             val current = prefs[homeOrderKey].orEmpty()
@@ -198,7 +204,7 @@ class AndroidAppsRepository(
                 .toMutableList()
             if (componentKey in current) {
                 added = true
-            } else if (current.size < MAX_HOME_APPS) {
+            } else if (current.size < effectiveLimit) {
                 current.add(componentKey)
                 prefs[homeOrderKey] = current.joinToString("\n")
                 added = true
@@ -222,7 +228,6 @@ class AndroidAppsRepository(
             .asSequence()
             .filter { it.isNotBlank() }
             .distinct()
-            .take(MAX_HOME_APPS)
             .toList()
         context.launcherDataStore.edit { prefs ->
             prefs[homeOrderKey] = normalized.joinToString("\n")

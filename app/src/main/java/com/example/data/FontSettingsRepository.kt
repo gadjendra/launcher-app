@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -27,6 +28,7 @@ const val DEFAULT_ALPHABET_TEXT_SIZE_SP = 13f
 const val MIN_ALPHABET_TOUCH_WIDTH_DP = 38f
 const val MAX_ALPHABET_TOUCH_WIDTH_DP = 80f
 const val DEFAULT_ALPHABET_TOUCH_WIDTH_DP = 38f
+const val DEFAULT_ALPHABET_VIBRATION_ENABLED = true
 
 const val MIN_TEXT_STYLE_STRENGTH = 0.1f
 const val MAX_TEXT_STYLE_STRENGTH = 1.0f
@@ -241,6 +243,7 @@ data class LauncherFontSettings(
     val textStyleStrength: Float = DEFAULT_TEXT_STYLE_STRENGTH,
     val alphabetTextSizeSp: Float = DEFAULT_ALPHABET_TEXT_SIZE_SP,
     val alphabetTouchWidthDp: Float = DEFAULT_ALPHABET_TOUCH_WIDTH_DP,
+    val alphabetVibrationEnabled: Boolean = DEFAULT_ALPHABET_VIBRATION_ENABLED,
 ) {
     val isDefault: Boolean
         get() = fontOption == LauncherFontOption.DEFAULT &&
@@ -249,7 +252,8 @@ data class LauncherFontSettings(
 
     val isAlphabetDefault: Boolean
         get() = abs(alphabetTextSizeSp - DEFAULT_ALPHABET_TEXT_SIZE_SP) < 0.05f &&
-            abs(alphabetTouchWidthDp - DEFAULT_ALPHABET_TOUCH_WIDTH_DP) < 0.05f
+            abs(alphabetTouchWidthDp - DEFAULT_ALPHABET_TOUCH_WIDTH_DP) < 0.05f &&
+            alphabetVibrationEnabled == DEFAULT_ALPHABET_VIBRATION_ENABLED
 }
 
 interface FontSettingsRepository {
@@ -260,6 +264,7 @@ interface FontSettingsRepository {
     suspend fun updateTextStyleStrength(strength: Float) {}
     suspend fun resetToDefault()
     suspend fun updateAlphabetSettings(textSizeSp: Float, touchWidthDp: Float) {}
+    suspend fun updateAlphabetVibration(enabled: Boolean) {}
     suspend fun resetAlphabetSettings() {}
 }
 
@@ -280,6 +285,7 @@ class DefaultFontSettingsRepository(
     private val textStyleStrengthKey = floatPreferencesKey("launcher_text_style_strength")
     private val alphabetTextSizeKey = floatPreferencesKey("launcher_alphabet_text_size_sp")
     private val alphabetTouchWidthKey = floatPreferencesKey("launcher_alphabet_touch_width_dp")
+    private val alphabetVibrationEnabledKey = booleanPreferencesKey("launcher_alphabet_vibration_enabled")
 
     override val settings: Flow<LauncherFontSettings> =
         context.launcherDataStore.data.map { prefs ->
@@ -293,6 +299,7 @@ class DefaultFontSettingsRepository(
                     .coerceIn(MIN_ALPHABET_TEXT_SIZE_SP, MAX_ALPHABET_TEXT_SIZE_SP),
                 alphabetTouchWidthDp = (prefs[alphabetTouchWidthKey] ?: DEFAULT_ALPHABET_TOUCH_WIDTH_DP)
                     .coerceIn(MIN_ALPHABET_TOUCH_WIDTH_DP, MAX_ALPHABET_TOUCH_WIDTH_DP),
+                alphabetVibrationEnabled = prefs[alphabetVibrationEnabledKey] ?: DEFAULT_ALPHABET_VIBRATION_ENABLED,
             )
         }
 
@@ -339,10 +346,17 @@ class DefaultFontSettingsRepository(
         }
     }
 
+    override suspend fun updateAlphabetVibration(enabled: Boolean) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[alphabetVibrationEnabledKey] = enabled
+        }
+    }
+
     override suspend fun resetAlphabetSettings() {
         context.launcherDataStore.edit { prefs ->
             prefs[alphabetTextSizeKey] = DEFAULT_ALPHABET_TEXT_SIZE_SP
             prefs[alphabetTouchWidthKey] = DEFAULT_ALPHABET_TOUCH_WIDTH_DP
+            prefs[alphabetVibrationEnabledKey] = DEFAULT_ALPHABET_VIBRATION_ENABLED
         }
     }
 }

@@ -15,6 +15,7 @@ import com.example.data.ClockSettings
 import com.example.data.ClockSettingsRepository
 import com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP
 import com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP
+import com.example.data.DEFAULT_ALPHABET_VIBRATION_ENABLED
 import com.example.data.FontSettingsRepository
 import com.example.data.GesturesHintRepository
 import com.example.data.IndicatorColorRepository
@@ -25,12 +26,13 @@ import com.example.data.LanguageRepository
 import com.example.data.LauncherFontOption
 import com.example.data.LauncherFontSettings
 import com.example.data.LauncherTextStyle
+import com.example.data.DEFAULT_HOME_APPS_LIMIT
 import com.example.data.MAX_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MAX_ALPHABET_TOUCH_WIDTH_DP
-import com.example.data.MAX_HOME_APPS
 import com.example.data.MAX_TEXT_STYLE_STRENGTH
 import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
+import com.example.data.MIN_HOME_APPS_LIMIT
 import com.example.data.MIN_TEXT_STYLE_STRENGTH
 import com.example.data.NoOpClockSettingsRepository
 import com.example.data.NoOpFontSettingsRepository
@@ -93,6 +95,8 @@ data class LauncherUiState(
     val searchQuery: String = "",
     val allApps: StableList<InstalledApp> = StableList.empty(),
     val homeApps: StableList<InstalledApp> = StableList.empty(),
+    val allPinnedApps: StableList<InstalledApp> = StableList.empty(),
+    val homeAppLimit: Int = DEFAULT_HOME_APPS_LIMIT,
     val filteredApps: StableList<InstalledApp> = StableList.empty(),
     val indexData: NiagaraIndexData = NiagaraIndexData(),
     val iconsReadyRevision: Int = 0,
@@ -113,8 +117,11 @@ data class LauncherUiState(
     val showBeerTip: Boolean = false,
     val currentLanguage: AppLanguage = AppLanguage.ENGLISH,
 ) {
+    internal val pinnedAppsForOrdering: StableList<InstalledApp>
+        get() = if (allPinnedApps.isNotEmpty()) allPinnedApps else homeApps
+
     val canAddMoreHomeApps: Boolean
-        get() = homeApps.size < MAX_HOME_APPS
+        get() = maxOf(homeApps.size, allPinnedApps.size) < homeAppLimit.coerceAtLeast(MIN_HOME_APPS_LIMIT)
 }
 
 class LauncherViewModel(
@@ -130,6 +137,7 @@ class LauncherViewModel(
 
     private val rawApps = MutableStateFlow<List<InstalledApp>>(emptyList())
     private val isLoading = MutableStateFlow(true)
+    private val homeAppLimit = MutableStateFlow(DEFAULT_HOME_APPS_LIMIT)
     private val searchQuery = MutableStateFlow("")
     private val selectedAppForMenu = MutableStateFlow<InstalledApp?>(null)
     private val launchErrorAppLabel = MutableStateFlow<String?>(null)
@@ -140,6 +148,7 @@ class LauncherViewModel(
     private val liveFontColor = MutableStateFlow<Color?>(null)
     private val liveTextStyleStrength = MutableStateFlow<Float?>(null)
     private val liveAlphabetSettings = MutableStateFlow<Pair<Float, Float>?>(null)
+    private val liveAlphabetVibration = MutableStateFlow<Boolean?>(null)
     private val liveCustomIndicatorColors = MutableStateFlow<IndicatorPaletteColors?>(null)
     private val wallpaperErrorMessage = MutableStateFlow<String?>(null)
     private val isWallpaperLoading = MutableStateFlow(false)
@@ -156,23 +165,26 @@ class LauncherViewModel(
     private var wallpaperLoadJob: Job? = null
     private var lastRefreshElapsedMs: Long = 0L
 
-    // Chosen home apps (preserving saved order, max 8, ignoring uninstalled) and index buckets
+    // Chosen home apps (preserving full saved order, displaying up to adaptive limit, ignoring uninstalled) and index buckets
     private val baseAppsState = combine(
         isLoading,
         rawApps,
         repository.homeAppKeys,
-    ) { loading, apps, savedHomeKeys ->
+        homeAppLimit,
+    ) { loading, apps, savedHomeKeys, limit ->
+        val effectiveLimit = limit.coerceAtLeast(MIN_HOME_APPS_LIMIT)
         val installedByKey = apps.associateBy { it.componentKey }
-        // Preserve saved order, ignore uninstalled apps, cap at MAX_HOME_APPS
-        val homeApps = savedHomeKeys
+        val allPinnedApps = savedHomeKeys
             .asSequence()
             .mapNotNull { installedByKey[it] }
             .distinctBy { it.componentKey }
-            .take(MAX_HOME_APPS)
             .map { it.copy(isPinned = true) }
             .toList()
             .toStableList()
-        val chosenSet = homeApps.mapTo(HashSet(homeApps.size)) { it.componentKey }
+        val homeApps = allPinnedApps
+            .take(effectiveLimit)
+            .toStableList()
+        val chosenSet = allPinnedApps.mapTo(HashSet(allPinnedApps.size)) { it.componentKey }
         val updatedApps = apps.map { app ->
             if (app.componentKey in chosenSet) app.copy(isPinned = true) else app
         }.toStableList()
@@ -181,6 +193,8 @@ class LauncherViewModel(
             loading = loading,
             allApps = updatedApps,
             homeApps = homeApps,
+            allPinnedApps = allPinnedApps,
+            homeAppLimit = effectiveLimit,
             indexData = indexData,
         )
     }
@@ -271,12 +285,20 @@ class LauncherViewModel(
         )
     }
 
+    private data class LiveFontOverrides(
+        val fontColor: Color?,
+        val textStyleStrength: Float?,
+        val alphabetSizeAndWidth: Pair<Float, Float>?,
+        val alphabetVibrationEnabled: Boolean?,
+    )
+
     private val liveFontOverridesBundle = combine(
         liveFontColor,
         liveTextStyleStrength,
         liveAlphabetSettings,
-    ) { liveFont, liveStrength, liveAlphabet ->
-        Triple(liveFont, liveStrength, liveAlphabet)
+        liveAlphabetVibration,
+    ) { liveFont, liveStrength, liveAlphabet, liveVibration ->
+        LiveFontOverrides(liveFont, liveStrength, liveAlphabet, liveVibration)
     }
 
     private val showGesturesHintFlow = combine(
@@ -315,7 +337,7 @@ class LauncherViewModel(
         liveCustomIndicatorColors,
         liveFontOverridesBundle,
         clockAndHintBundle,
-    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet), clockAndHint ->
+    ) { indicatorColors, fontSettings, liveCustom, liveFontOverrides, clockAndHint ->
         val effectiveIndicator = if (liveCustom != null) {
             indicatorColors.copy(
                 selectedPreset = IndicatorPalettePreset.CUSTOM,
@@ -325,10 +347,11 @@ class LauncherViewModel(
             indicatorColors
         }
         val effectiveFont = fontSettings.copy(
-            fontColor = liveFont ?: fontSettings.fontColor,
-            textStyleStrength = liveStrength ?: fontSettings.textStyleStrength,
-            alphabetTextSizeSp = liveAlphabet?.first ?: fontSettings.alphabetTextSizeSp,
-            alphabetTouchWidthDp = liveAlphabet?.second ?: fontSettings.alphabetTouchWidthDp,
+            fontColor = liveFontOverrides.fontColor ?: fontSettings.fontColor,
+            textStyleStrength = liveFontOverrides.textStyleStrength ?: fontSettings.textStyleStrength,
+            alphabetTextSizeSp = liveFontOverrides.alphabetSizeAndWidth?.first ?: fontSettings.alphabetTextSizeSp,
+            alphabetTouchWidthDp = liveFontOverrides.alphabetSizeAndWidth?.second ?: fontSettings.alphabetTouchWidthDp,
+            alphabetVibrationEnabled = liveFontOverrides.alphabetVibrationEnabled ?: fontSettings.alphabetVibrationEnabled,
         )
         AppearanceUiBundle(
             indicatorColors = effectiveIndicator,
@@ -352,6 +375,8 @@ class LauncherViewModel(
             searchQuery = query,
             allApps = base.allApps,
             homeApps = base.homeApps,
+            allPinnedApps = base.allPinnedApps,
+            homeAppLimit = base.homeAppLimit,
             filteredApps = filtered,
             indexData = base.indexData,
             iconsReadyRevision = meta.iconsReadyRevision,
@@ -396,9 +421,9 @@ class LauncherViewModel(
                 rawApps.value = apps
             }
             isLoading.value = false
-            val homeKeys = uiState.value.homeApps
+            val homeKeys = uiState.value.pinnedAppsForOrdering
                 .takeIf { it.isNotEmpty() }
-                ?.mapTo(HashSet(MAX_HOME_APPS)) { it.componentKey }
+                ?.mapTo(HashSet()) { it.componentKey }
                 ?: runCatching { repository.homeAppKeys.first().toHashSet() }.getOrDefault(emptySet())
             if (homeKeys.isNotEmpty()) {
                 val homeFirst = ArrayList<InstalledApp>(homeKeys.size)
@@ -459,9 +484,22 @@ class LauncherViewModel(
         launchApp(topMatch)
     }
 
+    fun onHomeAppLimitChanged(limit: Int) {
+        val clamped = limit.coerceAtLeast(MIN_HOME_APPS_LIMIT)
+        if (homeAppLimit.value != clamped) {
+            homeAppLimit.value = clamped
+        }
+    }
+
     fun addToHomeScreen(app: InstalledApp) {
+        val state = uiState.value
+        val currentLimit = state.homeAppLimit.coerceAtLeast(MIN_HOME_APPS_LIMIT)
+        if (state.pinnedAppsForOrdering.size >= currentLimit) {
+            selectedAppForMenu.value = null
+            return
+        }
         viewModelScope.launch {
-            repository.addHomeApp(app.componentKey)
+            repository.addHomeApp(app.componentKey, currentLimit)
             selectedAppForMenu.value = null
         }
     }
@@ -474,7 +512,7 @@ class LauncherViewModel(
     }
 
     fun moveHomeAppUp(app: InstalledApp) {
-        val current = uiState.value.homeApps.map { it.componentKey }.toMutableList()
+        val current = uiState.value.pinnedAppsForOrdering.map { it.componentKey }.toMutableList()
         val index = current.indexOf(app.componentKey)
         if (index <= 0) return
         val previous = current[index - 1]
@@ -484,7 +522,7 @@ class LauncherViewModel(
     }
 
     fun moveHomeAppDown(app: InstalledApp) {
-        val current = uiState.value.homeApps.map { it.componentKey }.toMutableList()
+        val current = uiState.value.pinnedAppsForOrdering.map { it.componentKey }.toMutableList()
         val index = current.indexOf(app.componentKey)
         if (index < 0 || index >= current.lastIndex) return
         val next = current[index + 1]
@@ -494,7 +532,7 @@ class LauncherViewModel(
     }
 
     fun moveHomeAppToTop(app: InstalledApp) {
-        val current = uiState.value.homeApps.map { it.componentKey }.toMutableList()
+        val current = uiState.value.pinnedAppsForOrdering.map { it.componentKey }.toMutableList()
         val index = current.indexOf(app.componentKey)
         if (index <= 0) return
         val target = current.removeAt(index)
@@ -503,7 +541,7 @@ class LauncherViewModel(
     }
 
     fun moveHomeAppToEnd(app: InstalledApp) {
-        val current = uiState.value.homeApps.map { it.componentKey }.toMutableList()
+        val current = uiState.value.pinnedAppsForOrdering.map { it.componentKey }.toMutableList()
         val index = current.indexOf(app.componentKey)
         if (index < 0 || index >= current.lastIndex) return
         val target = current.removeAt(index)
@@ -861,12 +899,26 @@ class LauncherViewModel(
         }
     }
 
+    fun onSetAlphabetVibration(enabled: Boolean) {
+        liveAlphabetVibration.value = enabled
+        viewModelScope.launch {
+            fontSettingsRepository.updateAlphabetVibration(enabled)
+            if (liveAlphabetVibration.value == enabled) {
+                liveAlphabetVibration.value = null
+            }
+        }
+    }
+
     fun onResetAlphabetSettings() {
         alphabetSaveJob?.cancel()
         liveAlphabetSettings.value = DEFAULT_ALPHABET_TEXT_SIZE_SP to DEFAULT_ALPHABET_TOUCH_WIDTH_DP
+        liveAlphabetVibration.value = DEFAULT_ALPHABET_VIBRATION_ENABLED
         viewModelScope.launch {
             fontSettingsRepository.resetAlphabetSettings()
             liveAlphabetSettings.value = null
+            if (liveAlphabetVibration.value == DEFAULT_ALPHABET_VIBRATION_ENABLED) {
+                liveAlphabetVibration.value = null
+            }
         }
     }
 
@@ -1101,6 +1153,8 @@ class LauncherViewModel(
         val loading: Boolean,
         val allApps: StableList<InstalledApp>,
         val homeApps: StableList<InstalledApp>,
+        val allPinnedApps: StableList<InstalledApp>,
+        val homeAppLimit: Int,
         val indexData: NiagaraIndexData,
     )
 

@@ -21,6 +21,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -43,6 +45,7 @@ import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.VoidBlack
@@ -54,6 +57,7 @@ import kotlin.math.round
 internal fun AlphabetSettingsDialog(
     settings: LauncherFontSettings,
     onUpdateAlphabetSettings: (Float?, Float?, Boolean) -> Unit,
+    onToggleAlphabetVibration: (Boolean) -> Unit = {},
     onResetAlphabet: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -111,6 +115,7 @@ internal fun AlphabetSettingsDialog(
                 AlphabetSettingsSection(
                     settings = settings,
                     onUpdateAlphabetSettings = onUpdateAlphabetSettings,
+                    onToggleAlphabetVibration = onToggleAlphabetVibration,
                     onResetAlphabet = onResetAlphabet,
                     showTitle = false,
                 )
@@ -123,6 +128,7 @@ internal fun AlphabetSettingsDialog(
 internal fun AlphabetSettingsSection(
     settings: LauncherFontSettings,
     onUpdateAlphabetSettings: (Float?, Float?, Boolean) -> Unit,
+    onToggleAlphabetVibration: (Boolean) -> Unit = {},
     onResetAlphabet: () -> Unit,
     showTitle: Boolean = true,
 ) {
@@ -195,6 +201,41 @@ internal fun AlphabetSettingsSection(
             testTag = "alphabet_touch_width_slider",
             valueTestTag = "alphabet_touch_width_value",
         )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { onToggleAlphabetVibration(!settings.alphabetVibrationEnabled) }
+                .padding(vertical = 4.dp)
+                .testTag("alphabet_vibration_row"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.alphabet_vibration_label),
+                style = MaterialTheme.typography.bodyMedium,
+                color = SoftWhite,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+            )
+            Switch(
+                checked = settings.alphabetVibrationEnabled,
+                onCheckedChange = onToggleAlphabetVibration,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = VoidBlack,
+                    checkedTrackColor = PureWhite,
+                    uncheckedThumbColor = SoftWhite,
+                    uncheckedTrackColor = ObsidianSurfaceVariant,
+                    uncheckedBorderColor = HairlineBorder,
+                ),
+                modifier = Modifier.testTag("alphabet_vibration_switch"),
+            )
+        }
 
         Spacer(modifier = Modifier.height(8.dp))
 

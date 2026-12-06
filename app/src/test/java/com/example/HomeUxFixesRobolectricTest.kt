@@ -27,8 +27,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -43,6 +47,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
@@ -1021,3 +1026,564 @@ class HomeSearchModeRobolectricTest {
         assertTrue("Expected email recipient in PayPal URL, got $uriString", uriString.contains("themakara2%40gmail.com"))
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "ru-w360dp-h640dp-xhdpi")
+class AlphabetHapticsRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private class RecordingHapticView(context: Context) : android.view.View(context) {
+        val calls = mutableListOf<Pair<Int, Int>>()
+
+        @Deprecated("Overrides View.performHapticFeedback(int)")
+        override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+            calls += feedbackConstant to 0
+            return true
+        }
+
+        @Deprecated("Overrides View.performHapticFeedback(int, int)")
+        override fun performHapticFeedback(feedbackConstant: Int, flags: Int): Boolean {
+            calls += feedbackConstant to flags
+            return true
+        }
+    }
+
+    @Test
+    fun `haptic constant uses SEGMENT_FREQUENT_TICK on Android 14 plus and CLOCK_TICK on older versions without ignore flags`() {
+        assertEquals(
+            android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK,
+            com.example.ui.alphabetScrubHapticConstant(android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE),
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK,
+            com.example.ui.alphabetScrubHapticConstant(36),
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.CLOCK_TICK,
+            com.example.ui.alphabetScrubHapticConstant(android.os.Build.VERSION_CODES.TIRAMISU),
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.CLOCK_TICK,
+            com.example.ui.alphabetScrubHapticConstant(android.os.Build.VERSION_CODES.Q),
+        )
+        // Confirm calls use the single-arg View.performHapticFeedback(constant) -> flags == 0
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val spyView = RecordingHapticView(context)
+        val scrubber = com.example.ui.AlphabetScrubberState(
+            nowMs = { 5_000L },
+            sdkInt = android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+        ).apply {
+            metrics.maxHeightPx = 300f
+            metrics.railHeightPx = 300f
+        }
+        scrubber.applyPointerY(
+            rawY = 50f,
+            symbols = com.example.model.StableList.from(listOf('A', 'B')),
+            view = spyView,
+            hapticEnabled = true,
+            onSymbolSelected = {},
+        )
+        assertEquals(
+            listOf(android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK to 0),
+            spyView.calls,
+        )
+    }
+
+    @Test
+    fun `scrubber rate-limits haptics to 45ms ignores repeat events on same letter and respects enabled flag`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val spyView = RecordingHapticView(context)
+        var fakeTimeMs = 1_000L
+        val scrubber = com.example.ui.AlphabetScrubberState(
+            nowMs = { fakeTimeMs },
+            sdkInt = android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+        ).apply {
+            metrics.maxHeightPx = 300f
+            metrics.railHeightPx = 300f
+            metrics.railTopOffsetPx = 0f
+            metrics.slotHeightPx = 100f
+        }
+        val symbols = com.example.model.StableList.from(listOf('A', 'B', 'C'))
+        val selected = mutableListOf<Char>()
+
+        // 1. Initial touch on 'A' at t=1000ms -> 1st haptic
+        scrubber.applyPointerY(rawY = 40f, symbols = symbols, view = spyView, hapticEnabled = true) { selected += it }
+        assertEquals(1, spyView.calls.size)
+        assertEquals(android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK to 0, spyView.calls.last())
+
+        // 2. Repeat pointer move on same letter 'A' even 80ms later -> NO haptic
+        fakeTimeMs += 80L
+        scrubber.applyPointerY(rawY = 55f, symbols = symbols, view = spyView, hapticEnabled = true) { selected += it }
+        assertEquals(1, spyView.calls.size)
+        assertEquals(listOf('A'), selected)
+
+        // 3. Move to 'B' at t=1080ms fires because 1080 - 1000 >= 45ms -> 2nd haptic
+        scrubber.applyPointerY(rawY = 140f, symbols = symbols, view = spyView, hapticEnabled = true) { selected += it }
+        assertEquals(2, spyView.calls.size)
+
+        // 4. Two rapid letter changes within 45ms of t=1080ms -> 'C' at +20ms (t=1100), 'A' at +44ms (t=1124) -> NO new haptic
+        fakeTimeMs = 1_100L
+        scrubber.applyPointerY(rawY = 240f, symbols = symbols, view = spyView, hapticEnabled = true) { selected += it }
+        assertEquals(2, spyView.calls.size)
+
+        fakeTimeMs = 1_124L
+        scrubber.applyPointerY(rawY = 40f, symbols = symbols, view = spyView, hapticEnabled = true) { selected += it }
+        assertEquals(2, spyView.calls.size)
+
+        // 5. At +45ms (t=1125ms) changing to 'B' -> 3rd haptic fires
+        fakeTimeMs = 1_125L
+        scrubber.applyPointerY(rawY = 140f, symbols = symbols, view = spyView, hapticEnabled = true) { selected += it }
+        assertEquals(3, spyView.calls.size)
+
+        // 6. When hapticEnabled = false, moving to 'C' well after 45ms produces 0 new haptics
+        fakeTimeMs = 2_000L
+        scrubber.applyPointerY(rawY = 240f, symbols = symbols, view = spyView, hapticEnabled = false) { selected += it }
+        assertEquals(3, spyView.calls.size)
+        assertEquals(listOf('A', 'B', 'C', 'A', 'B', 'C'), selected)
+    }
+
+    @Test
+    fun `alphabet vibration defaults to on, toggle disables haptics and persists, and reset re-enables`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fontRepo = com.example.data.DefaultFontSettingsRepository(context)
+        val gesturesRepo = DefaultGesturesHintRepository(context)
+        runBlocking {
+            context.launcherDataStore.edit { it.clear() }
+            gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
+        }
+
+        // Default persisted state is enabled = true
+        assertTrue(runBlocking { fontRepo.settings.first().alphabetVibrationEnabled })
+
+        val sampleApps = listOf(
+            InstalledApp("Alpha", "com.test.alpha", "Main"),
+            InstalledApp("Beta", "com.test.beta", "Main"),
+            InstalledApp("Gamma", "com.test.gamma", "Main"),
+            InstalledApp("Delta", "com.test.delta", "Main"),
+            InstalledApp("Omega", "com.test.omega", "Main"),
+        )
+        val appsRepo = object : AppsRepository {
+            override val homeAppKeys: Flow<List<String>> = MutableStateFlow(emptyList())
+            override suspend fun loadInstalledApps(): List<InstalledApp> = sampleApps
+            override suspend fun addHomeApp(componentKey: String): Boolean = false
+            override suspend fun removeHomeApp(componentKey: String) {}
+            override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {}
+            override fun launchApp(app: InstalledApp): Boolean = false
+            override fun openAppInfo(packageName: String) {}
+            override fun uninstallApp(packageName: String) {}
+            override fun isDefaultLauncher(): Boolean = true
+            override fun openHomeSettings() {}
+        }
+        val viewModel = LauncherViewModel(
+            repository = appsRepo,
+            fontSettingsRepository = fontRepo,
+            gesturesHintRepository = gesturesRepo,
+            languageRepository = object : com.example.data.LanguageRepository {
+                override val language: Flow<AppLanguage> = MutableStateFlow(AppLanguage.RUSSIAN)
+                override suspend fun setLanguage(language: AppLanguage) {}
+                override fun getResolvedLanguageBlocking(): AppLanguage = AppLanguage.RUSSIAN
+            },
+        )
+        val spyView = RecordingHapticView(context)
+        val deviceStatus = DeviceStatus(isWifiConnected = true, wifiPercent = 80, batteryPercent = 90)
+
+        composeRule.setContent {
+            val hostView = androidx.compose.ui.platform.LocalView.current
+            androidx.compose.runtime.DisposableEffect(hostView) {
+                var p: android.view.ViewParent? = hostView.parent
+                while (p is androidx.compose.ui.platform.AbstractComposeView) {
+                    p = p.parent
+                }
+                val parentGroup = p as? android.view.ViewGroup
+                if (parentGroup != null && spyView.parent == null) {
+                    parentGroup.addView(spyView)
+                }
+                onDispose {
+                    (spyView.parent as? android.view.ViewGroup)?.removeView(spyView)
+                }
+            }
+            val uiState by viewModel.uiState.collectAsState()
+            VoidHomeTheme {
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalView provides spyView) {
+                    LauncherScreen(
+                        uiState = uiState,
+                        deviceStatus = deviceStatus,
+                        statusStreams = DeviceStatusStreams(deviceStatus),
+                        onSearchQueryChange = {},
+                        onClearSearch = {},
+                        onLaunchApp = {},
+                        onLaunchTopMatch = {},
+                        onAddToHomeScreen = {},
+                        onRemoveFromHomeScreen = {},
+                        onOpenAppInfo = {},
+                        onUninstallApp = {},
+                        onSelectAppForMenu = {},
+                        onDismissError = {},
+                        onUpdateAlphabetSettingsChange = viewModel::onUpdateAlphabetSettingsChange,
+                        onSetAlphabetVibration = viewModel::onSetAlphabetVibration,
+                        onResetAlphabetSettings = viewModel::onResetAlphabetSettings,
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("alphabet_rail").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val railTouchX = railBounds.left + railBounds.width * 0.65f
+        val rootCenterX = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.center.x
+
+        // Rapid scrub from top letter to bottom letter without advancing SystemClock -> <=1 haptic due to 45ms rate limit
+        spyView.calls.clear()
+        composeRule.onRoot().performTouchInput {
+            down(Offset(railTouchX, railBounds.top + railBounds.height * 0.15f))
+            moveTo(Offset(railTouchX, railBounds.top + railBounds.height * 0.85f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals("Two rapid letter changes within 45ms must produce only 1 haptic", 1, spyView.calls.size)
+        assertEquals(android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK to 0, spyView.calls.first())
+
+        // Advance SystemClock by 50ms and scrub again -> 2nd haptic fires
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(50))
+        composeRule.onRoot().performTouchInput {
+            down(Offset(railTouchX, railBounds.top + railBounds.height * 0.15f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(2, spyView.calls.size)
+
+        // Dismiss popup if open, then open Settings Hub -> Alphabet
+        composeRule.onRoot().performTouchInput { click(Offset(rootCenterX * 0.3f, railBounds.center.y)) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_alphabet").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Verify Russian label and default checked state
+        composeRule.onNodeWithTag("alphabet_vibration_row").assertTextContains("Вибрация алфавита")
+        composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOn()
+
+        // Toggle OFF -> persists false, Reset button becomes enabled
+        composeRule.onNodeWithTag("alphabet_vibration_switch").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOff()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            !runBlocking { fontRepo.settings.first().alphabetVibrationEnabled }
+        }
+
+        // Close dialog and scrub after >45ms -> NO haptic when disabled
+        composeRule.onNodeWithTag("alphabet_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_close").performClick()
+        composeRule.waitForIdle()
+
+        spyView.calls.clear()
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(100))
+        composeRule.onRoot().performTouchInput {
+            down(Offset(railTouchX, railBounds.top + railBounds.height * 0.2f))
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(60))
+            moveTo(Offset(railTouchX, railBounds.top + railBounds.height * 0.8f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals("Disabled toggle must suppress all alphabet haptics", 0, spyView.calls.size)
+
+        // Re-open Alphabet settings and click "Сбросить алфавит" -> re-enables vibration & persists true
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_alphabet").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("alphabet_reset_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOn()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            runBlocking { fontRepo.settings.first().alphabetVibrationEnabled }
+        }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "ru-w360dp-h900dp-xhdpi")
+class AdaptiveHomeLimitRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private class MemoryAppsRepository(
+        private val apps: List<InstalledApp>,
+        initialHomeKeys: List<String> = emptyList(),
+    ) : AppsRepository {
+        private val keys = MutableStateFlow(initialHomeKeys)
+        override val homeAppKeys: Flow<List<String>> = keys
+        override suspend fun loadInstalledApps(): List<InstalledApp> = apps
+        override suspend fun addHomeApp(componentKey: String): Boolean = addHomeApp(componentKey, com.example.data.DEFAULT_HOME_APPS_LIMIT)
+        override suspend fun addHomeApp(componentKey: String, maxHomeApps: Int): Boolean {
+            val current = keys.value.toMutableList()
+            if (componentKey in current) return true
+            if (current.size >= maxHomeApps.coerceAtLeast(com.example.data.MIN_HOME_APPS_LIMIT)) return false
+            current.add(componentKey)
+            keys.value = current
+            return true
+        }
+        override suspend fun removeHomeApp(componentKey: String) {
+            keys.value = keys.value.filterNot { it == componentKey }
+        }
+        override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {
+            keys.value = orderedKeys.filter { it.isNotBlank() }.distinct()
+        }
+        override fun launchApp(app: InstalledApp): Boolean = true
+        override fun openAppInfo(packageName: String) {}
+        override fun uninstallApp(packageName: String) {}
+        override fun isDefaultLauncher(): Boolean = true
+        override fun openHomeSettings() {}
+    }
+
+    @Test
+    fun `adaptive home limit matches 8 on 360x640, more than 8 on 360x825, and min 3 on 360x300`() {
+        // Pure formula checks (including SM-J500H 24dp status bar & 0dp hardware nav bar)
+        assertEquals(8, com.example.ui.computeAdaptiveHomeAppLimit(640f - 154f - 66f))
+        assertEquals(8, com.example.ui.computeAdaptiveHomeAppLimit(640f - 24f - 154f - 66f))
+        assertEquals(12, com.example.ui.computeAdaptiveHomeAppLimit(825f - 154f - 66f))
+        assertEquals(11, com.example.ui.computeAdaptiveHomeAppLimit(825f - 24f - 48f - 154f - 66f))
+        assertEquals(3, com.example.ui.computeAdaptiveHomeAppLimit(300f - 154f - 66f))
+        assertEquals(3, com.example.ui.computeAdaptiveHomeAppLimit(0f))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gesturesRepo = DefaultGesturesHintRepository(context)
+        runBlocking {
+            gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
+        }
+        val apps = (1..14).map { i -> InstalledApp("App$i", "com.adaptive.app$i", "Main") } +
+            InstalledApp("Zulu", "com.adaptive.zulu", "Main")
+        val initial8 = (1..8).map { "com.adaptive.app$it/Main" }
+        val repo = MemoryAppsRepository(apps = apps, initialHomeKeys = initial8)
+        val viewModel = LauncherViewModel(
+            repository = repo,
+            gesturesHintRepository = gesturesRepo,
+        )
+        var screenHeightDp by mutableStateOf(640.dp)
+        val status = DeviceStatus(isWifiConnected = true, wifiPercent = 80, batteryPercent = 90)
+
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            VoidHomeTheme {
+                Box(modifier = Modifier.size(width = 360.dp, height = screenHeightDp)) {
+                    LauncherScreen(
+                        uiState = state,
+                        deviceStatus = status,
+                        statusStreams = DeviceStatusStreams(status),
+                        onSearchQueryChange = viewModel::onSearchQueryChange,
+                        onClearSearch = viewModel::clearSearch,
+                        onLaunchApp = viewModel::launchApp,
+                        onLaunchTopMatch = viewModel::launchTopMatch,
+                        onAddToHomeScreen = viewModel::addToHomeScreen,
+                        onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                        onMoveHomeAppUp = viewModel::moveHomeAppUp,
+                        onMoveHomeAppDown = viewModel::moveHomeAppDown,
+                        onMoveHomeAppToTop = viewModel::moveHomeAppToTop,
+                        onMoveHomeAppToEnd = viewModel::moveHomeAppToEnd,
+                        onOpenAppInfo = viewModel::openAppInfo,
+                        onUninstallApp = viewModel::uninstallApp,
+                        onSelectAppForMenu = viewModel::selectAppForMenu,
+                        onDismissError = viewModel::dismissError,
+                        onHomeAppLimitChanged = viewModel::onHomeAppLimitChanged,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. 360x640dp -> limit == 8, Zulu cannot be added and subtitle reads 8
+        assertEquals(8, viewModel.uiState.value.homeAppLimit)
+        assertEquals(8, viewModel.uiState.value.homeApps.size)
+        assertFalse(viewModel.uiState.value.canAddMoreHomeApps)
+
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            swipe(
+                start = Offset(centerX, centerY),
+                end = Offset(centerX, bottom - 2f),
+                durationMillis = 100,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("popup_app_com.adaptive.zulu").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_add_to_home").assertIsNotEnabled()
+        composeRule.onNodeWithText("Выбрано максимум 8 приложений").assertIsDisplayed()
+        composeRule.onNodeWithTag("popup_dismiss_scrim").performClick()
+        composeRule.waitForIdle()
+
+        // 2. Grow to 360x825dp (Redmi A3) -> limit > 8 (12), 9th and 10th apps can be added
+        screenHeightDp = 825.dp
+        composeRule.waitForIdle()
+        assertEquals(12, viewModel.uiState.value.homeAppLimit)
+        assertTrue(viewModel.uiState.value.homeAppLimit > 8)
+        assertTrue(viewModel.uiState.value.canAddMoreHomeApps)
+
+        viewModel.addToHomeScreen(apps[8]) // App9
+        viewModel.addToHomeScreen(apps[9]) // App10
+        composeRule.waitForIdle()
+        assertEquals(10, viewModel.uiState.value.homeApps.size)
+        composeRule.onNodeWithTag("home_item_com.adaptive.app10").assertIsDisplayed()
+
+        // 3. Shrink to 360x300dp (small cover screen / split screen) -> limit == 3 (min clamped >= 3)
+        screenHeightDp = 300.dp
+        composeRule.waitForIdle()
+        assertEquals(3, viewModel.uiState.value.homeAppLimit)
+        assertEquals(3, viewModel.uiState.value.homeApps.size)
+        assertFalse(viewModel.uiState.value.canAddMoreHomeApps)
+        // Stored list is untouched (still 10 apps!)
+        assertEquals(10, viewModel.uiState.value.allPinnedApps.size)
+
+        // Search input still works and blocks adding with "Выбрано максимум 3 приложений"
+        composeRule.onNodeWithTag("search_field").performTextInput("Zulu")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_item_com.adaptive.zulu").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_add_to_home").assertIsNotEnabled()
+        composeRule.onNodeWithText("Выбрано максимум 3 приложений").assertIsDisplayed()
+
+        // Close menu & resize back to 825dp -> search query retained cleanly (no activity restart / state loss) and clearing reveals all 10
+        viewModel.selectAppForMenu(null)
+        screenHeightDp = 825.dp
+        composeRule.waitForIdle()
+        assertEquals("Zulu", viewModel.uiState.value.searchQuery)
+        composeRule.onNodeWithTag("clear_search_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(10, viewModel.uiState.value.homeApps.size)
+        composeRule.onNodeWithTag("home_item_com.adaptive.app10").assertIsDisplayed()
+    }
+
+    @Test
+    fun `saved list of 10 in DataStore shows 8 at 640dp, preserves order on reorder, restores 10 at 825dp, and formats EN string`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val enContext = createLocalizedContext(context, AppLanguage.ENGLISH)
+        assertEquals("Maximum of 3 apps selected", enContext.getString(R.string.home_limit_reached, 3))
+        assertEquals("Maximum of 12 apps selected", enContext.getString(R.string.home_limit_reached, 12))
+
+        val gesturesRepo = DefaultGesturesHintRepository(context)
+        val appsRepo = com.example.data.AndroidAppsRepository(context)
+        val apps = (1..12).map { i -> InstalledApp("App$i", "com.store.app$i", "Main") }
+        val tenKeys = (1..10).map { "com.store.app$it/Main" }
+
+        runBlocking {
+            context.launcherDataStore.edit { it.clear() }
+            gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
+            appsRepo.saveHomeAppOrder(tenKeys)
+        }
+        // DataStore stores all 10 keys without truncating at 8
+        assertEquals(tenKeys, runBlocking { appsRepo.homeAppKeys.first() })
+
+        val repoWithLoadedApps = object : AppsRepository by appsRepo {
+            override suspend fun loadInstalledApps(): List<InstalledApp> = apps
+        }
+        val viewModel = LauncherViewModel(
+            repository = repoWithLoadedApps,
+            gesturesHintRepository = gesturesRepo,
+        )
+        var screenHeightDp by mutableStateOf(640.dp)
+        val status = DeviceStatus(isWifiConnected = true, wifiPercent = 80, batteryPercent = 90)
+
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            VoidHomeTheme {
+                Box(modifier = Modifier.size(width = 360.dp, height = screenHeightDp)) {
+                    LauncherScreen(
+                        uiState = state,
+                        deviceStatus = status,
+                        statusStreams = DeviceStatusStreams(status),
+                        onSearchQueryChange = viewModel::onSearchQueryChange,
+                        onClearSearch = viewModel::clearSearch,
+                        onLaunchApp = viewModel::launchApp,
+                        onLaunchTopMatch = viewModel::launchTopMatch,
+                        onAddToHomeScreen = viewModel::addToHomeScreen,
+                        onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                        onMoveHomeAppUp = viewModel::moveHomeAppUp,
+                        onMoveHomeAppDown = viewModel::moveHomeAppDown,
+                        onMoveHomeAppToTop = viewModel::moveHomeAppToTop,
+                        onMoveHomeAppToEnd = viewModel::moveHomeAppToEnd,
+                        onOpenAppInfo = viewModel::openAppInfo,
+                        onUninstallApp = viewModel::uninstallApp,
+                        onSelectAppForMenu = viewModel::selectAppForMenu,
+                        onDismissError = viewModel::dismissError,
+                        onHomeAppLimitChanged = viewModel::onHomeAppLimitChanged,
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.homeApps.size == 8
+        }
+
+        // At 640dp: 8 shown, app9 & app10 hidden, DataStore still holds all 10, empty_home_hint not shown, FAVORITES_BUCKET present
+        assertEquals(8, viewModel.uiState.value.homeAppLimit)
+        assertEquals(8, viewModel.uiState.value.homeApps.size)
+        assertEquals(10, runBlocking { appsRepo.homeAppKeys.first().size })
+        composeRule.onNodeWithTag("empty_home_hint").assertDoesNotExist()
+        assertEquals(InstalledApp.FAVORITES_BUCKET, viewModel.uiState.value.indexData.railSymbols.first())
+        composeRule.onNodeWithTag("home_item_com.store.app8").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_item_com.store.app9").assertDoesNotExist()
+
+        // Reorder visible app2 Up, then app4 ToTop, then app2 Down, then app4 ToEnd -> hidden app9 & app10 stay preserved!
+        composeRule.onNodeWithTag("home_item_com.store.app2").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_move_up").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf(2, 1, 3, 4, 5, 6, 7, 8, 9, 10).map { "com.store.app$it/Main" },
+            runBlocking { appsRepo.homeAppKeys.first() },
+        )
+
+        composeRule.onNodeWithTag("home_item_com.store.app4").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_move_to_top").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("home_item_com.store.app2").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_move_down").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("home_item_com.store.app4").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet_move_to_end").performClick()
+        composeRule.waitForIdle()
+
+        val expectedAfterReorder = listOf(1, 2, 3, 5, 6, 7, 8, 9, 10, 4).map { "com.store.app$it/Main" }
+        assertEquals(expectedAfterReorder, runBlocking { appsRepo.homeAppKeys.first() })
+
+        // Expand back to 825dp -> all 10 reappear in exact saved order!
+        screenHeightDp = 825.dp
+        composeRule.waitForIdle()
+        assertEquals(12, viewModel.uiState.value.homeAppLimit)
+        assertEquals(expectedAfterReorder, viewModel.uiState.value.homeApps.map { it.componentKey })
+        composeRule.onNodeWithTag("home_item_com.store.app4").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_item_com.store.app10").assertIsDisplayed()
+    }
+
+    @Test
+    fun `MainActivity declares configChanges to avoid restart on fold rotation and split screen`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val activityInfo = context.packageManager.getActivityInfo(
+            android.content.ComponentName(context, MainActivity::class.java),
+            0,
+        )
+        val requiredFlags = android.content.pm.ActivityInfo.CONFIG_ORIENTATION or
+            android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE or
+            android.content.pm.ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or
+            android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT
+        assertEquals(requiredFlags, activityInfo.configChanges and requiredFlags)
+    }
+}
+
+
