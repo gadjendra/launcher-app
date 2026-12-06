@@ -277,7 +277,9 @@ fun LauncherScreen(
     onSetClockShowDateNearClock: (Boolean) -> Unit = {},
     onResetClockSettings: () -> Unit = {},
     onDismissGesturesHint: () -> Unit = {},
+    onDismissBeerTip: () -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onUpdateSearchBackInterceptor: (canExitSearch: Boolean, exitAction: () -> Unit) -> Unit = { _, _ -> },
     isImeVisibleOverride: Boolean? = null,
 ) {
     val focusManager = LocalFocusManager.current
@@ -328,6 +330,7 @@ fun LauncherScreen(
     var isSettingsHubOpen by remember { mutableStateOf(false) }
     var isLanguageDialogOpen by remember { mutableStateOf(false) }
     var isAboutDialogOpen by remember { mutableStateOf(false) }
+    var isDonateDialogOpen by remember { mutableStateOf(false) }
     var isManualGesturesHintOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(resetOverlaySignal) {
@@ -346,6 +349,7 @@ fun LauncherScreen(
             isSettingsHubOpen = false
             isLanguageDialogOpen = false
             isAboutDialogOpen = false
+            isDonateDialogOpen = false
             isManualGesturesHintOpen = false
             clearSearchFocus()
             keyboardController?.hide()
@@ -363,9 +367,41 @@ fun LauncherScreen(
         }
     }
 
+    val hasOtherDialogOrMenuOpen = isManualGesturesHintOpen ||
+        isDonateDialogOpen ||
+        isAboutDialogOpen ||
+        isLanguageDialogOpen ||
+        isClockDialogOpen ||
+        isFontDialogOpen ||
+        isAlphabetDialogOpen ||
+        isIndicatorColorsDialogOpen ||
+        isBatteryQuickDialogOpen ||
+        isSignalQuickDialogOpen ||
+        isWallpaperDialogOpen ||
+        isIconStyleDialogOpen ||
+        isSettingsHubOpen ||
+        uiState.wallpaperCropSession != null ||
+        uiState.cityPickerState.isOpen ||
+        uiState.selectedAppForMenu != null
+    val showGesturesHintOverlay = uiState.showGesturesHint && !hasOtherDialogOrMenuOpen
+    val showBeerTipOverlay = uiState.showBeerTip && !showGesturesHintOverlay && !hasOtherDialogOrMenuOpen
+    val canSingleBackExitSearch = !hasOtherDialogOrMenuOpen &&
+        !showGesturesHintOverlay &&
+        !showBeerTipOverlay &&
+        selectedBucketState.value == null &&
+        (isImeVisible || isSearchFieldFocused || uiState.searchQuery.isNotEmpty())
+
+    SideEffect {
+        onUpdateSearchBackInterceptor(canSingleBackExitSearch, onExitSearch)
+    }
+
     BackHandler(enabled = true) {
         when {
+            showBeerTipOverlay -> {
+                // One-time tip closes strictly via its "Понятно" / "Got it" button.
+            }
             isManualGesturesHintOpen -> isManualGesturesHintOpen = false
+            isDonateDialogOpen -> isDonateDialogOpen = false
             isAboutDialogOpen -> isAboutDialogOpen = false
             isLanguageDialogOpen -> isLanguageDialogOpen = false
             isClockDialogOpen -> isClockDialogOpen = false
@@ -394,13 +430,9 @@ fun LauncherScreen(
             isSettingsHubOpen -> isSettingsHubOpen = false
             uiState.selectedAppForMenu != null -> onSelectAppForMenu(null)
             selectedBucketState.value != null -> selectedBucketState.value = null
-            isImeVisible -> {
-                // Back #1 while IME is shown: dismiss keyboard only, keep query, results and focus.
-                keyboardController?.hide()
-            }
-            isSearchFieldFocused || uiState.searchQuery.isNotEmpty() -> {
-                // Back #2 while search field is focused (or query non-empty) with IME hidden:
-                // run the exact same exit sequence and transition as close button / tap outside.
+            isImeVisible || isSearchFieldFocused || uiState.searchQuery.isNotEmpty() -> {
+                // Single Back press from any search state (with IME, query, or focus):
+                // exit search completely and return cleanly to the normal home screen.
                 onExitSearch()
             }
             else -> {
@@ -599,22 +631,6 @@ fun LauncherScreen(
                 )
             }
 
-            val showGesturesHintOverlay = uiState.showGesturesHint &&
-                !isManualGesturesHintOpen &&
-                !isSettingsHubOpen &&
-                !isLanguageDialogOpen &&
-                !isClockDialogOpen &&
-                !isFontDialogOpen &&
-                !isAlphabetDialogOpen &&
-                !isIndicatorColorsDialogOpen &&
-                !isBatteryQuickDialogOpen &&
-                !isSignalQuickDialogOpen &&
-                !isIconStyleDialogOpen &&
-                !isWallpaperDialogOpen &&
-                !isAboutDialogOpen &&
-                uiState.wallpaperCropSession == null &&
-                !uiState.cityPickerState.isOpen &&
-                uiState.selectedAppForMenu == null
             if (showGesturesHintOverlay) {
                 GesturesHintCard(
                     onDismiss = onDismissGesturesHint,
@@ -623,6 +639,23 @@ fun LauncherScreen(
                         .statusBarsPadding()
                         .navigationBarsPadding(),
                 )
+            } else if (showBeerTipOverlay) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(VoidBlack.copy(alpha = 0.55f))
+                        .pointerInput(Unit) {
+                            detectTapGestures { }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BeerTipCard(
+                        onDismiss = onDismissBeerTip,
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .navigationBarsPadding(),
+                    )
+                }
             }
         } // closes root Wallpaper Box
     } // closes active typography MaterialTheme
@@ -847,7 +880,8 @@ fun LauncherScreen(
         !isIconStyleDialogOpen &&
         !isWallpaperDialogOpen &&
         uiState.wallpaperCropSession == null &&
-        !isAboutDialogOpen
+        !isAboutDialogOpen &&
+        !isDonateDialogOpen
     if (showSettingsHub) {
         SettingsHubDialog(
             currentLanguage = uiState.currentLanguage,
@@ -874,10 +908,17 @@ fun LauncherScreen(
         )
     }
 
-    if (isAboutDialogOpen && !isManualGesturesHintOpen) {
+    if (isAboutDialogOpen && !isManualGesturesHintOpen && !isDonateDialogOpen) {
         AboutVoidHomeDialog(
             onShowGesturesHint = { isManualGesturesHintOpen = true },
+            onOpenDonate = { isDonateDialogOpen = true },
             onDismiss = { isAboutDialogOpen = false },
+        )
+    }
+
+    if (isDonateDialogOpen) {
+        DonateDialog(
+            onDismiss = { isDonateDialogOpen = false },
         )
     }
 
@@ -4351,7 +4392,7 @@ private fun GesturesHintCard(
 
     Column(
         modifier = modifier
-            .padding(horizontal = 12.dp, vertical = 16.dp)
+            .padding(horizontal = 10.dp, vertical = 16.dp)
             .widthIn(max = 500.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
@@ -4361,7 +4402,7 @@ private fun GesturesHintCard(
                 detectTapGestures { }
             }
             .testTag("gestures_hint_card")
-            .padding(horizontal = 16.dp, vertical = 18.dp),
+            .padding(horizontal = 14.dp, vertical = 18.dp),
     ) {
         Text(
             text = stringResource(R.string.gestures_hint_title),
@@ -4399,7 +4440,8 @@ private fun GesturesHintCard(
                 ) {
                     val candidates = listOf(
                         17f, 16.5f, 16f, 15.5f, 15f,
-                        14.5f, 14f, 13.5f, 13f, 12.5f, 12f,
+                        14.5f, 14f, 13.5f, 13f, 12.5f,
+                        12f, 11.5f, 11f, 10.5f, 10f,
                     )
                     candidates.firstOrNull { sizeSp ->
                         val candidateStyle = baseLineStyle.copy(
@@ -4416,7 +4458,7 @@ private fun GesturesHintCard(
                             )
                             measured.lineCount == 1 && !measured.hasVisualOverflow
                         }
-                    } ?: 12f
+                    } ?: 10f
                 }
                 val lineStyle = baseLineStyle.copy(
                     fontSize = lineFontSizeSp.sp,
@@ -4457,6 +4499,79 @@ private fun GesturesHintCard(
                 .clickable(onClick = onDismiss)
                 .padding(horizontal = 16.dp, vertical = 14.dp)
                 .testTag("gestures_hint_confirm_button"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.gestures_hint_confirm),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp,
+                ),
+                color = PureWhite,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BeerTipCard(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .padding(horizontal = 16.dp, vertical = 20.dp)
+            .widthIn(max = 460.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(ObsidianSurface)
+            .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
+            .pointerInput(Unit) {
+                detectTapGestures { }
+            }
+            .testTag("beer_tip_card")
+            .padding(horizontal = 18.dp, vertical = 18.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .clip(RoundedCornerShape(14.dp))
+                .background(VoidBlack)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 18.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.beer_tip_message),
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 17.sp,
+                    lineHeight = 24.sp,
+                ),
+                color = PureWhite,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("beer_tip_message"),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ObsidianSurfaceVariant)
+                .border(
+                    width = 1.dp,
+                    color = PureWhite.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .testTag("beer_tip_confirm_button"),
             contentAlignment = Alignment.Center,
         ) {
             Text(

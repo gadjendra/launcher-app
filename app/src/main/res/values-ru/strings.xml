@@ -200,9 +200,16 @@
     <string name="clock_preview_date_fallback">ВС, 29 НОЯ</string>
     <string name="gestures_hint_title">Жесты</string>
     <string name="gestures_hint_line_clock">Долгое нажатие на часы — меню часов</string>
-    <string name="gestures_hint_line_battery">На заряд — меню заряда</string>
-    <string name="gestures_hint_line_signal">На сеть и Wi-Fi — меню сети</string>
-    <string name="gestures_hint_line_gear">На шестерёнку — настройки</string>
-    <string name="gestures_hint_line_empty">На пустое место — обои</string>
+    <string name="gestures_hint_line_battery">Долгое нажатие на заряд — меню заряда</string>
+    <string name="gestures_hint_line_signal">Долгое нажатие на сеть и Wi-Fi — меню сети</string>
+    <string name="gestures_hint_line_gear">Долгое нажатие на шестерёнку — настройки</string>
+    <string name="gestures_hint_line_empty">Долгое нажатие на пустое место — обои</string>
     <string name="gestures_hint_confirm">Понятно</string>
+    <string name="about_donate_beer">На пиво разработчику</string>
+    <string name="donate_dialog_title">На пиво разработчику</string>
+    <string name="donate_dialog_message">Если лаунчер вам нравится, можно угостить разработчика пивом. Заранее спасибо!</string>
+    <string name="donate_open_paypal">Открыть PayPal</string>
+    <string name="donate_email_copy_hint">Долгое нажатие, чтобы скопировать</string>
+    <string name="donate_email_copied">Адрес скопирован</string>
+    <string name="beer_tip_message">Совет: в меню шестерёнки → «О программе» есть пункт «На пиво разработчику» — если понравилось, угостите автора</string>
 </resources>

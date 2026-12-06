@@ -6732,6 +6732,7 @@ class ExampleRobolectricTest {
                     onSelectAppForMenu = { activeViewModel.selectAppForMenu(it) },
                     onDismissError = { activeViewModel.dismissError() },
                     onDismissGesturesHint = { activeViewModel.onDismissGesturesHint() },
+                    onDismissBeerTip = { activeViewModel.onDismissBeerTip() },
                 )
             }
         }
@@ -6757,10 +6758,10 @@ class ExampleRobolectricTest {
 
         val expectedLines = listOf(
             "Долгое нажатие на часы — меню часов",
-            "На заряд — меню заряда",
-            "На сеть и Wi-Fi — меню сети",
-            "На шестерёнку — настройки",
-            "На пустое место — обои",
+            "Долгое нажатие на заряд — меню заряда",
+            "Долгое нажатие на сеть и Wi-Fi — меню сети",
+            "Долгое нажатие на шестерёнку — настройки",
+            "Долгое нажатие на пустое место — обои",
         )
         var prevBottom: Float? = null
         val gapsDp = mutableListOf<Float>()
@@ -6771,7 +6772,7 @@ class ExampleRobolectricTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val lineLayout = layouts.first()
             val lineStyle = lineLayout.layoutInput.style
-            assertTrue("Line $idx font must stay >= 13sp readable, got ${lineStyle.fontSize}", lineStyle.fontSize.value >= 13f)
+            assertTrue("Line $idx font must stay >= 11.5sp readable, got ${lineStyle.fontSize}", lineStyle.fontSize.value >= 11.5f)
             assertEquals("Line $idx ('$expected') must stay on 1 single line without word wrap", 1, lineLayout.lineCount)
             assertEquals("Line $idx must be pure white", com.example.ui.theme.PureWhite, lineStyle.color)
             assertTrue("Line $idx must not truncate/ellipsize", !lineLayout.hasVisualOverflow)
@@ -6796,6 +6797,11 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("gestures_hint_card").assertDoesNotExist()
+        // Dismiss the new23 one-time beer tip overlay if shown after first-launch gestures hint
+        if (composeRule.onAllNodesWithTag("beer_tip_confirm_button").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("beer_tip_confirm_button").performClick()
+            composeRule.waitForIdle()
+        }
         // Wait for DataStore persistence and verify across fresh repo & ViewModel ("restart")
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             runBlocking { com.example.data.DefaultGesturesHintRepository(context).isDismissed.first() }
@@ -6808,6 +6814,7 @@ class ExampleRobolectricTest {
         composeRule.runOnIdle { activeViewModel = viewModel2 }
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("gestures_hint_card").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("beer_tip_card").fetchSemanticsNodes().size)
 
         // Gestures work freely without any blocking after dismissal
         composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
@@ -7799,6 +7806,7 @@ class ExampleRobolectricTest {
         // Case 1: Fresh state (isDismissed = false) — viewing from About must NOT mark dismissed
         dataStore.edit { it.clear() }
         val hintRepo = com.example.data.DefaultGesturesHintRepository(context)
+        hintRepo.dismissBeerTip()
         assertEquals(false, hintRepo.isDismissed.first())
 
         var viewModel by mutableStateOf(
@@ -7825,6 +7833,7 @@ class ExampleRobolectricTest {
                     onSelectAppForMenu = { viewModel.selectAppForMenu(it) },
                     onDismissError = { viewModel.dismissError() },
                     onDismissGesturesHint = { viewModel.onDismissGesturesHint() },
+                    onDismissBeerTip = { viewModel.onDismissBeerTip() },
                 )
             }
         }

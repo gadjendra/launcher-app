@@ -7,12 +7,15 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.activity.viewModels
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -21,11 +24,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.data.AndroidAppsRepository
 import com.example.data.AppLanguage
 import com.example.data.DefaultClockSettingsRepository
@@ -117,8 +124,19 @@ class MainActivity : ComponentActivity() {
 
         registerPackageReceiver()
 
-        setContent {
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        var canSingleBackExitSearch = false
+        var exitSearchFromPreIme: () -> Unit = {}
+
+        window.decorView.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeViewModelStoreOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+            decor.setViewTreeOnBackPressedDispatcherOwner(this)
+        }
+
+        val composeView = ComposeView(this).apply {
+            setContent {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             LaunchedEffect(uiState.currentLanguage) {
                 statusMonitor.setAppLanguage(uiState.currentLanguage)
             }
@@ -208,6 +226,11 @@ class MainActivity : ComponentActivity() {
                     onSetClockShowDateNearClock = viewModel::onSetClockShowDateNearClock,
                     onResetClockSettings = viewModel::onResetClockSettings,
                     onDismissGesturesHint = viewModel::onDismissGesturesHint,
+                    onDismissBeerTip = viewModel::onDismissBeerTip,
+                    onUpdateSearchBackInterceptor = { canExit, exitAction ->
+                        canSingleBackExitSearch = canExit
+                        exitSearchFromPreIme = exitAction
+                    },
                     onSelectLanguage = { selected ->
                         lifecycleScope.launch {
                             viewModel.setLanguageAndAwait(selected)
@@ -233,6 +256,20 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        }
+
+        val preImeContainer = PreImeBackContainer(
+            context = this,
+            shouldExitSearchOnBack = { canSingleBackExitSearch },
+            onExitSearchPreIme = { exitSearchFromPreIme() },
+        ).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            addView(composeView)
+        }
+        setContentView(preImeContainer)
 
         if (pendingLanguageHomeRelaunch.compareAndSet(true, false)) {
             val homeIntent = createHomeLauncherIntent()
@@ -317,6 +354,34 @@ class MainActivity : ComponentActivity() {
                     Intent.FLAG_ACTIVITY_NO_ANIMATION,
             )
         }
+
+    private class PreImeBackContainer(
+        context: Context,
+        private val shouldExitSearchOnBack: () -> Boolean,
+        private val onExitSearchPreIme: () -> Unit,
+    ) : FrameLayout(context) {
+        private var pendingSearchBackDown = false
+
+        override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    pendingSearchBackDown = shouldExitSearchOnBack()
+                    if (pendingSearchBackDown) {
+                        return true
+                    }
+                } else if (event.action == KeyEvent.ACTION_UP) {
+                    if (pendingSearchBackDown) {
+                        pendingSearchBackDown = false
+                        if (!event.isCanceled && shouldExitSearchOnBack()) {
+                            onExitSearchPreIme()
+                        }
+                        return true
+                    }
+                }
+            }
+            return super.dispatchKeyEventPreIme(event)
+        }
+    }
 
     private companion object {
         val pendingLanguageHomeRelaunch = AtomicBoolean(false)

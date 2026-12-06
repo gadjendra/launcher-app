@@ -1,10 +1,15 @@
 package com.example.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +31,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.SportsBar
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -41,6 +48,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,8 +61,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
@@ -255,6 +269,7 @@ private fun SettingsHubRow(
 internal fun AboutVoidHomeDialog(
     onDismiss: () -> Unit,
     onShowGesturesHint: () -> Unit = {},
+    onOpenDonate: () -> Unit = {},
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -358,6 +373,246 @@ internal fun AboutVoidHomeDialog(
                     contentDescription = null,
                     tint = MutedSilver,
                     modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(VoidBlack)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenDonate)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag("about_donate_button"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SportsBar,
+                    contentDescription = null,
+                    tint = SoftWhite,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.about_donate_beer),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PureWhite,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MutedSilver,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+internal const val DONATE_PAYPAL_EMAIL = "themakara2@gmail.com"
+internal const val DONATE_PAYPAL_DIRECT_URL =
+    "https://www.paypal.com/donate/?business=themakara2%40gmail.com&item_name=Void+Home"
+internal const val DONATE_PAYPAL_FALLBACK_URL = "https://www.paypal.com/"
+
+internal fun openPayPalDonate(context: Context) {
+    val directIntent = Intent(Intent.ACTION_VIEW, Uri.parse(DONATE_PAYPAL_DIRECT_URL)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val launchedDirect = runCatching {
+        context.startActivity(directIntent)
+    }.isSuccess
+    if (!launchedDirect) {
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(DONATE_PAYPAL_FALLBACK_URL)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(fallbackIntent)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun DonateDialog(
+    onDismiss: () -> Unit,
+    onOpenPayPal: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    var emailCopied by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
+                .testTag("donate_dialog")
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.donate_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 22.sp,
+                        lineHeight = 28.sp,
+                    ),
+                    color = PureWhite,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("donate_dialog_title"),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("donate_dialog_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_dialog),
+                        tint = SoftWhite,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(VoidBlack)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.donate_dialog_message),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 17.sp,
+                        lineHeight = 23.sp,
+                    ),
+                    color = PureWhite,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("donate_dialog_message"),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianSurfaceVariant)
+                        .border(
+                            width = 1.dp,
+                            color = PureWhite.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText("PayPal", DONATE_PAYPAL_EMAIL),
+                                )
+                                emailCopied = true
+                            },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("donate_email_box"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = DONATE_PAYPAL_EMAIL,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("donate_email_text"),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.donate_email_copy_hint),
+                            tint = SoftWhite,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = if (emailCopied) {
+                            stringResource(R.string.donate_email_copied)
+                        } else {
+                            stringResource(R.string.donate_email_copy_hint)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (emailCopied) PureWhite else MutedSilver,
+                        modifier = Modifier.testTag("donate_email_copy_status"),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianSurfaceVariant)
+                    .border(
+                        width = 1.dp,
+                        color = PureWhite.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    .clickable {
+                        if (onOpenPayPal != null) {
+                            onOpenPayPal()
+                        } else {
+                            openPayPalDonate(context)
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("donate_open_paypal_button"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.donate_open_paypal),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 18.sp,
+                        lineHeight = 24.sp,
+                    ),
+                    color = PureWhite,
+                    textAlign = TextAlign.Center,
                 )
             }
         }

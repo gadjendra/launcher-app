@@ -205,4 +205,11 @@
     <string name="gestures_hint_line_gear">Long press the gear icon — settings</string>
     <string name="gestures_hint_line_empty">Long press empty space — wallpaper</string>
     <string name="gestures_hint_confirm">Got it</string>
+    <string name="about_donate_beer">Buy the developer a beer</string>
+    <string name="donate_dialog_title">Buy the developer a beer</string>
+    <string name="donate_dialog_message">If you enjoy the launcher, you can buy the developer a beer. Thank you in advance!</string>
+    <string name="donate_open_paypal">Open PayPal</string>
+    <string name="donate_email_copy_hint">Long press to copy</string>
+    <string name="donate_email_copied">Address copied</string>
+    <string name="beer_tip_message">Tip: in the gear menu → “About” there is “Buy the developer a beer” — if you enjoy the app, feel free to treat the author</string>
 </resources>

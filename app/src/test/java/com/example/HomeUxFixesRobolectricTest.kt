@@ -1,11 +1,14 @@
 package com.example
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.os.Looper
+import android.view.KeyEvent
 import android.provider.Settings
 import android.telephony.ServiceState
 import android.telephony.TelephonyManager
@@ -30,11 +33,13 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -74,6 +79,7 @@ import com.example.ui.theme.VoidHomeTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -138,12 +144,13 @@ class HomeUxFixesRobolectricTest {
     }
 
     @Test
-    fun `search handles two Back dispatches then stays resumed home on third Back`() {
+    fun `single Back press exits search from IME or focused states and stays resumed home afterwards`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val gesturesRepo = DefaultGesturesHintRepository(context)
         runBlocking {
             context.launcherDataStore.edit { it.clear() }
             gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
         }
         prepareMainActivityTestApps(context)
 
@@ -157,30 +164,19 @@ class HomeUxFixesRobolectricTest {
 
             val initialSearchBounds = composeRule.onNodeWithTag("search_bar_container").fetchSemanticsNode().boundsInRoot
 
+            // 1. Search with query & visible IME -> ONE Back via OnBackPressedDispatcher exits completely
             composeRule.onNodeWithTag("search_field").performClick()
             composeRule.onNodeWithTag("search_field").performTextInput("Alpha")
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
 
-            // Simulate visible IME on search
             dispatchImeBottomInsets(activity, 520)
             composeRule.waitForIdle()
 
-            // Back #1: while IME is shown -> activity stays resumed and search query/results stay intact
             activity.onBackPressedDispatcher.onBackPressed()
-            composeRule.waitForIdle()
-            assertEquals(Lifecycle.State.RESUMED, scenario.state)
-            assertFalse(activity.isFinishing)
-            composeRule.onNodeWithTag("search_results_list").assertIsDisplayed()
-            composeRule.onNodeWithTag("search_field").assertTextContains("Alpha")
-
-            // IME is now hidden while search field remains focused with query
             dispatchImeBottomInsets(activity, 0)
             composeRule.waitForIdle()
 
-            // Back #2: clears search query & focus and closes search results
-            activity.onBackPressedDispatcher.onBackPressed()
-            composeRule.waitForIdle()
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
             assertFalse(activity.isFinishing)
             composeRule.onNodeWithTag("search_results_list").assertDoesNotExist()
@@ -195,7 +191,28 @@ class HomeUxFixesRobolectricTest {
             assertEquals(initialSearchBounds.right, restoredSearchBounds.right, 2f)
             assertEquals(initialSearchBounds.top, restoredSearchBounds.top, 2f)
 
-            // Back #3: plain home screen consumes Back and keeps MainActivity resumed & not finishing
+            // 2. Search with IME visible & empty query -> ONE pre-IME KEYCODE_BACK event exits completely without IME swallowing it
+            composeRule.onNodeWithTag("search_field").performClick()
+            composeRule.waitForIdle()
+            dispatchImeBottomInsets(activity, 520)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("clear_search_button").assertIsDisplayed()
+
+            activity.runOnUiThread {
+                val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+                val up = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)
+                assertTrue("Pre-IME DOWN must be intercepted while search is active", activity.window.decorView.dispatchKeyEventPreIme(down))
+                assertTrue("Pre-IME UP must be intercepted while search is active", activity.window.decorView.dispatchKeyEventPreIme(up))
+            }
+            dispatchImeBottomInsets(activity, 0)
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("clear_search_button").assertDoesNotExist()
+            composeRule.onNodeWithTag("search_field").assertIsNotFocused()
+            composeRule.onNodeWithTag("clock_text").assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
+
+            // 3. Plain home screen consumes Back and keeps MainActivity resumed & not finishing
             activity.onBackPressedDispatcher.onBackPressed()
             composeRule.waitForIdle()
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
@@ -215,6 +232,7 @@ class HomeUxFixesRobolectricTest {
         runBlocking {
             context.launcherDataStore.edit { it.clear() }
             gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
         }
         prepareMainActivityTestApps(context)
 
@@ -325,7 +343,7 @@ class HomeUxFixesRobolectricTest {
     }
 
     @Test
-    fun `English gestures hint rows keep Long press and every Russian gesture row starts with uppercase`() {
+    fun `English gestures hint rows keep Long press and every Russian gesture row starts with Долгое нажатие на`() {
         val baseContext = ApplicationProvider.getApplicationContext<Context>()
         val enContext = createLocalizedContext(baseContext, AppLanguage.ENGLISH)
         val ruContext = createLocalizedContext(baseContext, AppLanguage.RUSSIAN)
@@ -346,16 +364,74 @@ class HomeUxFixesRobolectricTest {
 
         val expectedRu = listOf(
             R.string.gestures_hint_line_clock to "Долгое нажатие на часы — меню часов",
-            R.string.gestures_hint_line_battery to "На заряд — меню заряда",
-            R.string.gestures_hint_line_signal to "На сеть и Wi-Fi — меню сети",
-            R.string.gestures_hint_line_gear to "На шестерёнку — настройки",
-            R.string.gestures_hint_line_empty to "На пустое место — обои",
+            R.string.gestures_hint_line_battery to "Долгое нажатие на заряд — меню заряда",
+            R.string.gestures_hint_line_signal to "Долгое нажатие на сеть и Wi-Fi — меню сети",
+            R.string.gestures_hint_line_gear to "Долгое нажатие на шестерёнку — настройки",
+            R.string.gestures_hint_line_empty to "Долгое нажатие на пустое место — обои",
         )
         expectedRu.forEach { (resId, expected) ->
             val ruText = ruContext.getString(resId)
-            assertTrue("Expected RU line '$ruText' to start with uppercase letter", ruText.first().isUpperCase())
+            assertTrue("Expected RU line '$ruText' to start with 'Долгое нажатие на '", ruText.startsWith("Долгое нажатие на "))
             assertEquals(expected, ruText)
             assertFalse("RU row must not contain 'Long press'", ruText.contains("Long press"))
+        }
+    }
+
+    @Test
+    fun `first-launch beer tip shows once in MainActivity, closes strictly by confirm button, and persists across launches`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gesturesRepo = DefaultGesturesHintRepository(context)
+        runBlocking {
+            context.launcherDataStore.edit { it.clear() }
+            // Simulate upgrading user who already dismissed Gestures hint in an earlier build
+            gesturesRepo.dismiss()
+        }
+        prepareMainActivityTestApps(context)
+
+        // Launch #1: one-time beer tip dialog shows
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("beer_tip_card").fetchSemanticsNodes().isNotEmpty()
+            }
+            lateinit var activity: MainActivity
+            scenario.onActivity { activity = it }
+
+            val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+            val cardBounds = composeRule.onNodeWithTag("beer_tip_card").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val confirmBounds = composeRule.onNodeWithTag("beer_tip_confirm_button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("Tip card must stay completely on screen", cardBounds.bottom <= rootBounds.bottom && cardBounds.top >= 0f)
+            assertTrue("Tip confirm button must stay completely visible", confirmBounds.bottom <= cardBounds.bottom && confirmBounds.bottom <= rootBounds.bottom)
+            composeRule.onNodeWithTag("beer_tip_message").assertTextContains("Buy the developer a beer", substring = true)
+
+            // Back press must NOT close the one-time tip dialog
+            activity.onBackPressedDispatcher.onBackPressed()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("beer_tip_card").assertIsDisplayed()
+
+            // Tap outside card on scrim must NOT close it
+            composeRule.onRoot().performTouchInput { click(Offset(x = 6f, y = 6f)) }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("beer_tip_card").assertIsDisplayed()
+
+            // Only confirm button closes it and saves flag
+            composeRule.onNodeWithTag("beer_tip_confirm_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("beer_tip_card").assertDoesNotExist()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                runBlocking { gesturesRepo.isBeerTipDismissed.first() }
+            }
+            val savedPrefs = runBlocking { context.launcherDataStore.data.first().asMap().toString() }
+            assertTrue("Expected beer_tip_v23_dismissed=true in $savedPrefs", runBlocking { gesturesRepo.isBeerTipDismissed.first() })
+        }
+
+        // Launch #2: never appears again
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("search_field").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("beer_tip_card").fetchSemanticsNodes().size)
         }
     }
 }
@@ -846,5 +922,102 @@ class HomeSearchModeRobolectricTest {
         constrainedConfirmNode.performClick()
         composeRule.waitForIdle()
         assertEquals(1, dismissClicks)
+    }
+
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
+    @Test
+    fun `About dialog shows Buy beer below gestures hint, opens Donate dialog, copies email on long press, and launches PayPal`() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val ruContext = createLocalizedContext(baseContext, AppLanguage.RUSSIAN)
+        val enContext = createLocalizedContext(baseContext, AppLanguage.ENGLISH)
+
+        assertEquals(
+            "Совет: в меню шестерёнки → «О программе» есть пункт «На пиво разработчику» — если понравилось, угостите автора",
+            ruContext.getString(R.string.beer_tip_message),
+        )
+        assertTrue(enContext.getString(R.string.about_donate_beer).isNotBlank())
+        assertTrue(enContext.getString(R.string.donate_dialog_message).isNotBlank())
+        assertEquals("Open PayPal", enContext.getString(R.string.donate_open_paypal))
+
+        val deviceStatus = DeviceStatus(
+            timeText = "12:34",
+            dateText = "ВС, 6 ДЕК",
+            operatorName = "TestNet",
+            networkType = "4G",
+            cellularBars = 3,
+            cellularPercent = 75,
+            isCellularRegistered = true,
+            isWifiConnected = true,
+            wifiPercent = 80,
+            batteryPercent = 90,
+        )
+
+        val appShadow = Shadows.shadowOf(baseContext as android.app.Application)
+        while (appShadow.nextStartedActivity != null) {
+            // drain prior intents
+        }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalContext provides ruContext) {
+                VoidHomeTheme {
+                    LauncherScreen(
+                        uiState = com.example.ui.LauncherUiState(),
+                        deviceStatus = deviceStatus,
+                        statusStreams = DeviceStatusStreams(deviceStatus),
+                        onSearchQueryChange = {},
+                        onClearSearch = {},
+                        onLaunchApp = {},
+                        onLaunchTopMatch = {},
+                        onAddToHomeScreen = {},
+                        onRemoveFromHomeScreen = {},
+                        onOpenAppInfo = {},
+                        onUninstallApp = {},
+                        onSelectAppForMenu = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_about").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val gesturesBounds = composeRule.onNodeWithTag("about_show_gestures_hint_button")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val donateRow = composeRule.onNodeWithTag("about_donate_button").assertIsDisplayed()
+        donateRow.assertTextContains("На пиво разработчику")
+        val donateRowBounds = donateRow.fetchSemanticsNode().boundsInRoot
+        assertTrue("Donate item must appear below Gestures hint item", donateRowBounds.top >= gesturesBounds.bottom - 1f)
+
+        donateRow.performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("donate_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("donate_dialog_message").assertTextContains(
+            "Если лаунчер вам нравится, можно угостить разработчика пивом. Заранее спасибо!",
+        )
+        composeRule.onNodeWithTag("donate_email_text", useUnmergedTree = true).assertTextContains("themakara2@gmail.com")
+        composeRule.onNodeWithTag("donate_email_box").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        val clipboard = ruContext.getSystemService(ClipboardManager::class.java)
+        assertEquals("themakara2@gmail.com", clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+        composeRule.onNodeWithTag("donate_email_copy_status", useUnmergedTree = true).assertTextContains("Адрес скопирован")
+
+        composeRule.onNodeWithTag("donate_open_paypal_button")
+            .assertIsDisplayed()
+            .assertTextContains("Открыть PayPal")
+            .performClick()
+        composeRule.waitForIdle()
+
+        val launchedIntent = appShadow.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, launchedIntent?.action)
+        val uriString = launchedIntent?.dataString.orEmpty()
+        assertTrue("Expected PayPal URL, got $uriString", uriString.startsWith("https://www.paypal.com/"))
+        assertTrue("Expected email recipient in PayPal URL, got $uriString", uriString.contains("themakara2%40gmail.com"))
     }
 }

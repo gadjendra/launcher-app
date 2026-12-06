@@ -412,6 +412,7 @@ class LanguageLocalizationRobolectricTest {
         runBlocking {
             fontRepo.updateAlphabetSettings(textSizeSp = 18f, touchWidthDp = 61f)
             gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
         }
 
         val sampleApps = listOf(
@@ -555,6 +556,7 @@ class LanguageLocalizationRobolectricTest {
             fontRepo.selectTextStyle(com.example.data.LauncherTextStyle.OUTLINE)
             fontRepo.updateTextStyleStrength(0.6f)
             gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
         }
 
         val readEra = InstalledApp("ReadEra", "org.readera", "Main")
@@ -705,6 +707,7 @@ class MainActivityAlphabetPersistenceRobolectricTest {
             context.launcherDataStore.edit { it.clear() }
             fontRepo.updateAlphabetSettings(textSizeSp = 19f, touchWidthDp = 61f)
             gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
         }
 
         val shadowPm = org.robolectric.Shadows.shadowOf(context.packageManager)
@@ -798,6 +801,7 @@ class MainActivityAlphabetPersistenceRobolectricTest {
         runBlocking {
             context.launcherDataStore.edit { it.clear() }
             gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
         }
 
         fun findResumedMainActivity(excluding: MainActivity?): MainActivity? =

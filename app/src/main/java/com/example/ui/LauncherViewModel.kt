@@ -110,6 +110,7 @@ data class LauncherUiState(
     val fontSettings: LauncherFontSettings = LauncherFontSettings(),
     val clockSettings: ClockSettings = ClockSettings(),
     val showGesturesHint: Boolean = false,
+    val showBeerTip: Boolean = false,
     val currentLanguage: AppLanguage = AppLanguage.ENGLISH,
 ) {
     val canAddMoreHomeApps: Boolean
@@ -144,6 +145,7 @@ class LauncherViewModel(
     private val isWallpaperLoading = MutableStateFlow(false)
     private val wallpaperCropSession = MutableStateFlow<WallpaperCropSession?>(null)
     private val gesturesHintDismissedLocal = MutableStateFlow(false)
+    private val beerTipDismissedLocal = MutableStateFlow(false)
     private var citySearchJob: Job? = null
     private var wallpaperSaveJob: Job? = null
     private var vignetteSaveJob: Job? = null
@@ -284,12 +286,27 @@ class LauncherViewModel(
         !persistedDismissed && !localDismissed
     }
 
+    private val showBeerTipFlow = combine(
+        gesturesHintRepository.isBeerTipDismissed,
+        beerTipDismissedLocal,
+    ) { persistedDismissed, localDismissed ->
+        !persistedDismissed && !localDismissed
+    }
+
+    private data class ClockHintAndLanguage(
+        val clockSettings: ClockSettings,
+        val showGesturesHint: Boolean,
+        val showBeerTip: Boolean,
+        val language: AppLanguage,
+    )
+
     private val clockAndHintBundle = combine(
         clockSettingsRepository.settings,
         showGesturesHintFlow,
+        showBeerTipFlow,
         languageRepository.language,
-    ) { clockSettings, showGesturesHint, language ->
-        Triple(clockSettings, showGesturesHint, language)
+    ) { clockSettings, showGesturesHint, showBeerTip, language ->
+        ClockHintAndLanguage(clockSettings, showGesturesHint, showBeerTip, language)
     }
 
     private val appearanceUiBundle = combine(
@@ -298,7 +315,7 @@ class LauncherViewModel(
         liveCustomIndicatorColors,
         liveFontOverridesBundle,
         clockAndHintBundle,
-    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet), (clockSettings, showGesturesHint, language) ->
+    ) { indicatorColors, fontSettings, liveCustom, (liveFont, liveStrength, liveAlphabet), clockAndHint ->
         val effectiveIndicator = if (liveCustom != null) {
             indicatorColors.copy(
                 selectedPreset = IndicatorPalettePreset.CUSTOM,
@@ -316,9 +333,10 @@ class LauncherViewModel(
         AppearanceUiBundle(
             indicatorColors = effectiveIndicator,
             fontSettings = effectiveFont,
-            clockSettings = clockSettings,
-            showGesturesHint = showGesturesHint,
-            currentLanguage = language,
+            clockSettings = clockAndHint.clockSettings,
+            showGesturesHint = clockAndHint.showGesturesHint,
+            showBeerTip = clockAndHint.showBeerTip,
+            currentLanguage = clockAndHint.language,
         )
     }
 
@@ -351,6 +369,7 @@ class LauncherViewModel(
             fontSettings = appearance.fontSettings,
             clockSettings = appearance.clockSettings,
             showGesturesHint = appearance.showGesturesHint,
+            showBeerTip = appearance.showBeerTip,
             currentLanguage = appearance.currentLanguage,
         )
     }.stateIn(
@@ -882,6 +901,13 @@ class LauncherViewModel(
         }
     }
 
+    fun onDismissBeerTip() {
+        beerTipDismissedLocal.value = true
+        viewModelScope.launch {
+            gesturesHintRepository.dismissBeerTip()
+        }
+    }
+
     suspend fun setLanguageAndAwait(language: AppLanguage) {
         languageRepository.setLanguage(language)
     }
@@ -1108,6 +1134,7 @@ class LauncherViewModel(
         val fontSettings: LauncherFontSettings,
         val clockSettings: ClockSettings,
         val showGesturesHint: Boolean,
+        val showBeerTip: Boolean,
         val currentLanguage: AppLanguage,
     )
 
