@@ -888,9 +888,6 @@ fun LauncherScreen(
         ) {
             GesturesHintCard(
                 onDismiss = { isManualGesturesHintOpen = false },
-                modifier = Modifier
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
             )
         }
     }
@@ -4349,94 +4346,128 @@ private fun GesturesHintCard(
         stringResource(R.string.gestures_hint_line_gear),
         stringResource(R.string.gestures_hint_line_empty),
     )
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
 
-    BoxWithConstraints(
+    Column(
         modifier = modifier
+            .padding(horizontal = 12.dp, vertical = 16.dp)
+            .widthIn(max = 500.dp)
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 20.dp)
-            .widthIn(max = 520.dp)
-            .fillMaxHeight(0.82f)
             .clip(RoundedCornerShape(20.dp))
             .background(ObsidianSurface)
             .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
             .pointerInput(Unit) {
                 detectTapGestures { }
             }
-            .testTag("gestures_hint_card"),
+            .testTag("gestures_hint_card")
+            .padding(horizontal = 16.dp, vertical = 18.dp),
     ) {
-        val minScrollContentHeight = maxHeight
+        Text(
+            text = stringResource(R.string.gestures_hint_title),
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 24.sp,
+                lineHeight = 30.sp,
+            ),
+            color = PureWhite,
+            modifier = Modifier.testTag("gestures_hint_title"),
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f, fill = false)
+                .clip(RoundedCornerShape(14.dp))
+                .background(VoidBlack)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
                 .verticalScroll(rememberScrollState())
-                .heightIn(min = minScrollContentHeight)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 12.dp, vertical = 16.dp),
         ) {
-            Text(
-                text = stringResource(R.string.gestures_hint_title),
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 26.sp,
-                    lineHeight = 33.sp,
-                ),
-                color = PureWhite,
-                modifier = Modifier.testTag("gestures_hint_title"),
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(VoidBlack)
-                    .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                lines.forEachIndexed { index, line ->
-                    Text(
-                        text = line,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 21.sp,
-                            lineHeight = 28.sp,
-                        ),
-                        color = PureWhite,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("gestures_hint_line_$index"),
+                val availableWidthPx = (constraints.maxWidth - 4).coerceAtLeast(1)
+                val baseLineStyle = MaterialTheme.typography.bodyLarge
+                val lineFontSizeSp = remember(
+                    lines,
+                    availableWidthPx,
+                    baseLineStyle,
+                    density.density,
+                    density.fontScale,
+                ) {
+                    val candidates = listOf(
+                        17f, 16.5f, 16f, 15.5f, 15f,
+                        14.5f, 14f, 13.5f, 13f, 12.5f, 12f,
                     )
+                    candidates.firstOrNull { sizeSp ->
+                        val candidateStyle = baseLineStyle.copy(
+                            fontSize = sizeSp.sp,
+                            lineHeight = (sizeSp * 1.35f).sp,
+                        )
+                        lines.all { line ->
+                            val measured = textMeasurer.measure(
+                                text = line,
+                                style = candidateStyle,
+                                softWrap = true,
+                                maxLines = Int.MAX_VALUE,
+                                constraints = Constraints(maxWidth = availableWidthPx),
+                            )
+                            measured.lineCount == 1 && !measured.hasVisualOverflow
+                        }
+                    } ?: 12f
+                }
+                val lineStyle = baseLineStyle.copy(
+                    fontSize = lineFontSizeSp.sp,
+                    lineHeight = (lineFontSizeSp * 1.35f).sp,
+                )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    lines.forEachIndexed { index, line ->
+                        Text(
+                            text = line,
+                            style = lineStyle,
+                            color = PureWhite,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gestures_hint_line_$index"),
+                        )
+                    }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 58.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ObsidianSurfaceVariant)
-                    .border(
-                        width = 1.dp,
-                        color = PureWhite.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    .clickable(onClick = onDismiss)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .testTag("gestures_hint_confirm_button"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.gestures_hint_confirm),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 20.sp,
-                        lineHeight = 26.sp,
-                    ),
-                    color = PureWhite,
-                    textAlign = TextAlign.Center,
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ObsidianSurfaceVariant)
+                .border(
+                    width = 1.dp,
+                    color = PureWhite.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
                 )
-            }
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .testTag("gestures_hint_confirm_button"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.gestures_hint_confirm),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp,
+                ),
+                color = PureWhite,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

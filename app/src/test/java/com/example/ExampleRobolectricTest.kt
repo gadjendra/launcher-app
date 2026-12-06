@@ -6741,15 +6741,18 @@ class ExampleRobolectricTest {
 
         val cardBounds = composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val minVerticalMarginPx = with(composeRule.density) { 12.dp.toPx() }
         assertTrue("Expected card to span most of screen width", cardBounds.width >= rootBounds.width * 0.85f)
-        assertTrue("Expected card to occupy most of screen height, got ${cardBounds.height}/${rootBounds.height}", cardBounds.height >= rootBounds.height * 0.72f)
+        assertTrue("Expected top margin from top/status bar, got ${cardBounds.top}", cardBounds.top >= minVerticalMarginPx)
+        assertTrue("Expected bottom margin within screen, got cardBottom=${cardBounds.bottom} rootBottom=${rootBounds.bottom}", cardBounds.bottom <= rootBounds.bottom - minVerticalMarginPx)
+        assertTrue("Expected card height to wrap content instead of stretching/overflowing, got ${cardBounds.height}/${rootBounds.height}", cardBounds.height < rootBounds.height * 0.72f)
         composeRule.onNodeWithTag("gestures_hint_title").assertTextEquals("Жесты")
 
         val titleLayouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag("gestures_hint_title", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
         val titleStyle = titleLayouts.first().layoutInput.style
-        assertTrue("Expected title fontSize >= 25.5sp, got ${titleStyle.fontSize}", titleStyle.fontSize.value >= 25.5f)
+        assertTrue("Expected title fontSize >= 22sp, got ${titleStyle.fontSize}", titleStyle.fontSize.value >= 22f)
         assertEquals(com.example.ui.theme.PureWhite, titleStyle.color)
 
         val expectedLines = listOf(
@@ -6760,30 +6763,36 @@ class ExampleRobolectricTest {
             "На пустое место — обои",
         )
         var prevBottom: Float? = null
+        val gapsDp = mutableListOf<Float>()
         expectedLines.forEachIndexed { idx, expected ->
             composeRule.onNodeWithText(expected).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithTag("gestures_hint_line_$idx", useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            val lineStyle = layouts.first().layoutInput.style
-            assertTrue("Line $idx font must stay >= 20.5sp without shrinking, got ${lineStyle.fontSize}", lineStyle.fontSize.value >= 20.5f)
-            assertTrue("Line $idx lineHeight must be >= 27sp, got ${lineStyle.lineHeight}", lineStyle.lineHeight.value >= 27f)
+            val lineLayout = layouts.first()
+            val lineStyle = lineLayout.layoutInput.style
+            assertTrue("Line $idx font must stay >= 13sp readable, got ${lineStyle.fontSize}", lineStyle.fontSize.value >= 13f)
+            assertEquals("Line $idx ('$expected') must stay on 1 single line without word wrap", 1, lineLayout.lineCount)
             assertEquals("Line $idx must be pure white", com.example.ui.theme.PureWhite, lineStyle.color)
-            assertTrue("Line $idx must not truncate/ellipsize", !layouts.first().hasVisualOverflow)
+            assertTrue("Line $idx must not truncate/ellipsize", !lineLayout.hasVisualOverflow)
             val lineBounds = composeRule.onNodeWithTag("gestures_hint_line_$idx", useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot
             if (prevBottom != null) {
                 val gapDp = with(composeRule.density) { (lineBounds.top - prevBottom!!).toDp() }
-                assertTrue("Expected generous spacing between lines, got $gapDp", gapDp >= 10.dp)
+                assertTrue("Expected uniform spacing >= 10dp between lines, got $gapDp", gapDp >= 10.dp)
+                gapsDp += gapDp.value
             }
             prevBottom = lineBounds.bottom
         }
+        assertTrue("Expected uniform gaps across lines: $gapsDp", (gapsDp.max() - gapsDp.min()) <= 2f)
 
         val confirmNode = composeRule.onNodeWithTag("gestures_hint_confirm_button")
-        confirmNode.assertTextEquals("Понятно")
-        val confirmHeightDp = with(composeRule.density) { confirmNode.fetchSemanticsNode().boundsInRoot.height.toDp() }
+        confirmNode.assertIsDisplayed().assertTextEquals("Понятно")
+        val confirmBounds = confirmNode.fetchSemanticsNode().boundsInRoot
+        val confirmHeightDp = with(composeRule.density) { confirmBounds.height.toDp() }
         assertTrue("Confirm button height must be >= 56dp, got $confirmHeightDp", confirmHeightDp >= 55.5.dp)
-        confirmNode.performScrollTo().performClick()
+        assertTrue("Confirm button must stay completely inside card & screen", confirmBounds.bottom <= cardBounds.bottom && confirmBounds.bottom <= rootBounds.bottom - minVerticalMarginPx)
+        confirmNode.performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("gestures_hint_card").assertDoesNotExist()
@@ -7848,7 +7857,7 @@ class ExampleRobolectricTest {
 
         // Case 2: Dismiss one-time hint permanently, then open again from About — stays dismissed (true)
         composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("gestures_hint_confirm_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("gestures_hint_confirm_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gestures_hint_card").assertDoesNotExist()
         composeRule.waitUntil(timeoutMillis = 3_000L) {

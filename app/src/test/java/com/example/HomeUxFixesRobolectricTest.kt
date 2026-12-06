@@ -9,13 +9,19 @@ import android.os.Looper
 import android.provider.Settings
 import android.telephony.ServiceState
 import android.telephony.TelephonyManager
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -29,8 +35,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -759,5 +767,84 @@ class HomeSearchModeRobolectricTest {
         removeNode.performClick()
         composeRule.waitForIdle()
         assertEquals(1, removeClicks)
+    }
+
+    @Test
+    fun `GesturesHintCard keeps every line single-line, wraps content within screen, and pins Confirm button on short height`() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val ruContext = createLocalizedContext(baseContext, AppLanguage.RUSSIAN)
+        val deviceStatus = DeviceStatus(
+            timeText = "12:34",
+            dateText = "ВС, 6 ДЕК",
+            operatorName = "TestNet",
+            networkType = "4G",
+            cellularBars = 3,
+            cellularPercent = 75,
+            isCellularRegistered = true,
+            isWifiConnected = true,
+            wifiPercent = 80,
+            batteryPercent = 90,
+        )
+        var maxContainerHeightDp by mutableStateOf(640.dp)
+        var dismissClicks = 0
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalContext provides ruContext) {
+                VoidHomeTheme {
+                    Box(modifier = Modifier.size(width = 360.dp, height = maxContainerHeightDp)) {
+                        LauncherScreen(
+                            uiState = com.example.ui.LauncherUiState(showGesturesHint = true),
+                            deviceStatus = deviceStatus,
+                            statusStreams = DeviceStatusStreams(deviceStatus),
+                            onSearchQueryChange = {},
+                            onClearSearch = {},
+                            onLaunchApp = {},
+                            onLaunchTopMatch = {},
+                            onAddToHomeScreen = {},
+                            onRemoveFromHomeScreen = {},
+                            onOpenAppInfo = {},
+                            onUninstallApp = {},
+                            onSelectAppForMenu = {},
+                            onDismissError = {},
+                            onDismissGesturesHint = { dismissClicks += 1 },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val cardBounds = composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val confirmBounds = composeRule.onNodeWithTag("gestures_hint_confirm_button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val marginPx = with(composeRule.density) { 12.dp.toPx() }
+
+        assertTrue("Dialog card must stay well inside bottom of 360x640 screen", cardBounds.bottom <= rootBounds.bottom - marginPx)
+        assertTrue("Confirm button must stay completely visible inside card & screen", confirmBounds.bottom <= cardBounds.bottom && confirmBounds.bottom <= rootBounds.bottom - marginPx)
+
+        for (idx in 0..4) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithTag("gestures_hint_line_$idx", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("RU line $idx must fit on 1 line without wrapping", 1, layouts.first().lineCount)
+            assertFalse("RU line $idx must not overflow", layouts.first().hasVisualOverflow)
+        }
+
+        // Constrain screen height sharply -> inner lines box shrinks & scrolls while Confirm button stays pinned & fully visible
+        maxContainerHeightDp = 260.dp
+        composeRule.waitForIdle()
+
+        val constrainedRoot = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val constrainedCard = composeRule.onNodeWithTag("gestures_hint_card").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val constrainedConfirmNode = composeRule.onNodeWithTag("gestures_hint_confirm_button").assertIsDisplayed()
+        val constrainedConfirm = constrainedConfirmNode.fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Constrained card must not overflow short screen bottom", constrainedCard.bottom <= constrainedRoot.bottom + 1f)
+        assertTrue("Confirm button must stay completely visible outside scroll on short screen", constrainedConfirm.bottom <= constrainedCard.bottom && constrainedConfirm.bottom <= constrainedRoot.bottom)
+        assertTrue("Confirm button must preserve full height on short screen", constrainedConfirm.height >= with(composeRule.density) { 55.5.dp.toPx() })
+
+        constrainedConfirmNode.performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, dismissClicks)
     }
 }
