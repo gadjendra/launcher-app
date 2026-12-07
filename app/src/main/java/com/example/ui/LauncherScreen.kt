@@ -116,9 +116,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -200,7 +203,6 @@ import com.example.data.indicatorColorForPercent
 import com.example.model.HomeIconStyle
 import com.example.model.InstalledApp
 import com.example.model.StableList
-import com.example.ui.theme.DimTrack
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianSurface
@@ -1783,6 +1785,8 @@ internal val AlphabetRailTouchWidthDpKey =
     SemanticsPropertyKey<Float>("AlphabetRailTouchWidthDp")
 internal val AlphabetRailHasOutlineKey =
     SemanticsPropertyKey<Boolean>("AlphabetRailHasOutline")
+internal val AlphabetBadgeHasOutlineKey =
+    SemanticsPropertyKey<Boolean>("AlphabetBadgeHasOutline")
 
 private class RailGlyphLayoutsCache(
     val normalFontSizeSp: Float,
@@ -1791,6 +1795,9 @@ private class RailGlyphLayoutsCache(
     val activeLayouts: Array<TextLayoutResult>,
     val badgeLayouts: Array<TextLayoutResult>,
     val badgeTopLefts: Array<Offset>,
+    val normalOutlineLayouts: Array<TextLayoutResult>? = null,
+    val activeOutlineLayouts: Array<TextLayoutResult>? = null,
+    val badgeOutlineLayouts: Array<TextLayoutResult>? = null,
 )
 
 private class RailSlotGeometryCache(
@@ -1938,9 +1945,62 @@ private fun NiagaraAlphabetScroller(
                 y = (badgeSizePx - layout.size.height) * 0.5f,
             )
         }
-        val hasOutline = normalStyle.drawStyle != null ||
-            activeStyle.drawStyle != null ||
-            badgeStyle.drawStyle != null
+        val glyphOutlineStroke = glyphTier.outlineStroke
+        val badgeOutlineStroke = badgeTier.outlineStroke
+        val normalOutlineLayouts = if (glyphOutlineStroke != null) {
+            val normalOutlineStyle = normalStyle.copy(
+                color = textRenderSpec.outlineColor,
+                drawStyle = glyphOutlineStroke,
+                shadow = null,
+            )
+            Array(symbols.size) { index ->
+                textMeasurer.measure(
+                    text = symbols[index].toString(),
+                    style = normalOutlineStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            null
+        }
+        val activeOutlineLayouts = if (glyphOutlineStroke != null) {
+            val activeOutlineStyle = activeStyle.copy(
+                color = textRenderSpec.outlineColor,
+                drawStyle = glyphOutlineStroke,
+                shadow = null,
+            )
+            Array(symbols.size) { index ->
+                textMeasurer.measure(
+                    text = symbols[index].toString(),
+                    style = activeOutlineStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            null
+        }
+        val badgeOutlineLayouts = if (badgeOutlineStroke != null) {
+            val badgeOutlineStyle = badgeStyle.copy(
+                color = textRenderSpec.outlineColor,
+                drawStyle = badgeOutlineStroke,
+                shadow = null,
+            )
+            Array(symbols.size) { index ->
+                textMeasurer.measure(
+                    text = symbols[index].toString(),
+                    style = badgeOutlineStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            null
+        }
+        val hasOutline = normalOutlineLayouts != null ||
+            activeOutlineLayouts != null ||
+            badgeOutlineLayouts != null
         RailGlyphLayoutsCache(
             normalFontSizeSp = normalStyle.fontSize.value,
             hasOutline = hasOutline,
@@ -1948,6 +2008,9 @@ private fun NiagaraAlphabetScroller(
             activeLayouts = activeLayouts,
             badgeLayouts = badgeLayouts,
             badgeTopLefts = badgeTopLefts,
+            normalOutlineLayouts = normalOutlineLayouts,
+            activeOutlineLayouts = activeOutlineLayouts,
+            badgeOutlineLayouts = badgeOutlineLayouts,
         )
     }
 
@@ -2026,16 +2089,29 @@ private fun NiagaraAlphabetScroller(
             val columnCenterX = columnLeft + geom.letterColumnWidthPx * 0.5f
             val normalLayouts = glyphCache.normalLayouts
             val activeLayouts = glyphCache.activeLayouts
+            val normalOutlineLayouts = glyphCache.normalOutlineLayouts
+            val activeOutlineLayouts = glyphCache.activeOutlineLayouts
             val centers = geom.slotCenterYs
 
             for (i in 0 until centers.size) {
                 val isActive = touching && activeIdx == i
                 val layout = if (isActive) activeLayouts[i] else normalLayouts[i]
+                val outlineLayout = if (isActive) {
+                    activeOutlineLayouts?.get(i)
+                } else {
+                    normalOutlineLayouts?.get(i)
+                }
                 val centerY = centers[i]
                 val drawX = columnLeft + (geom.letterColumnWidthPx - layout.size.width) * 0.5f
                 val drawY = centerY - layout.size.height * 0.5f
                 val topLeft = Offset(drawX, drawY)
                 if (bend <= 0.001f) {
+                    if (outlineLayout != null) {
+                        drawText(
+                            textLayoutResult = outlineLayout,
+                            topLeft = topLeft,
+                        )
+                    }
                     drawText(
                         textLayoutResult = layout,
                         topLeft = topLeft,
@@ -2054,6 +2130,12 @@ private fun NiagaraAlphabetScroller(
                             pivot = Offset(columnCenterX, centerY),
                         )
                     }) {
+                        if (outlineLayout != null) {
+                            drawText(
+                                textLayoutResult = outlineLayout,
+                                topLeft = topLeft,
+                            )
+                        }
                         drawText(
                             textLayoutResult = layout,
                             topLeft = topLeft,
@@ -2104,6 +2186,7 @@ private fun ScrubberActiveBadge(
             .clip(CircleShape)
             .background(ObsidianSurfaceVariant)
             .border(1.dp, HairlineBorder, CircleShape)
+            .semantics { this[AlphabetBadgeHasOutlineKey] = glyphCache.badgeOutlineLayouts != null }
             .testTag("niagara_active_badge"),
         contentAlignment = Alignment.Center,
     ) {
@@ -2112,6 +2195,13 @@ private fun ScrubberActiveBadge(
             val activeIdx = activeIndexState.value
             if (activeIdx in 0 until symbolCount) {
                 val topLeft = glyphCache.badgeTopLefts[activeIdx]
+                val badgeOutlineLayout = glyphCache.badgeOutlineLayouts?.get(activeIdx)
+                if (badgeOutlineLayout != null) {
+                    drawText(
+                        textLayoutResult = badgeOutlineLayout,
+                        topLeft = topLeft,
+                    )
+                }
                 drawText(
                     textLayoutResult = glyphCache.badgeLayouts[activeIdx],
                     topLeft = topLeft,
@@ -2335,7 +2425,7 @@ private fun NiagaraPopupAppRow(
             val slotWidthPx = with(density) { slotWidthDp.roundToPx() }.coerceAtLeast(1)
             computeAutoFitTextStyle(
                 text = formatOrdinalMarker(itemIndex),
-                baseStyle = baseStyle,
+                baseStyle = baseStyle.copy(fontWeight = FontWeight.Bold),
                 maxWidthPx = slotWidthPx,
                 textMeasurer = textMeasurer,
                 minScale = 0.65f,
@@ -2615,6 +2705,7 @@ private fun OperatorTextSlot(
                         activeColor = paletteColors.high,
                         plateSize = plateSize,
                         disableAnimations = disableAnimations,
+                        textRenderSpec = textRenderSpec,
                         tagPrefix = tagPrefix,
                     )
                 }
@@ -2759,6 +2850,7 @@ private fun CellularStatusPart(
             CellularSignalIconGlyph(
                 percentState = signalAnim.asState(),
                 paletteColors = paletteColors,
+                textRenderSpec = textRenderSpec,
                 modifier = Modifier.testTag("${tagPrefix}cellular_leading_icon"),
             )
             Spacer(modifier = Modifier.width(SIGNAL_COLUMN_GAP))
@@ -2818,6 +2910,7 @@ private fun MobileDataTrafficSlot(
     activeColor: Color,
     plateSize: Dp,
     disableAnimations: Boolean,
+    textRenderSpec: LauncherTextRenderSpec,
     tagPrefix: String,
 ) {
     val mobileDataState by mobileDataStateFlow.collectAsStateWithLifecycle()
@@ -2828,6 +2921,7 @@ private fun MobileDataTrafficSlot(
         screenOnFlow = screenOnFlow,
         isScrubbingFlow = isScrubbingFlow,
         disableAnimations = disableAnimations,
+        textRenderSpec = textRenderSpec,
         testTagName = "${tagPrefix}mobile_data_indicator",
     )
 }
@@ -2892,10 +2986,12 @@ private fun WifiStatusRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxSize(),
         ) {
-            Icon(
+            OutlinedVectorIcon(
                 imageVector = Icons.Outlined.Wifi,
                 contentDescription = null,
                 tint = if (wifi.isConnected) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
+                textRenderSpec = textRenderSpec,
+                baseOutlineDp = 0.85.dp,
                 modifier = Modifier
                     .size(SIGNAL_ICON_COLUMN_WIDTH)
                     .testTag("${tagPrefix}wifi_leading_icon"),
@@ -2953,10 +3049,12 @@ private fun WifiStatusRow(
 internal fun CellularSignalBars(
     signalPercentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     SignalStepsCanvas(
         percentState = signalPercentState,
         paletteColors = paletteColors,
+        textRenderSpec = textRenderSpec,
         modifier = Modifier
             .width(20.dp)
             .height(16.dp),
@@ -2992,6 +3090,7 @@ internal fun MobileDataTrafficIndicator(
     screenOnFlow: StateFlow<Boolean>? = null,
     isScrubbingFlow: StateFlow<Boolean>? = null,
     disableAnimations: Boolean = false,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
     testTagName: String = "mobile_data_indicator",
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -3044,6 +3143,10 @@ internal fun MobileDataTrafficIndicator(
         },
     )
 
+    val currentState = rememberUpdatedState(state)
+    val currentActiveColor = rememberUpdatedState(activeColor)
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
+
     Spacer(
         modifier = modifier
             .requiredSize(plateSize)
@@ -3059,18 +3162,19 @@ internal fun MobileDataTrafficIndicator(
                 }
             }
             .testTag(testTagName)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithCache {
                 val side = size.minDimension
                 val cornerRadiusPx = side * 0.27f
-                val plateRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx)
                 val borderWidthPx = 1.dp.toPx()
-                val borderInset = borderWidthPx * 0.5f
+                val outlinePaddingPx = 0.85.dp.toPx()
+                val borderInset = borderWidthPx * 0.5f + outlinePaddingPx
+                val innerWidth = (size.width - borderInset * 2f).coerceAtLeast(1f)
+                val innerHeight = (size.height - borderInset * 2f).coerceAtLeast(1f)
+                val innerRadius = (cornerRadiusPx - borderInset).coerceAtLeast(0f)
+                val innerCornerRadius = CornerRadius(innerRadius, innerRadius)
                 val borderStroke = Stroke(width = borderWidthPx)
-                val activePlateColor = Color(0xFF103A22)
-                val idleArrowColor = Color(0xFFBEBEC3)
-                val isRegisteredAndEnabled = state != MobileDataIndicatorState.OFFLINE_OR_DISABLED
-                val plateColor = if (isRegisteredAndEnabled) activePlateColor else DimTrack
-                val baseArrowColor = if (isRegisteredAndEnabled) activeColor else idleArrowColor
+                val idleArrowColor = SoftWhite
 
                 val arrowArea = side * 0.68f
                 val arrowLeft = (size.width - arrowArea) * 0.5f
@@ -3101,30 +3205,64 @@ internal fun MobileDataTrafficIndicator(
                 }
 
                 val slashStrokePx = (arrowArea * 0.08f).coerceIn(1.1.dp.toPx(), 1.6.dp.toPx())
-                val slashMaskWidth = slashStrokePx * 2.0f
+                val slashMaskWidth = slashStrokePx * 2.2f
                 val slashStart = Offset(arrowLeft + arrowArea * 0.10f, arrowTop + arrowArea * 0.90f)
                 val slashEnd = Offset(arrowLeft + arrowArea * 0.90f, arrowTop + arrowArea * 0.10f)
 
                 onDrawBehind {
-                    drawRoundRect(
-                        color = plateColor,
-                        size = size,
-                        cornerRadius = plateRadius,
-                    )
-                    if (isRegisteredAndEnabled) {
+                    val drawState = currentState.value
+                    val drawActiveColor = currentActiveColor.value
+                    val graphicStyle = graphicStyleState.value
+                    val isRegisteredAndEnabled = drawState != MobileDataIndicatorState.OFFLINE_OR_DISABLED
+                    val baseArrowColor = if (isRegisteredAndEnabled) drawActiveColor else idleArrowColor
+                    val borderColor = if (isRegisteredAndEnabled) {
+                        drawActiveColor
+                    } else {
+                        PureWhite.copy(alpha = 0.62f)
+                    }
+
+                    val outlineExtraPx = (outlinePaddingPx * 1.8f * graphicStyle.outlineWidthMultiplier)
+                        .coerceIn(1.0f, borderInset * 2f)
+                    val borderOutlineStroke = Stroke(width = borderWidthPx + outlineExtraPx)
+                    val glowColor = graphicStyle.glowColor
+                    if (glowColor != null) {
                         drawRoundRect(
-                            color = activeColor,
+                            color = glowColor,
                             topLeft = Offset(borderInset, borderInset),
-                            size = Size(size.width - borderWidthPx, size.height - borderWidthPx),
-                            cornerRadius = CornerRadius(
-                                (cornerRadiusPx - borderInset).coerceAtLeast(0f),
-                                (cornerRadiusPx - borderInset).coerceAtLeast(0f),
-                            ),
+                            size = Size(innerWidth, innerHeight),
+                            cornerRadius = innerCornerRadius,
+                            style = Stroke(width = borderWidthPx + outlineExtraPx * 2.1f),
+                        )
+                    }
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        val sx = shadowOffset.x.coerceIn(0.5f, 3f)
+                        val sy = shadowOffset.y.coerceIn(0.5f, 3f)
+                        drawRoundRect(
+                            color = shadowColor,
+                            topLeft = Offset(borderInset + sx, borderInset + sy),
+                            size = Size(innerWidth, innerHeight),
+                            cornerRadius = innerCornerRadius,
                             style = borderStroke,
                         )
                     }
+                    drawRoundRect(
+                        color = graphicStyle.outlineColor,
+                        topLeft = Offset(borderInset, borderInset),
+                        size = Size(innerWidth, innerHeight),
+                        cornerRadius = innerCornerRadius,
+                        style = borderOutlineStroke,
+                    )
+                    drawRoundRect(
+                        color = borderColor,
+                        topLeft = Offset(borderInset, borderInset),
+                        size = Size(innerWidth, innerHeight),
+                        cornerRadius = innerCornerRadius,
+                        style = borderStroke,
+                    )
 
-                    val arrowAlpha = when (state) {
+                    val arrowAlpha = when (drawState) {
                         MobileDataIndicatorState.OFFLINE_OR_DISABLED -> 1f
                         MobileDataIndicatorState.ENABLED_IDLE -> MOBILE_DATA_IDLE_ARROW_ALPHA
                         MobileDataIndicatorState.TRAFFIC_ACTIVE -> pulseAlpha.value.coerceIn(0f, 1f)
@@ -3134,6 +3272,62 @@ internal fun MobileDataTrafficIndicator(
                     } else {
                         baseArrowColor.copy(alpha = arrowAlpha)
                     }
+                    val arrowOutlineWidth = arrowStrokePx + (1.1.dp.toPx() * graphicStyle.outlineWidthMultiplier)
+                    val arrowOutlineStyle = Stroke(
+                        width = arrowOutlineWidth,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    )
+                    val arrowOutlineColor = graphicStyle.outlineColor.copy(
+                        alpha = (graphicStyle.outlineColor.alpha * arrowAlpha).coerceIn(0.28f, 1f),
+                    )
+
+                    drawLine(
+                        color = arrowOutlineColor,
+                        start = upStart,
+                        end = upEnd,
+                        strokeWidth = arrowOutlineWidth,
+                        cap = StrokeCap.Round,
+                    )
+                    drawPath(path = upHead, color = arrowOutlineColor, style = arrowOutlineStyle)
+                    drawLine(
+                        color = arrowOutlineColor,
+                        start = downStart,
+                        end = downEnd,
+                        strokeWidth = arrowOutlineWidth,
+                        cap = StrokeCap.Round,
+                    )
+                    drawPath(path = downHead, color = arrowOutlineColor, style = arrowOutlineStyle)
+
+                    // Clear inside arrow channel so translucent idle/pulsing colors don't darken against outline
+                    drawLine(
+                        color = Color.Transparent,
+                        start = upStart,
+                        end = upEnd,
+                        strokeWidth = arrowStrokePx,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Clear,
+                    )
+                    drawPath(
+                        path = upHead,
+                        color = Color.Transparent,
+                        style = arrowStrokeStyle,
+                        blendMode = BlendMode.Clear,
+                    )
+                    drawLine(
+                        color = Color.Transparent,
+                        start = downStart,
+                        end = downEnd,
+                        strokeWidth = arrowStrokePx,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Clear,
+                    )
+                    drawPath(
+                        path = downHead,
+                        color = Color.Transparent,
+                        style = arrowStrokeStyle,
+                        blendMode = BlendMode.Clear,
+                    )
 
                     drawLine(
                         color = arrowColor,
@@ -3143,7 +3337,6 @@ internal fun MobileDataTrafficIndicator(
                         cap = StrokeCap.Round,
                     )
                     drawPath(path = upHead, color = arrowColor, style = arrowStrokeStyle)
-
                     drawLine(
                         color = arrowColor,
                         start = downStart,
@@ -3154,11 +3347,20 @@ internal fun MobileDataTrafficIndicator(
                     drawPath(path = downHead, color = arrowColor, style = arrowStrokeStyle)
 
                     if (!isRegisteredAndEnabled) {
+                        val slashOutlineWidth = slashStrokePx + (1.0.dp.toPx() * graphicStyle.outlineWidthMultiplier)
                         drawLine(
-                            color = DimTrack,
+                            color = Color.Transparent,
                             start = slashStart,
                             end = slashEnd,
                             strokeWidth = slashMaskWidth,
+                            cap = StrokeCap.Round,
+                            blendMode = BlendMode.Clear,
+                        )
+                        drawLine(
+                            color = graphicStyle.outlineColor,
+                            start = slashStart,
+                            end = slashEnd,
+                            strokeWidth = slashOutlineWidth,
                             cap = StrokeCap.Round,
                         )
                         drawLine(
@@ -3179,11 +3381,13 @@ internal fun WifiStrengthBar(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     SignalHorizontalBarCanvas(
         percentState = percentState,
         paletteColors = paletteColors,
         showBorder = false,
+        textRenderSpec = textRenderSpec,
         modifier = modifier,
     )
 }
@@ -3385,7 +3589,7 @@ private fun HomeAppRow(
             val slotWidthPx = with(density) { slotWidthDp.roundToPx() }.coerceAtLeast(1)
             computeAutoFitTextStyle(
                 text = formatOrdinalMarker(itemIndex),
-                baseStyle = labelStyle,
+                baseStyle = labelStyle.copy(fontWeight = FontWeight.Bold),
                 maxWidthPx = slotWidthPx,
                 textMeasurer = textMeasurer,
                 minScale = 0.65f,
@@ -4161,7 +4365,7 @@ private fun WeatherModeSwitcher(
 }
 
 @Composable
-private fun MinimalSearchBar(
+internal fun MinimalSearchBar(
     query: String,
     isSearchActive: Boolean,
     fontColor: Color,
@@ -4175,11 +4379,37 @@ private fun MinimalSearchBar(
     modifier: Modifier = Modifier,
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
-    val placeholderColor = if (fontColor == PureWhite) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        fontColor.copy(alpha = 0.65f)
+    val density = LocalDensity.current
+    val pillTextSpec = remember(textRenderSpec, density) {
+        if (textRenderSpec.style == LauncherTextStyle.NONE) {
+            val haloBlurPx = with(density) { 2.4.dp.toPx() }
+            val fallbackShadow = Shadow(
+                color = VoidBlack.copy(alpha = 0.78f),
+                offset = Offset.Zero,
+                blurRadius = haloBlurPx,
+            )
+            LauncherTextRenderSpec(
+                style = LauncherTextStyle.NONE,
+                searchFieldShadow = fallbackShadow,
+                compact = TextEffectPaintTier(shadow = fallbackShadow),
+                body = TextEffectPaintTier(shadow = fallbackShadow),
+            )
+        } else {
+            textRenderSpec
+        }
     }
+    val placeholderColor = if (fontColor == PureWhite) {
+        SoftWhite.copy(alpha = 0.86f)
+    } else {
+        fontColor.copy(alpha = 0.78f)
+    }
+    val searchIconTint = if (fontColor == PureWhite) {
+        SoftWhite.copy(alpha = 0.88f)
+    } else {
+        fontColor.copy(alpha = 0.82f)
+    }
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
+    val fontColorState = rememberUpdatedState(fontColor)
     val showCloseButton = interactive && isSearchActive
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -4187,8 +4417,60 @@ private fun MinimalSearchBar(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(ObsidianSurface)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(24.dp))
+            .drawWithCache {
+                val cornerRadiusPx = 24.dp.toPx()
+                val innerBorderPx = 1.dp.toPx()
+                val inset = innerBorderPx * 0.5f + 0.9.dp.toPx()
+                val rectW = (size.width - inset * 2f).coerceAtLeast(1f)
+                val rectH = (size.height - inset * 2f).coerceAtLeast(1f)
+                val innerRadiusPx = (cornerRadiusPx - inset).coerceAtLeast(0f)
+                val innerCorner = CornerRadius(innerRadiusPx, innerRadiusPx)
+                val innerStroke = Stroke(width = innerBorderPx)
+
+                onDrawBehind {
+                    val graphicStyle = graphicStyleState.value
+                    val currentFontColor = fontColorState.value
+                    val outlineExtra = (1.6.dp.toPx() * graphicStyle.outlineWidthMultiplier)
+                        .coerceIn(1.2f, inset * 2.2f)
+                    val glowColor = graphicStyle.glowColor
+                    if (glowColor != null) {
+                        drawRoundRect(
+                            color = glowColor,
+                            topLeft = Offset(inset, inset),
+                            size = Size(rectW, rectH),
+                            cornerRadius = innerCorner,
+                            style = Stroke(width = innerBorderPx + outlineExtra * 2.1f),
+                        )
+                    }
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        val sx = shadowOffset.x.coerceIn(0.5f, 3f)
+                        val sy = shadowOffset.y.coerceIn(0.5f, 3f)
+                        drawRoundRect(
+                            color = shadowColor,
+                            topLeft = Offset(inset + sx, inset + sy),
+                            size = Size(rectW, rectH),
+                            cornerRadius = innerCorner,
+                            style = innerStroke,
+                        )
+                    }
+                    drawRoundRect(
+                        color = graphicStyle.outlineColor,
+                        topLeft = Offset(inset, inset),
+                        size = Size(rectW, rectH),
+                        cornerRadius = innerCorner,
+                        style = Stroke(width = innerBorderPx + outlineExtra),
+                    )
+                    drawRoundRect(
+                        color = currentFontColor.copy(alpha = 0.58f),
+                        topLeft = Offset(inset, inset),
+                        size = Size(rectW, rectH),
+                        cornerRadius = innerCorner,
+                        style = innerStroke,
+                    )
+                }
+            }
             .testTag("${tagPrefix}search_bar_container")
             .then(
                 if (interactive) {
@@ -4206,11 +4488,15 @@ private fun MinimalSearchBar(
             .then(if (!interactive) Modifier.testTag("${tagPrefix}search_field") else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
+        OutlinedVectorIcon(
             imageVector = Icons.Rounded.Search,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
+            tint = searchIconTint,
+            textRenderSpec = textRenderSpec,
+            baseOutlineDp = 0.85.dp,
+            modifier = Modifier
+                .size(18.dp)
+                .testTag("${tagPrefix}search_leading_icon"),
         )
         Spacer(modifier = Modifier.width(8.dp))
         Box(
@@ -4224,7 +4510,7 @@ private fun MinimalSearchBar(
                     text = stringResource(R.string.search_placeholder),
                     baseStyle = MaterialTheme.typography.bodyMedium,
                     color = placeholderColor,
-                    textRenderSpec = textRenderSpec,
+                    textRenderSpec = pillTextSpec,
                     minScale = 0.70f,
                     contentAlignment = Alignment.CenterStart,
                     textMeasurer = textMeasurer,
@@ -4238,7 +4524,7 @@ private fun MinimalSearchBar(
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = fontColor,
-                        shadow = textRenderSpec.searchFieldShadow,
+                        shadow = pillTextSpec.searchFieldShadow,
                     ),
                     cursorBrush = SolidColor(fontColor),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -4259,10 +4545,12 @@ private fun MinimalSearchBar(
                     .clip(CircleShape)
                     .testTag("clear_search_button"),
             ) {
-                Icon(
+                OutlinedVectorIcon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.close_search),
                     tint = PureWhite,
+                    textRenderSpec = textRenderSpec,
+                    baseOutlineDp = 0.9.dp,
                     modifier = Modifier.size(24.dp),
                 )
             }

@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -546,7 +547,7 @@ class LanguageLocalizationRobolectricTest {
 
     @Config(qualifiers = "en-w360dp-h640dp-xhdpi")
     @Test
-    fun `alphabet rail carries no outline decoration while home labels keep black outline under OUTLINE style`() {
+    fun `alphabet rail and active badge carry black outline under OUTLINE style and keep non-outline styles unchanged`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val fontRepo = com.example.data.DefaultFontSettingsRepository(context)
         val langRepo = DefaultLanguageRepository(context) { Locale.US }
@@ -621,11 +622,16 @@ class LanguageLocalizationRobolectricTest {
             0.05f,
         )
         assertEquals(
-            false,
-            railNode.config.getOrElse(com.example.ui.AlphabetRailHasOutlineKey) { true },
+            true,
+            railNode.config.getOrElse(com.example.ui.AlphabetRailHasOutlineKey) { false },
+        )
+        val badgeNode = composeRule.onNodeWithTag("niagara_active_badge", useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals(
+            true,
+            badgeNode.config.getOrElse(com.example.ui.AlphabetBadgeHasOutlineKey) { false },
         )
 
-        // Verify the rest of the UI keeps the black outline render spec and styled labels
+        // Verify outline spec and compact/body stroke scaling
         val density = requireNotNull(measuredDensity)
         val spec = com.example.ui.buildLauncherTextRenderSpec(
             textStyle = com.example.data.LauncherTextStyle.OUTLINE,
@@ -638,8 +644,10 @@ class LanguageLocalizationRobolectricTest {
         assertEquals(0f, spec.outlineColor.green, 0.001f)
         assertEquals(0f, spec.outlineColor.blue, 0.001f)
         assertTrue("Outline color must remain opaque/dark black", spec.outlineColor.alpha > 0.8f)
-        assertTrue("Compact tier must carry outline stroke", spec.compact.outlineStroke != null)
-        assertTrue("Body tier must carry outline stroke", spec.body.outlineStroke != null)
+        val compactStroke = requireNotNull(spec.compact.outlineStroke)
+        val bodyStroke = requireNotNull(spec.body.outlineStroke)
+        assertTrue("Compact stroke must be clearly visible (>= 1.5px)", compactStroke.width >= 1.5f)
+        assertTrue("Compact stroke must stay thinner than body stroke", compactStroke.width < bodyStroke.width)
 
         val readEraLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
         composeRule.onNodeWithTag("home_label_org.readera", useUnmergedTree = true)
@@ -653,21 +661,233 @@ class LanguageLocalizationRobolectricTest {
         assertEquals(1f, fillColor.green, 0.01f)
         assertEquals(1f, fillColor.blue, 0.01f)
 
-        // Verify language switch does not introduce outline onto the rail
+        // Verify language switch preserves rail outline and custom size
         runBlocking {
             viewModel.setLanguageAndAwait(AppLanguage.RUSSIAN)
         }
         composeRule.waitForIdle()
         val railAfterSwitch = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
         assertEquals(
-            false,
-            railAfterSwitch.config.getOrElse(com.example.ui.AlphabetRailHasOutlineKey) { true },
+            true,
+            railAfterSwitch.config.getOrElse(com.example.ui.AlphabetRailHasOutlineKey) { false },
         )
         assertEquals(
             13f,
             railAfterSwitch.config.getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f },
             0.05f,
         )
+
+        // Verify SHADOW, GLOW, and NONE keep hasOutline == false on rail & badge
+        for (nonOutlineStyle in listOf(
+            com.example.data.LauncherTextStyle.SHADOW,
+            com.example.data.LauncherTextStyle.GLOW,
+            com.example.data.LauncherTextStyle.NONE,
+        )) {
+            runBlocking { fontRepo.selectTextStyle(nonOutlineStyle) }
+            composeRule.waitForIdle()
+            val updatedRail = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
+            val updatedBadge = composeRule.onNodeWithTag("niagara_active_badge", useUnmergedTree = true).fetchSemanticsNode()
+            assertEquals(
+                "Rail must not report outline for $nonOutlineStyle",
+                false,
+                updatedRail.config.getOrElse(com.example.ui.AlphabetRailHasOutlineKey) { true },
+            )
+            assertEquals(
+                "Badge must not report outline for $nonOutlineStyle",
+                false,
+                updatedBadge.config.getOrElse(com.example.ui.AlphabetBadgeHasOutlineKey) { true },
+            )
+        }
+    }
+
+    @Config(qualifiers = "en-w360dp-h640dp-xhdpi")
+    @Test
+    fun `home icon glyphs and thin markers inherit fontColor and textRenderSpec without shifting labels`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fontRepo = com.example.data.DefaultFontSettingsRepository(context)
+        val langRepo = DefaultLanguageRepository(context) { Locale.US }
+        val gesturesRepo = com.example.data.DefaultGesturesHintRepository(context)
+        val customColor = androidx.compose.ui.graphics.Color(0xFF4ADE80)
+        runBlocking {
+            fontRepo.updateFontColor(customColor)
+            fontRepo.selectTextStyle(com.example.data.LauncherTextStyle.OUTLINE)
+            fontRepo.updateTextStyleStrength(0.6f)
+            gesturesRepo.dismiss()
+            gesturesRepo.dismissBeerTip()
+        }
+
+        val ozon = InstalledApp("Ozon", "ru.ozon.app.android", "Main")
+        val alpha = InstalledApp("Alpha", "com.alpha.custom", "Main")
+        val appsRepo = PresetAppsRepository(
+            apps = listOf(ozon, alpha),
+            initialHomeKeys = listOf(ozon.componentKey, alpha.componentKey),
+        )
+        val viewModel = LauncherViewModel(
+            repository = appsRepo,
+            fontSettingsRepository = fontRepo,
+            gesturesHintRepository = gesturesRepo,
+            languageRepository = langRepo,
+        )
+
+        var measuredDensity: androidx.compose.ui.unit.Density? = null
+        composeRule.setContent {
+            measuredDensity = androidx.compose.ui.platform.LocalDensity.current
+            val state by viewModel.uiState.collectAsState()
+            VoidHomeTheme(fontOption = state.fontSettings.fontOption) {
+                LauncherScreen(
+                    uiState = state,
+                    deviceStatus = DeviceStatus(),
+                    onSearchQueryChange = viewModel::onSearchQueryChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onLaunchApp = viewModel::launchApp,
+                    onLaunchTopMatch = viewModel::launchTopMatch,
+                    onAddToHomeScreen = viewModel::addToHomeScreen,
+                    onRemoveFromHomeScreen = viewModel::removeFromHomeScreen,
+                    onOpenAppInfo = viewModel::openAppInfo,
+                    onUninstallApp = viewModel::uninstallApp,
+                    onSelectAppForMenu = viewModel::selectAppForMenu,
+                    onDismissError = viewModel::dismissError,
+                    onSelectHomeIconStyle = viewModel::setHomeIconStyle,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val density = requireNotNull(measuredDensity)
+        val outlineSpec = com.example.ui.buildLauncherTextRenderSpec(
+            textStyle = com.example.data.LauncherTextStyle.OUTLINE,
+            strength = 0.6f,
+            fontColor = customColor,
+            density = density,
+        )
+        val thinOutlineSpec = outlineSpec.forThinMarker()
+        assertTrue(
+            "Thin marker outline width must exceed regular body outline",
+            requireNotNull(thinOutlineSpec.body.outlineStroke).width >
+                requireNotNull(outlineSpec.body.outlineStroke).width,
+        )
+        assertTrue(
+            "Thin marker outline alpha must be boosted",
+            thinOutlineSpec.outlineColor.alpha >= outlineSpec.outlineColor.alpha,
+        )
+
+        val shadowSpec = com.example.ui.buildLauncherTextRenderSpec(
+            textStyle = com.example.data.LauncherTextStyle.SHADOW,
+            strength = 0.6f,
+            fontColor = customColor,
+            density = density,
+        )
+        val thinShadowSpec = shadowSpec.forThinMarker()
+        assertTrue(
+            "Thin marker shadow alpha must be boosted",
+            requireNotNull(thinShadowSpec.body.shadow).color.alpha >=
+                requireNotNull(shadowSpec.body.shadow).color.alpha,
+        )
+
+        // 1. MONOGRAM inherits fontColor + OUTLINE on both ring and LauncherStyledText char
+        runBlocking { appsRepo.setHomeIconStyle(HomeIconStyle.MONOGRAM) }
+        composeRule.waitForIdle()
+        val monoContainer = composeRule.onNodeWithTag("home_icon_${ozon.packageName}", useUnmergedTree = true)
+            .assertIsDisplayed()
+        val monoCharNodes = composeRule.onAllNodesWithTag("home_monogram_char", useUnmergedTree = true)
+        assertEquals(2, monoCharNodes.fetchSemanticsNodes().size)
+        val monoLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        monoCharNodes[0].assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+            it(monoLayouts)
+        }
+        assertTrue(monoLayouts.isNotEmpty())
+        assertEquals(
+            customColor.toArgb(),
+            monoLayouts.first().layoutInput.style.color.toArgb(),
+        )
+        val monoGlyphNodes = composeRule.onAllNodes(
+            androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(com.example.ui.GlyphFontColorArgbKey),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+        assertTrue("MonogramGlyph must expose custom fontColor", monoGlyphNodes.isNotEmpty())
+        assertEquals(
+            customColor.toArgb(),
+            monoGlyphNodes.first().config.getOrElse(com.example.ui.GlyphFontColorArgbKey) { 0 },
+        )
+        assertEquals(
+            com.example.data.LauncherTextStyle.OUTLINE,
+            monoGlyphNodes.first().config.getOrElse(com.example.ui.GlyphTextStyleKey) {
+                com.example.data.LauncherTextStyle.NONE
+            },
+        )
+        monoContainer.assertIsDisplayed()
+
+        // 2. CIRCLE_IN_CIRCLE inherits fontColor + OUTLINE
+        runBlocking { appsRepo.setHomeIconStyle(HomeIconStyle.CIRCLE_IN_CIRCLE) }
+        composeRule.waitForIdle()
+        val circleGlyphNodes = composeRule.onAllNodes(
+            androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(com.example.ui.GlyphFontColorArgbKey),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+        assertTrue("CircleInCircleGlyph must expose custom fontColor", circleGlyphNodes.isNotEmpty())
+        assertEquals(
+            customColor.toArgb(),
+            circleGlyphNodes.first().config.getOrElse(com.example.ui.GlyphFontColorArgbKey) { 0 },
+        )
+        assertEquals(
+            com.example.data.LauncherTextStyle.OUTLINE,
+            circleGlyphNodes.first().config.getOrElse(com.example.ui.GlyphTextStyleKey) {
+                com.example.data.LauncherTextStyle.NONE
+            },
+        )
+
+        // 3. Thin markers (DASH, DOT, ACCENT_LINE, NUMBER) keep Bold weight, custom color, and aligned label column
+        runBlocking { appsRepo.setHomeIconStyle(HomeIconStyle.DASH) }
+        composeRule.waitForIdle()
+        val ozonDashLabelLeft = composeRule.onNodeWithTag("home_label_${ozon.packageName}", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot.left
+        val dashNodes = composeRule.onAllNodesWithText("—", useUnmergedTree = true)
+        assertTrue(dashNodes.fetchSemanticsNodes().size >= 2)
+        val dashLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        dashNodes[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+            it(dashLayouts)
+        }
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Bold, dashLayouts.first().layoutInput.style.fontWeight)
+        assertEquals(
+            customColor.toArgb(),
+            dashLayouts.first().layoutInput.style.color.toArgb(),
+        )
+
+        runBlocking { appsRepo.setHomeIconStyle(HomeIconStyle.DOT) }
+        composeRule.waitForIdle()
+        val ozonDotLabelLeft = composeRule.onNodeWithTag("home_label_${ozon.packageName}", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot.left
+        assertEquals("Label column must stay identical between DASH and DOT", ozonDashLabelLeft, ozonDotLabelLeft, 0.5f)
+        val dotNodes = composeRule.onAllNodesWithText("•", useUnmergedTree = true)
+        assertTrue(dotNodes.fetchSemanticsNodes().size >= 2)
+        val dotLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        dotNodes[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+            it(dotLayouts)
+        }
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Bold, dotLayouts.first().layoutInput.style.fontWeight)
+
+        runBlocking { appsRepo.setHomeIconStyle(HomeIconStyle.ACCENT_LINE) }
+        composeRule.waitForIdle()
+        val ozonAccentLabelLeft = composeRule.onNodeWithTag("home_label_${ozon.packageName}", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot.left
+        assertEquals("Label column must stay identical for ACCENT_LINE", ozonDashLabelLeft, ozonAccentLabelLeft, 0.5f)
+        val accentNodes = composeRule.onAllNodesWithText("|", useUnmergedTree = true)
+        assertTrue(accentNodes.fetchSemanticsNodes().size >= 2)
+        val accentLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        accentNodes[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+            it(accentLayouts)
+        }
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Bold, accentLayouts.first().layoutInput.style.fontWeight)
+
+        runBlocking { appsRepo.setHomeIconStyle(HomeIconStyle.NUMBER) }
+        composeRule.waitForIdle()
+        val numNodes = composeRule.onAllNodesWithText("01", useUnmergedTree = true)
+        assertTrue(numNodes.fetchSemanticsNodes().isNotEmpty())
+        val numLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        numNodes[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+            it(numLayouts)
+        }
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Bold, numLayouts.first().layoutInput.style.fontWeight)
     }
 
     private class PresetAppsRepository(
@@ -682,7 +902,9 @@ class LanguageLocalizationRobolectricTest {
         override suspend fun addHomeApp(componentKey: String): Boolean = false
         override suspend fun removeHomeApp(componentKey: String) {}
         override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {}
-        override suspend fun setHomeIconStyle(style: HomeIconStyle) {}
+        override suspend fun setHomeIconStyle(style: HomeIconStyle) {
+            iconStyle.value = style
+        }
         override fun launchApp(app: InstalledApp): Boolean = false
         override fun openAppInfo(packageName: String) {}
         override fun uninstallApp(packageName: String) {}

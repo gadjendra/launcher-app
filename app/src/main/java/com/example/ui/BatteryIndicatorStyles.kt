@@ -44,11 +44,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -507,10 +511,12 @@ private fun BatteryPercentLabel(
             )
             if (isCharging) {
                 Spacer(modifier = Modifier.width(2.dp))
-                Icon(
+                OutlinedVectorIcon(
                     imageVector = Icons.Rounded.Bolt,
                     contentDescription = null,
                     tint = PureWhite,
+                    textRenderSpec = textRenderSpec,
+                    baseOutlineDp = 0.85.dp,
                     modifier = Modifier
                         .size(boltSizeDp)
                         .graphicsLayer { alpha = if (staticVisuals) 1f else boltAlpha.value }
@@ -537,10 +543,12 @@ private fun BatteryPercentLabel(
                     .testTag("${tagPrefix}battery_percent_text"),
             )
             if (isCharging) {
-                Icon(
+                OutlinedVectorIcon(
                     imageVector = Icons.Rounded.Bolt,
                     contentDescription = null,
                     tint = PureWhite,
+                    textRenderSpec = textRenderSpec,
+                    baseOutlineDp = 0.85.dp,
                     modifier = Modifier
                         .size(boltSizeDp)
                         .graphicsLayer { alpha = if (staticVisuals) 1f else boltAlpha.value }
@@ -568,42 +576,149 @@ private fun RingBatteryContent(
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Box(
-        modifier = modifier.drawWithCache {
-            val strokePx = if (isPreview) size.minDimension * 0.082f else 6.dp.toPx()
-            val inset = strokePx / 2f
-            val arcSize = Size(size.width - strokePx, size.height - strokePx)
-            val topLeft = Offset(inset, inset)
-            val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-            onDrawBehind {
-                drawArc(
-                    color = DimTrack,
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = stroke,
-                )
-            }
-        },
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
+        if (isPreview) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val strokePx = size.minDimension * 0.082f
+                        val inset = strokePx / 2f
+                        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                        val topLeft = Offset(inset, inset)
+                        val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        onDrawBehind {
+                            drawArc(
+                                color = DimTrack,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = stroke,
+                            )
+                        }
+                    },
+            )
+        } else {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val strokePx = 6.dp.toPx()
+                        val baseRimPx = 1.6.dp.toPx()
+                        val inset = strokePx / 2f + 1.4.dp.toPx()
+                        val arcSize = Size(
+                            width = (size.width - inset * 2f).coerceAtLeast(1f),
+                            height = (size.height - inset * 2f).coerceAtLeast(1f),
+                        )
+                        val topLeft = Offset(inset, inset)
+                        val trackStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        onDrawBehind {
+                            val graphicStyle = graphicStyleState.value
+                            val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 3.2f)
+                            val outerStroke = Stroke(width = strokePx + rimExtra, cap = StrokeCap.Round)
+                            drawArc(
+                                color = graphicStyle.outlineColor,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = outerStroke,
+                            )
+                            drawArc(
+                                color = Color.Transparent,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = trackStroke,
+                                blendMode = BlendMode.Clear,
+                            )
+                            drawArc(
+                                color = graphicStyle.unfilledStrokeColor.copy(alpha = 0.28f),
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = trackStroke,
+                            )
+                        }
+                    },
+            )
+        }
+
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
                 .drawWithCache {
                     val strokePx = if (isPreview) size.minDimension * 0.082f else 6.dp.toPx()
-                    val inset = strokePx / 2f
-                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                    val inset = if (isPreview) strokePx / 2f else strokePx / 2f + 1.4.dp.toPx()
+                    val arcSize = Size(
+                        width = (size.width - inset * 2f).coerceAtLeast(1f),
+                        height = (size.height - inset * 2f).coerceAtLeast(1f),
+                    )
                     val topLeft = Offset(inset, inset)
                     val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    val baseRimPx = 1.6.dp.toPx()
                     onDrawBehind {
                         val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
                         val sweep = 360f * (currentPercent / 100f)
                         if (sweep > 0f) {
                             val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                            if (!isPreview) {
+                                val graphicStyle = graphicStyleState.value
+                                val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 3.2f)
+                                val outerStroke = Stroke(width = strokePx + rimExtra, cap = StrokeCap.Round)
+                                val glowColor = graphicStyle.glowColor
+                                if (glowColor != null) {
+                                    drawArc(
+                                        color = glowColor,
+                                        startAngle = -90f,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = Stroke(width = strokePx + rimExtra + 2.dp.toPx(), cap = StrokeCap.Round),
+                                    )
+                                }
+                                val shadowOffset = graphicStyle.shadowOffset
+                                val shadowColor = graphicStyle.shadowColor
+                                if (shadowOffset != null && shadowColor != null) {
+                                    translate(
+                                        left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                                        top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                                    ) {
+                                        drawArc(
+                                            color = shadowColor,
+                                            startAngle = -90f,
+                                            sweepAngle = sweep,
+                                            useCenter = false,
+                                            topLeft = topLeft,
+                                            size = arcSize,
+                                            style = outerStroke,
+                                        )
+                                    }
+                                }
+                                drawArc(
+                                    color = graphicStyle.outlineColor,
+                                    startAngle = -90f,
+                                    sweepAngle = sweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = outerStroke,
+                                )
+                            }
                             drawArc(
                                 color = activeColor,
                                 startAngle = -90f,
@@ -649,6 +764,7 @@ private fun LiquidLevelBatteryContent(
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Box(
         modifier = modifier.drawWithCache {
             val minDim = size.minDimension
@@ -663,20 +779,84 @@ private fun LiquidLevelBatteryContent(
             val innerCenter = Offset(size.width * 0.5f, size.height * 0.5f)
             val innerRadius = innerDiameter * 0.5f
             onDrawBehind {
-                drawArc(
-                    color = outerContourColor,
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = outerTopLeft,
-                    size = outerSize,
-                    style = outerStroke,
-                )
-                drawCircle(
-                    color = DimTrack,
-                    radius = innerRadius,
-                    center = innerCenter,
-                )
+                if (isPreview) {
+                    drawArc(
+                        color = outerContourColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = outerTopLeft,
+                        size = outerSize,
+                        style = outerStroke,
+                    )
+                    drawCircle(
+                        color = DimTrack,
+                        radius = innerRadius,
+                        center = innerCenter,
+                    )
+                } else {
+                    val graphicStyle = graphicStyleState.value
+                    val darkContourPx = (outerStrokePx * graphicStyle.outlineWidthMultiplier).coerceIn(1.1.dp.toPx(), 2.4.dp.toPx())
+                    val darkContourStroke = Stroke(width = darkContourPx)
+                    val safeOuterInset = darkContourPx * 0.5f
+                    val safeOuterSize = Size(
+                        width = (size.width - darkContourPx).coerceAtLeast(1f),
+                        height = (size.height - darkContourPx).coerceAtLeast(1f),
+                    )
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        translate(
+                            left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                            top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                        ) {
+                            drawArc(
+                                color = shadowColor,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = Offset(safeOuterInset, safeOuterInset),
+                                size = safeOuterSize,
+                                style = darkContourStroke,
+                            )
+                        }
+                    }
+                    drawCircle(
+                        color = graphicStyle.unfilledFillColor,
+                        radius = innerRadius,
+                        center = innerCenter,
+                    )
+                    drawCircle(
+                        color = graphicStyle.unfilledStrokeColor,
+                        radius = innerRadius,
+                        center = innerCenter,
+                        style = outerStroke,
+                    )
+                    drawCircle(
+                        color = graphicStyle.outlineColor,
+                        radius = innerRadius,
+                        center = innerCenter,
+                        style = darkContourStroke,
+                    )
+                    drawArc(
+                        color = graphicStyle.outlineColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(safeOuterInset, safeOuterInset),
+                        size = safeOuterSize,
+                        style = darkContourStroke,
+                    )
+                    drawArc(
+                        color = graphicStyle.unfilledStrokeColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(safeOuterInset, safeOuterInset),
+                        size = safeOuterSize,
+                        style = Stroke(width = (outerStrokePx * 0.75f).coerceAtLeast(0.8f)),
+                    )
+                }
             }
         },
         contentAlignment = Alignment.Center,
@@ -696,6 +876,8 @@ private fun LiquidLevelBatteryContent(
                     val innerRight = innerLeft + innerDiameter
                     val waterlinePx = (minDim * 0.015f).coerceAtLeast(1f)
                     val lineHighlight = PureWhite.copy(alpha = 0.42f)
+                    val innerCenter = Offset(size.width * 0.5f, size.height * 0.5f)
+                    val innerRadius = innerDiameter * 0.5f
                     val clipCirclePath = Path().apply {
                         addOval(Rect(innerLeft, innerTop, innerRight, innerBottom))
                     }
@@ -720,15 +902,29 @@ private fun LiquidLevelBatteryContent(
                                     )
                                 }
                             }
+                            if (!isPreview) {
+                                val graphicStyle = graphicStyleState.value
+                                val rimPx = (outerStrokePx * graphicStyle.outlineWidthMultiplier).coerceIn(1.dp.toPx(), 2.dp.toPx())
+                                drawCircle(
+                                    color = graphicStyle.outlineColor,
+                                    radius = innerRadius,
+                                    center = innerCenter,
+                                    style = Stroke(width = rimPx),
+                                )
+                            }
                         }
                     }
                 },
         )
         Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(VoidBlack.copy(alpha = 0.52f))
-                .padding(horizontal = if (isPreview) 4.dp else 7.dp, vertical = if (isPreview) 1.dp else 2.dp),
+            modifier = if (isPreview) {
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(VoidBlack.copy(alpha = 0.52f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            } else {
+                Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            },
             contentAlignment = Alignment.Center,
         ) {
             BatteryPercentLabel(
@@ -793,6 +989,8 @@ private fun HorizontalBarBatteryContent(
             paletteColors = paletteColors,
             indicatorAlpha = indicatorAlpha,
             staticVisuals = staticVisuals,
+            isPreview = isPreview,
+            textRenderSpec = textRenderSpec,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (isPreview) 8.dp else 14.dp),
@@ -806,8 +1004,11 @@ private fun HorizontalPillBarCanvas(
     paletteColors: IndicatorPaletteColors,
     indicatorAlpha: Animatable<Float, *>,
     staticVisuals: Boolean,
+    isPreview: Boolean,
+    textRenderSpec: LauncherTextRenderSpec,
     modifier: Modifier = Modifier,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Box(
         modifier = modifier.drawWithCache {
             val radiusPx = size.height * 0.5f
@@ -815,18 +1016,66 @@ private fun HorizontalPillBarCanvas(
             val borderPx = 1.dp.toPx()
             val borderStroke = Stroke(width = borderPx)
             val borderColor = PureWhite.copy(alpha = 0.24f)
+            val baseContourPx = 1.25.dp.toPx()
             onDrawBehind {
-                drawRoundRect(
-                    color = DimTrack,
-                    size = size,
-                    cornerRadius = corner,
-                )
-                drawRoundRect(
-                    color = borderColor,
-                    size = size,
-                    cornerRadius = corner,
-                    style = borderStroke,
-                )
+                if (isPreview) {
+                    drawRoundRect(
+                        color = DimTrack,
+                        size = size,
+                        cornerRadius = corner,
+                    )
+                    drawRoundRect(
+                        color = borderColor,
+                        size = size,
+                        cornerRadius = corner,
+                        style = borderStroke,
+                    )
+                } else {
+                    val graphicStyle = graphicStyleState.value
+                    val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.0.dp.toPx(), 2.4.dp.toPx())
+                    val inset = contourPx * 0.5f
+                    val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                    val contourSize = Size(
+                        width = (size.width - contourPx).coerceAtLeast(1f),
+                        height = (size.height - contourPx).coerceAtLeast(1f),
+                    )
+                    val contourCorner = CornerRadius((radiusPx - inset).coerceAtLeast(0f))
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        translate(
+                            left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                            top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                        ) {
+                            drawRoundRect(
+                                color = shadowColor,
+                                topLeft = Offset(inset, inset),
+                                size = contourSize,
+                                cornerRadius = contourCorner,
+                                style = contourStroke,
+                            )
+                        }
+                    }
+                    drawRoundRect(
+                        color = graphicStyle.unfilledFillColor,
+                        size = size,
+                        cornerRadius = corner,
+                    )
+                    drawRoundRect(
+                        color = graphicStyle.unfilledStrokeColor,
+                        topLeft = Offset(inset, inset),
+                        size = contourSize,
+                        cornerRadius = contourCorner,
+                        style = borderStroke,
+                    )
+                    drawRoundRect(
+                        color = graphicStyle.outlineColor,
+                        topLeft = Offset(inset, inset),
+                        size = contourSize,
+                        cornerRadius = contourCorner,
+                        style = contourStroke,
+                    )
+                }
             }
         },
     ) {
@@ -843,6 +1092,7 @@ private fun HorizontalPillBarCanvas(
                     val haloPad = padPx * 0.5f
                     val haloRadius = (size.height * 0.5f)
                     val haloTopLeft = Offset(haloPad, 0f)
+                    val baseRimPx = 0.9.dp.toPx()
                     onDrawBehind {
                         val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
                         val fraction = currentPercent / 100f
@@ -851,19 +1101,47 @@ private fun HorizontalPillBarCanvas(
                             val fillW = (innerW * fraction).coerceAtLeast(minOf(innerH, innerW))
                             val fillR = minOf(innerRadius, fillW * 0.5f)
                             val corner = CornerRadius(fillR, fillR)
-                            val haloW = (size.width * fraction).coerceAtLeast(minOf(size.height, size.width))
-                            drawRoundRect(
-                                color = activeColor.copy(alpha = 0.20f),
-                                topLeft = haloTopLeft,
-                                size = Size(haloW.coerceAtMost(size.width), size.height),
-                                cornerRadius = CornerRadius(minOf(haloRadius, haloW * 0.5f)),
-                            )
-                            drawRoundRect(
-                                color = activeColor,
-                                topLeft = innerTopLeft,
-                                size = Size(fillW, innerH),
-                                cornerRadius = corner,
-                            )
+                            if (isPreview) {
+                                val haloW = (size.width * fraction).coerceAtLeast(minOf(size.height, size.width))
+                                drawRoundRect(
+                                    color = activeColor.copy(alpha = 0.20f),
+                                    topLeft = haloTopLeft,
+                                    size = Size(haloW.coerceAtMost(size.width), size.height),
+                                    cornerRadius = CornerRadius(minOf(haloRadius, haloW * 0.5f)),
+                                )
+                                drawRoundRect(
+                                    color = activeColor,
+                                    topLeft = innerTopLeft,
+                                    size = Size(fillW, innerH),
+                                    cornerRadius = corner,
+                                )
+                            } else {
+                                val graphicStyle = graphicStyleState.value
+                                val glowColor = graphicStyle.glowColor
+                                if (glowColor != null) {
+                                    val haloW = (size.width * fraction).coerceAtLeast(minOf(size.height, size.width))
+                                    drawRoundRect(
+                                        color = glowColor,
+                                        topLeft = haloTopLeft,
+                                        size = Size(haloW.coerceAtMost(size.width), size.height),
+                                        cornerRadius = CornerRadius(minOf(haloRadius, haloW * 0.5f)),
+                                    )
+                                }
+                                drawRoundRect(
+                                    color = activeColor,
+                                    topLeft = innerTopLeft,
+                                    size = Size(fillW, innerH),
+                                    cornerRadius = corner,
+                                )
+                                val rimPx = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.8f, 1.8f)
+                                drawRoundRect(
+                                    color = graphicStyle.outlineColor,
+                                    topLeft = innerTopLeft,
+                                    size = Size(fillW, innerH),
+                                    cornerRadius = corner,
+                                    style = Stroke(width = rimPx),
+                                )
+                            }
                         }
                     }
                 },
@@ -888,6 +1166,7 @@ private fun Segments10BatteryContent(
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Column(
         modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -920,14 +1199,48 @@ private fun Segments10BatteryContent(
                     val radius = CornerRadius(segW * 0.42f, segW * 0.42f)
                     val topLefts = Array(count) { i -> Offset(i * (segW + gap), 0f) }
                     val segSize = Size(segW, size.height)
+                    val baseContourPx = 1.05.dp.toPx()
+                    val innerRimStroke = Stroke(width = 0.7.dp.toPx())
                     onDrawBehind {
-                        for (i in 0 until count) {
-                            drawRoundRect(
-                                color = DimTrack,
-                                topLeft = topLefts[i],
-                                size = segSize,
-                                cornerRadius = radius,
-                            )
+                        if (isPreview) {
+                            for (i in 0 until count) {
+                                drawRoundRect(
+                                    color = DimTrack,
+                                    topLeft = topLefts[i],
+                                    size = segSize,
+                                    cornerRadius = radius,
+                                )
+                            }
+                        } else {
+                            val graphicStyle = graphicStyleState.value
+                            val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.85f, 2.0f)
+                            val inset = contourPx * 0.5f
+                            val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                            val contourSize = Size((segW - contourPx).coerceAtLeast(1f), (size.height - contourPx).coerceAtLeast(1f))
+                            val contourRadius = CornerRadius((radius.x - inset).coerceAtLeast(0f))
+                            for (i in 0 until count) {
+                                val contourTopLeft = Offset(topLefts[i].x + inset, inset)
+                                drawRoundRect(
+                                    color = graphicStyle.unfilledFillColor,
+                                    topLeft = topLefts[i],
+                                    size = segSize,
+                                    cornerRadius = radius,
+                                )
+                                drawRoundRect(
+                                    color = graphicStyle.unfilledStrokeColor,
+                                    topLeft = contourTopLeft,
+                                    size = contourSize,
+                                    cornerRadius = contourRadius,
+                                    style = innerRimStroke,
+                                )
+                                drawRoundRect(
+                                    color = graphicStyle.outlineColor,
+                                    topLeft = contourTopLeft,
+                                    size = contourSize,
+                                    cornerRadius = contourRadius,
+                                    style = contourStroke,
+                                )
+                            }
                         }
                     }
                 },
@@ -943,18 +1256,54 @@ private fun Segments10BatteryContent(
                         val radius = CornerRadius(segW * 0.42f, segW * 0.42f)
                         val topLefts = Array(count) { i -> Offset(i * (segW + gap), 0f) }
                         val segSize = Size(segW, size.height)
+                        val baseContourPx = 1.05.dp.toPx()
                         onDrawBehind {
                             val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
                             val lit = litStepCount(currentPercent, count)
                             if (lit > 0) {
                                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                                for (i in 0 until lit) {
-                                    drawRoundRect(
-                                        color = activeColor,
-                                        topLeft = topLefts[i],
-                                        size = segSize,
-                                        cornerRadius = radius,
-                                    )
+                                if (isPreview) {
+                                    for (i in 0 until lit) {
+                                        drawRoundRect(
+                                            color = activeColor,
+                                            topLeft = topLefts[i],
+                                            size = segSize,
+                                            cornerRadius = radius,
+                                        )
+                                    }
+                                } else {
+                                    val graphicStyle = graphicStyleState.value
+                                    val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.85f, 2.0f)
+                                    val inset = contourPx * 0.5f
+                                    val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                                    val contourSize = Size((segW - contourPx).coerceAtLeast(1f), (size.height - contourPx).coerceAtLeast(1f))
+                                    val contourRadius = CornerRadius((radius.x - inset).coerceAtLeast(0f))
+                                    val glowColor = graphicStyle.glowColor
+                                    for (i in 0 until lit) {
+                                        val contourTopLeft = Offset(topLefts[i].x + inset, inset)
+                                        if (glowColor != null) {
+                                            drawRoundRect(
+                                                color = glowColor,
+                                                topLeft = topLefts[i],
+                                                size = segSize,
+                                                cornerRadius = radius,
+                                                style = Stroke(width = contourPx + 1.5.dp.toPx()),
+                                            )
+                                        }
+                                        drawRoundRect(
+                                            color = activeColor,
+                                            topLeft = topLefts[i],
+                                            size = segSize,
+                                            cornerRadius = radius,
+                                        )
+                                        drawRoundRect(
+                                            color = graphicStyle.outlineColor,
+                                            topLeft = contourTopLeft,
+                                            size = contourSize,
+                                            cornerRadius = contourRadius,
+                                            style = contourStroke,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -981,6 +1330,7 @@ private fun VerticalBarBatteryContent(
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Row(
         modifier = modifier.padding(horizontal = if (isPreview) 2.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -995,18 +1345,63 @@ private fun VerticalBarBatteryContent(
                     val corner = CornerRadius(radiusPx, radiusPx)
                     val borderStroke = Stroke(width = 1.dp.toPx())
                     val borderColor = PureWhite.copy(alpha = 0.28f)
+                    val baseContourPx = 1.25.dp.toPx()
                     onDrawBehind {
-                        drawRoundRect(
-                            color = DimTrack,
-                            size = size,
-                            cornerRadius = corner,
-                        )
-                        drawRoundRect(
-                            color = borderColor,
-                            size = size,
-                            cornerRadius = corner,
-                            style = borderStroke,
-                        )
+                        if (isPreview) {
+                            drawRoundRect(
+                                color = DimTrack,
+                                size = size,
+                                cornerRadius = corner,
+                            )
+                            drawRoundRect(
+                                color = borderColor,
+                                size = size,
+                                cornerRadius = corner,
+                                style = borderStroke,
+                            )
+                        } else {
+                            val graphicStyle = graphicStyleState.value
+                            val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.0.dp.toPx(), 2.4.dp.toPx())
+                            val inset = contourPx * 0.5f
+                            val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                            val contourSize = Size((size.width - contourPx).coerceAtLeast(1f), (size.height - contourPx).coerceAtLeast(1f))
+                            val contourCorner = CornerRadius((radiusPx - inset).coerceAtLeast(0f))
+                            val shadowOffset = graphicStyle.shadowOffset
+                            val shadowColor = graphicStyle.shadowColor
+                            if (shadowOffset != null && shadowColor != null) {
+                                translate(
+                                    left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                                    top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                                ) {
+                                    drawRoundRect(
+                                        color = shadowColor,
+                                        topLeft = Offset(inset, inset),
+                                        size = contourSize,
+                                        cornerRadius = contourCorner,
+                                        style = contourStroke,
+                                    )
+                                }
+                            }
+                            drawRoundRect(
+                                color = graphicStyle.unfilledFillColor,
+                                size = size,
+                                cornerRadius = corner,
+                            )
+                            drawRoundRect(
+                                color = graphicStyle.unfilledStrokeColor,
+                                topLeft = Offset(inset, inset),
+                                size = contourSize,
+                                cornerRadius = contourCorner,
+                                style = borderStroke,
+                            )
+                            drawRoundRect(
+                                color = graphicStyle.outlineColor,
+                                topLeft = Offset(inset, inset),
+                                size = contourSize,
+                                cornerRadius = contourCorner,
+                                style = contourStroke,
+                            )
+                        }
                     }
                 },
         ) {
@@ -1020,6 +1415,7 @@ private fun VerticalBarBatteryContent(
                         val innerH = (size.height - padPx * 2f).coerceAtLeast(1f)
                         val innerRadius = innerW * 0.5f
                         val innerBottom = size.height - padPx
+                        val baseRimPx = 0.9.dp.toPx()
                         onDrawBehind {
                             val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
                             val fraction = currentPercent / 100f
@@ -1028,18 +1424,45 @@ private fun VerticalBarBatteryContent(
                                 val fillH = (innerH * fraction).coerceAtLeast(minOf(innerW, innerH))
                                 val topY = (innerBottom - fillH).coerceAtLeast(padPx)
                                 val fillCorner = CornerRadius(minOf(innerRadius, fillH * 0.5f))
-                                drawRoundRect(
-                                    color = activeColor.copy(alpha = 0.18f),
-                                    topLeft = Offset(0f, (topY - padPx).coerceAtLeast(0f)),
-                                    size = Size(size.width, (fillH + padPx * 2f).coerceAtMost(size.height)),
-                                    cornerRadius = CornerRadius(size.width * 0.5f),
-                                )
-                                drawRoundRect(
-                                    color = activeColor,
-                                    topLeft = Offset(padPx, topY),
-                                    size = Size(innerW, innerBottom - topY),
-                                    cornerRadius = fillCorner,
-                                )
+                                if (isPreview) {
+                                    drawRoundRect(
+                                        color = activeColor.copy(alpha = 0.18f),
+                                        topLeft = Offset(0f, (topY - padPx).coerceAtLeast(0f)),
+                                        size = Size(size.width, (fillH + padPx * 2f).coerceAtMost(size.height)),
+                                        cornerRadius = CornerRadius(size.width * 0.5f),
+                                    )
+                                    drawRoundRect(
+                                        color = activeColor,
+                                        topLeft = Offset(padPx, topY),
+                                        size = Size(innerW, innerBottom - topY),
+                                        cornerRadius = fillCorner,
+                                    )
+                                } else {
+                                    val graphicStyle = graphicStyleState.value
+                                    val glowColor = graphicStyle.glowColor
+                                    if (glowColor != null) {
+                                        drawRoundRect(
+                                            color = glowColor,
+                                            topLeft = Offset(0f, (topY - padPx).coerceAtLeast(0f)),
+                                            size = Size(size.width, (fillH + padPx * 2f).coerceAtMost(size.height)),
+                                            cornerRadius = CornerRadius(size.width * 0.5f),
+                                        )
+                                    }
+                                    drawRoundRect(
+                                        color = activeColor,
+                                        topLeft = Offset(padPx, topY),
+                                        size = Size(innerW, innerBottom - topY),
+                                        cornerRadius = fillCorner,
+                                    )
+                                    val rimPx = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.8f, 1.8f)
+                                    drawRoundRect(
+                                        color = graphicStyle.outlineColor,
+                                        topLeft = Offset(padPx, topY),
+                                        size = Size(innerW, innerBottom - topY),
+                                        cornerRadius = fillCorner,
+                                        style = Stroke(width = rimPx),
+                                    )
+                                }
                             }
                         }
                     },
@@ -1081,6 +1504,7 @@ private fun Dots10BatteryContent(
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Column(
         modifier = modifier.padding(horizontal = if (isPreview) 1.dp else 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1112,13 +1536,41 @@ private fun Dots10BatteryContent(
                     val radius = (minOf(stepX * 0.34f, size.height * 0.36f)).coerceAtLeast(1f)
                     val cy = size.height * 0.5f
                     val centers = Array(count) { i -> Offset(stepX * (i + 0.5f), cy) }
+                    val baseContourPx = 1.0.dp.toPx()
+                    val innerRimStroke = Stroke(width = 0.7.dp.toPx())
                     onDrawBehind {
-                        for (i in 0 until count) {
-                            drawCircle(
-                                color = DimTrack,
-                                radius = radius,
-                                center = centers[i],
-                            )
+                        if (isPreview) {
+                            for (i in 0 until count) {
+                                drawCircle(
+                                    color = DimTrack,
+                                    radius = radius,
+                                    center = centers[i],
+                                )
+                            }
+                        } else {
+                            val graphicStyle = graphicStyleState.value
+                            val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.85f, 2.0f)
+                            val contourStroke = Stroke(width = contourPx)
+                            val contourR = (radius - contourPx * 0.5f).coerceAtLeast(0.8f)
+                            for (i in 0 until count) {
+                                drawCircle(
+                                    color = graphicStyle.unfilledFillColor,
+                                    radius = radius,
+                                    center = centers[i],
+                                )
+                                drawCircle(
+                                    color = graphicStyle.unfilledStrokeColor,
+                                    radius = contourR,
+                                    center = centers[i],
+                                    style = innerRimStroke,
+                                )
+                                drawCircle(
+                                    color = graphicStyle.outlineColor,
+                                    radius = contourR,
+                                    center = centers[i],
+                                    style = contourStroke,
+                                )
+                            }
                         }
                     }
                 },
@@ -1134,22 +1586,51 @@ private fun Dots10BatteryContent(
                         val haloRadius = radius * 1.45f
                         val cy = size.height * 0.5f
                         val centers = Array(count) { i -> Offset(stepX * (i + 0.5f), cy) }
+                        val baseContourPx = 1.0.dp.toPx()
                         onDrawBehind {
                             val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
                             val lit = litStepCount(currentPercent, count)
                             if (lit > 0) {
                                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                                for (i in 0 until lit) {
-                                    drawCircle(
-                                        color = activeColor.copy(alpha = 0.22f),
-                                        radius = haloRadius,
-                                        center = centers[i],
-                                    )
-                                    drawCircle(
-                                        color = activeColor,
-                                        radius = radius,
-                                        center = centers[i],
-                                    )
+                                if (isPreview) {
+                                    for (i in 0 until lit) {
+                                        drawCircle(
+                                            color = activeColor.copy(alpha = 0.22f),
+                                            radius = haloRadius,
+                                            center = centers[i],
+                                        )
+                                        drawCircle(
+                                            color = activeColor,
+                                            radius = radius,
+                                            center = centers[i],
+                                        )
+                                    }
+                                } else {
+                                    val graphicStyle = graphicStyleState.value
+                                    val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.85f, 2.0f)
+                                    val contourStroke = Stroke(width = contourPx)
+                                    val contourR = (radius - contourPx * 0.5f).coerceAtLeast(0.8f)
+                                    val glowColor = graphicStyle.glowColor
+                                    for (i in 0 until lit) {
+                                        if (glowColor != null) {
+                                            drawCircle(
+                                                color = glowColor,
+                                                radius = haloRadius,
+                                                center = centers[i],
+                                            )
+                                        }
+                                        drawCircle(
+                                            color = activeColor,
+                                            radius = radius,
+                                            center = centers[i],
+                                        )
+                                        drawCircle(
+                                            color = graphicStyle.outlineColor,
+                                            radius = contourR,
+                                            center = centers[i],
+                                            style = contourStroke,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1238,6 +1719,8 @@ private fun CubeBatteryContent(
         SignalCubeCanvas(
             percentState = animatedPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = Modifier
                 .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
                 .size(if (isPreview) 22.dp else 42.dp),
@@ -1286,6 +1769,8 @@ private fun MoonBatteryContent(
         SignalMoonCanvas(
             percentState = animatedPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = Modifier
                 .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
                 .size(if (isPreview) 22.dp else 42.dp),
@@ -1334,6 +1819,8 @@ private fun VortexBatteryContent(
         SignalVortexCanvas(
             percentState = animatedPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = Modifier
                 .graphicsLayer { alpha = if (staticVisuals) 1f else indicatorAlpha.value }
                 .size(if (isPreview) 22.dp else 42.dp),
@@ -1358,38 +1845,100 @@ private fun Rays20BatteryContent(
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Box(
-        modifier = modifier.drawWithCache {
-            val rayCount = 20
-            val minDim = size.minDimension
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-            val innerR = minDim * 0.34f
-            val outerR = minDim * 0.46f
-            val strokePx = if (isPreview) minDim * 0.052f else 3.dp.toPx()
-            val starts = Array(rayCount) { Offset.Zero }
-            val ends = Array(rayCount) { Offset.Zero }
-            for (i in 0 until rayCount) {
-                val angleRad = (-90.0 + i * (360.0 / rayCount)) * (PI / 180.0)
-                val cosA = cos(angleRad).toFloat()
-                val sinA = sin(angleRad).toFloat()
-                starts[i] = Offset(cx + cosA * innerR, cy + sinA * innerR)
-                ends[i] = Offset(cx + cosA * outerR, cy + sinA * outerR)
-            }
-            onDrawBehind {
-                for (i in 0 until rayCount) {
-                    drawLine(
-                        color = DimTrack,
-                        start = starts[i],
-                        end = ends[i],
-                        strokeWidth = strokePx,
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
-        },
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
+        if (isPreview) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val rayCount = 20
+                        val minDim = size.minDimension
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        val innerR = minDim * 0.34f
+                        val outerR = minDim * 0.46f
+                        val strokePx = minDim * 0.052f
+                        val starts = Array(rayCount) { Offset.Zero }
+                        val ends = Array(rayCount) { Offset.Zero }
+                        for (i in 0 until rayCount) {
+                            val angleRad = (-90.0 + i * (360.0 / rayCount)) * (PI / 180.0)
+                            val cosA = cos(angleRad).toFloat()
+                            val sinA = sin(angleRad).toFloat()
+                            starts[i] = Offset(cx + cosA * innerR, cy + sinA * innerR)
+                            ends[i] = Offset(cx + cosA * outerR, cy + sinA * outerR)
+                        }
+                        onDrawBehind {
+                            for (i in 0 until rayCount) {
+                                drawLine(
+                                    color = DimTrack,
+                                    start = starts[i],
+                                    end = ends[i],
+                                    strokeWidth = strokePx,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    },
+            )
+        } else {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val rayCount = 20
+                        val minDim = size.minDimension
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        val innerR = minDim * 0.34f
+                        val outerR = minDim * 0.46f
+                        val strokePx = 3.dp.toPx()
+                        val baseRimPx = 1.5.dp.toPx()
+                        val starts = Array(rayCount) { Offset.Zero }
+                        val ends = Array(rayCount) { Offset.Zero }
+                        for (i in 0 until rayCount) {
+                            val angleRad = (-90.0 + i * (360.0 / rayCount)) * (PI / 180.0)
+                            val cosA = cos(angleRad).toFloat()
+                            val sinA = sin(angleRad).toFloat()
+                            starts[i] = Offset(cx + cosA * innerR, cy + sinA * innerR)
+                            ends[i] = Offset(cx + cosA * outerR, cy + sinA * outerR)
+                        }
+                        onDrawBehind {
+                            val graphicStyle = graphicStyleState.value
+                            val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 2.8f)
+                            val outerWidth = strokePx + rimExtra
+                            for (i in 0 until rayCount) {
+                                drawLine(
+                                    color = graphicStyle.outlineColor,
+                                    start = starts[i],
+                                    end = ends[i],
+                                    strokeWidth = outerWidth,
+                                    cap = StrokeCap.Round,
+                                )
+                                drawLine(
+                                    color = Color.Transparent,
+                                    start = starts[i],
+                                    end = ends[i],
+                                    strokeWidth = strokePx,
+                                    cap = StrokeCap.Round,
+                                    blendMode = BlendMode.Clear,
+                                )
+                                drawLine(
+                                    color = graphicStyle.unfilledStrokeColor,
+                                    start = starts[i],
+                                    end = ends[i],
+                                    strokeWidth = strokePx,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    },
+            )
+        }
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
@@ -1403,6 +1952,7 @@ private fun Rays20BatteryContent(
                     val outerR = minDim * 0.46f
                     val strokePx = if (isPreview) minDim * 0.052f else 3.dp.toPx()
                     val haloStrokePx = strokePx * 1.8f
+                    val baseRimPx = 1.5.dp.toPx()
                     val starts = Array(rayCount) { Offset.Zero }
                     val ends = Array(rayCount) { Offset.Zero }
                     for (i in 0 until rayCount) {
@@ -1417,22 +1967,54 @@ private fun Rays20BatteryContent(
                         val lit = litStepCount(currentPercent, rayCount)
                         if (lit > 0) {
                             val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                            val haloColor = activeColor.copy(alpha = 0.18f)
-                            for (i in 0 until lit) {
-                                drawLine(
-                                    color = haloColor,
-                                    start = starts[i],
-                                    end = ends[i],
-                                    strokeWidth = haloStrokePx,
-                                    cap = StrokeCap.Round,
-                                )
-                                drawLine(
-                                    color = activeColor,
-                                    start = starts[i],
-                                    end = ends[i],
-                                    strokeWidth = strokePx,
-                                    cap = StrokeCap.Round,
-                                )
+                            if (isPreview) {
+                                val haloColor = activeColor.copy(alpha = 0.18f)
+                                for (i in 0 until lit) {
+                                    drawLine(
+                                        color = haloColor,
+                                        start = starts[i],
+                                        end = ends[i],
+                                        strokeWidth = haloStrokePx,
+                                        cap = StrokeCap.Round,
+                                    )
+                                    drawLine(
+                                        color = activeColor,
+                                        start = starts[i],
+                                        end = ends[i],
+                                        strokeWidth = strokePx,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                            } else {
+                                val graphicStyle = graphicStyleState.value
+                                val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 2.8f)
+                                val outerWidth = strokePx + rimExtra
+                                val glowColor = graphicStyle.glowColor
+                                for (i in 0 until lit) {
+                                    if (glowColor != null) {
+                                        drawLine(
+                                            color = glowColor,
+                                            start = starts[i],
+                                            end = ends[i],
+                                            strokeWidth = haloStrokePx,
+                                            cap = StrokeCap.Round,
+                                        )
+                                    }
+                                    drawLine(
+                                        color = graphicStyle.outlineColor,
+                                        start = starts[i],
+                                        end = ends[i],
+                                        strokeWidth = outerWidth,
+                                        cap = StrokeCap.Round,
+                                    )
+                                    drawLine(
+                                        color = activeColor,
+                                        start = starts[i],
+                                        end = ends[i],
+                                        strokeWidth = strokePx,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1472,13 +2054,27 @@ private fun Honeycomb12BatteryContent(
     tagPrefix: String,
     textRenderSpec: LauncherTextRenderSpec,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Box(
         modifier = modifier.drawWithCache {
             val cellCount = 12
             val hexPaths = buildHoneycomb12Paths(size.width, size.height)
+            val baseContourPx = 1.05.dp.toPx()
+            val innerRimStroke = Stroke(width = 0.65.dp.toPx(), join = StrokeJoin.Round)
             onDrawBehind {
-                for (i in 0 until cellCount) {
-                    drawPath(path = hexPaths[i], color = DimTrack)
+                if (isPreview) {
+                    for (i in 0 until cellCount) {
+                        drawPath(path = hexPaths[i], color = DimTrack)
+                    }
+                } else {
+                    val graphicStyle = graphicStyleState.value
+                    val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.85f, 2.0f)
+                    val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                    for (i in 0 until cellCount) {
+                        drawPath(path = hexPaths[i], color = graphicStyle.unfilledFillColor)
+                        drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                        drawPath(path = hexPaths[i], color = graphicStyle.unfilledStrokeColor, style = innerRimStroke)
+                    }
                 }
             }
         },
@@ -1491,23 +2087,46 @@ private fun Honeycomb12BatteryContent(
                 .drawWithCache {
                     val cellCount = 12
                     val hexPaths = buildHoneycomb12Paths(size.width, size.height)
+                    val baseContourPx = 1.05.dp.toPx()
                     onDrawBehind {
                         val currentPercent = animatedPercentState.value.coerceIn(0f, 100f)
                         val lit = litStepCount(currentPercent, cellCount)
                         if (lit > 0) {
                             val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                            for (i in 0 until lit) {
-                                drawPath(path = hexPaths[i], color = activeColor)
+                            if (isPreview) {
+                                for (i in 0 until lit) {
+                                    drawPath(path = hexPaths[i], color = activeColor)
+                                }
+                            } else {
+                                val graphicStyle = graphicStyleState.value
+                                val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.85f, 2.0f)
+                                val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                                val glowColor = graphicStyle.glowColor
+                                for (i in 0 until lit) {
+                                    if (glowColor != null) {
+                                        drawPath(
+                                            path = hexPaths[i],
+                                            color = glowColor,
+                                            style = Stroke(width = contourPx + 1.5.dp.toPx(), join = StrokeJoin.Round),
+                                        )
+                                    }
+                                    drawPath(path = hexPaths[i], color = activeColor)
+                                    drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                                }
                             }
                         }
                     }
                 },
         )
         Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(VoidBlack.copy(alpha = 0.78f))
-                .padding(horizontal = if (isPreview) 3.dp else 6.dp, vertical = if (isPreview) 1.dp else 2.dp),
+            modifier = if (isPreview) {
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(VoidBlack.copy(alpha = 0.78f))
+                    .padding(horizontal = 3.dp, vertical = 1.dp)
+            } else {
+                Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            },
             contentAlignment = Alignment.Center,
         ) {
             BatteryPercentLabel(

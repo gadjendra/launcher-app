@@ -39,19 +39,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.LauncherTextStyle
 import com.example.model.HomeIconStyle
 import com.example.model.InstalledApp
 import com.example.ui.theme.HairlineBorder
@@ -60,6 +65,9 @@ import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.VoidBlack
+
+internal val GlyphFontColorArgbKey = SemanticsPropertyKey<Int>("GlyphFontColorArgb")
+internal val GlyphTextStyleKey = SemanticsPropertyKey<LauncherTextStyle>("GlyphTextStyle")
 
 internal fun formatOrdinalMarker(indexZeroBased: Int): String {
     val oneBased = (indexZeroBased + 1).coerceAtLeast(1)
@@ -106,6 +114,25 @@ fun HomeAppIcon(
     modifier: Modifier = Modifier,
     isPopup: Boolean = false,
 ) {
+    HomeAppIconStyled(
+        app = app,
+        style = style,
+        cachedSystemIcon = cachedSystemIcon,
+        modifier = modifier,
+        isPopup = isPopup,
+    )
+}
+
+@Composable
+internal fun HomeAppIconStyled(
+    app: InstalledApp,
+    style: HomeIconStyle,
+    cachedSystemIcon: ImageBitmap?,
+    modifier: Modifier = Modifier,
+    isPopup: Boolean = false,
+    fontColor: Color = PureWhite,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+) {
     if (style == HomeIconStyle.SYSTEM) {
         if (cachedSystemIcon != null) {
             Image(
@@ -139,10 +166,16 @@ fun HomeAppIcon(
             )
         } else {
             when (style) {
-                HomeIconStyle.CIRCLE_IN_CIRCLE -> CircleInCircleGlyph(modifier = glyphModifier)
+                HomeIconStyle.CIRCLE_IN_CIRCLE -> CircleInCircleGlyph(
+                    modifier = glyphModifier,
+                    fontColor = fontColor,
+                    textRenderSpec = textRenderSpec,
+                )
                 HomeIconStyle.MONOGRAM -> MonogramGlyph(
                     label = app.label,
                     modifier = glyphModifier,
+                    fontColor = fontColor,
+                    textRenderSpec = textRenderSpec,
                 )
                 else -> Unit
             }
@@ -163,15 +196,30 @@ internal fun HomeAppLeadingMarker(
     modifier: Modifier = Modifier,
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
+    val thinMarkerSpec = remember(textRenderSpec) {
+        textRenderSpec.forThinMarker()
+    }
+    val boldMarkerStyle = remember(markerTextStyle) {
+        markerTextStyle.copy(fontWeight = FontWeight.Bold)
+    }
+    val dotMarkerStyle = remember(boldMarkerStyle) {
+        if (boldMarkerStyle.fontSize != TextUnit.Unspecified) {
+            boldMarkerStyle.copy(fontSize = (boldMarkerStyle.fontSize.value * 1.15f).sp)
+        } else {
+            boldMarkerStyle
+        }
+    }
     when (style) {
         HomeIconStyle.SYSTEM,
         HomeIconStyle.CIRCLE_IN_CIRCLE,
         HomeIconStyle.MONOGRAM -> {
-            HomeAppIcon(
+            HomeAppIconStyled(
                 app = app,
                 style = style,
                 cachedSystemIcon = cachedSystemIcon,
                 isPopup = isPopup,
+                fontColor = fontColor,
+                textRenderSpec = textRenderSpec,
                 modifier = modifier,
             )
         }
@@ -179,9 +227,9 @@ internal fun HomeAppLeadingMarker(
             Box(modifier = modifier, contentAlignment = Alignment.Center) {
                 LauncherStyledText(
                     text = "—",
-                    style = markerTextStyle,
+                    style = boldMarkerStyle,
                     color = fontColor,
-                    textRenderSpec = textRenderSpec,
+                    textRenderSpec = thinMarkerSpec,
                     contentAlignment = Alignment.Center,
                     maxLines = 1,
                     softWrap = false,
@@ -192,9 +240,9 @@ internal fun HomeAppLeadingMarker(
             Box(modifier = modifier, contentAlignment = Alignment.Center) {
                 LauncherStyledText(
                     text = "•",
-                    style = markerTextStyle,
+                    style = dotMarkerStyle,
                     color = fontColor,
-                    textRenderSpec = textRenderSpec,
+                    textRenderSpec = thinMarkerSpec,
                     contentAlignment = Alignment.Center,
                     maxLines = 1,
                     softWrap = false,
@@ -206,9 +254,9 @@ internal fun HomeAppLeadingMarker(
             Box(modifier = modifier, contentAlignment = Alignment.Center) {
                 LauncherStyledText(
                     text = numberText,
-                    style = markerTextStyle,
+                    style = boldMarkerStyle,
                     color = fontColor,
-                    textRenderSpec = textRenderSpec,
+                    textRenderSpec = thinMarkerSpec,
                     contentAlignment = Alignment.Center,
                     maxLines = 1,
                     softWrap = false,
@@ -228,9 +276,9 @@ internal fun HomeAppLeadingMarker(
             Box(modifier = modifier, contentAlignment = Alignment.Center) {
                 LauncherStyledText(
                     text = "|",
-                    style = markerTextStyle,
+                    style = boldMarkerStyle,
                     color = fontColor,
-                    textRenderSpec = textRenderSpec,
+                    textRenderSpec = thinMarkerSpec,
                     contentAlignment = Alignment.Center,
                     maxLines = 1,
                     softWrap = false,
@@ -245,29 +293,116 @@ internal fun HomeAppLeadingMarker(
 @Composable
 internal fun CircleInCircleGlyph(
     modifier: Modifier = Modifier,
+    fontColor: Color = PureWhite,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     Spacer(
-        modifier = modifier.drawWithCache {
-            val dim = size.minDimension
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val strokePx = (dim * (1.8f / 24f)).coerceAtLeast(1.2f)
-            val stroke = Stroke(width = strokePx)
-            val outerR = dim * 0.39f
-            val innerR = (dim * 0.13f).coerceAtLeast(1.6f)
-            onDrawBehind {
-                drawCircle(
-                    color = PureWhite,
-                    radius = outerR,
-                    center = center,
-                    style = stroke,
-                )
-                drawCircle(
-                    color = PureWhite,
-                    radius = innerR,
-                    center = center,
-                )
+        modifier = modifier
+            .semantics {
+                this[GlyphFontColorArgbKey] = fontColor.toArgb()
+                this[GlyphTextStyleKey] = textRenderSpec.style
             }
-        },
+            .drawWithCache {
+                val dim = size.minDimension
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val strokePx = (dim * (1.8f / 24f)).coerceAtLeast(1.2f)
+                val stroke = Stroke(width = strokePx)
+                val outerR = dim * 0.39f
+                val innerR = (dim * 0.13f).coerceAtLeast(1.6f)
+                val effectStyle = textRenderSpec.style
+                val outlineStroke = textRenderSpec.compact.outlineStroke
+                val shadow = textRenderSpec.compact.shadow
+                val backingPadPx = if (outlineStroke != null) {
+                    outlineStroke.width.coerceAtLeast(strokePx * 0.9f)
+                } else {
+                    0f
+                }
+                val outerOutlineStroke = if (effectStyle == LauncherTextStyle.OUTLINE && backingPadPx > 0f) {
+                    Stroke(width = strokePx + backingPadPx)
+                } else {
+                    null
+                }
+                val shadowStroke = if (effectStyle == LauncherTextStyle.SHADOW && shadow != null) {
+                    Stroke(width = strokePx + (dim * 0.04f).coerceAtLeast(1f))
+                } else {
+                    null
+                }
+                val glowStroke = if (effectStyle == LauncherTextStyle.GLOW && shadow != null) {
+                    Stroke(width = strokePx + (dim * 0.12f).coerceAtLeast(2f))
+                } else {
+                    null
+                }
+                onDrawBehind {
+                    when (effectStyle) {
+                        LauncherTextStyle.OUTLINE -> {
+                            if (outerOutlineStroke != null) {
+                                drawCircle(
+                                    color = textRenderSpec.outlineColor,
+                                    radius = outerR,
+                                    center = center,
+                                    style = outerOutlineStroke,
+                                )
+                            }
+                            if (backingPadPx > 0f) {
+                                drawCircle(
+                                    color = textRenderSpec.outlineColor,
+                                    radius = innerR + backingPadPx * 0.5f,
+                                    center = center,
+                                )
+                            }
+                        }
+                        LauncherTextStyle.SHADOW -> {
+                            if (shadow != null && shadowStroke != null) {
+                                val shadowCenter = center + shadow.offset
+                                val shadowColor = shadow.color.copy(
+                                    alpha = (shadow.color.alpha * 0.78f).coerceIn(0f, 0.92f),
+                                )
+                                drawCircle(
+                                    color = shadowColor,
+                                    radius = outerR,
+                                    center = shadowCenter,
+                                    style = shadowStroke,
+                                )
+                                drawCircle(
+                                    color = shadowColor,
+                                    radius = innerR + (dim * 0.02f),
+                                    center = shadowCenter,
+                                )
+                            }
+                        }
+                        LauncherTextStyle.GLOW -> {
+                            if (shadow != null && glowStroke != null) {
+                                val glowColor = shadow.color.copy(
+                                    alpha = (shadow.color.alpha * 0.40f).coerceIn(0f, 0.50f),
+                                )
+                                drawCircle(
+                                    color = glowColor,
+                                    radius = outerR,
+                                    center = center,
+                                    style = glowStroke,
+                                )
+                                drawCircle(
+                                    color = glowColor,
+                                    radius = innerR + (dim * 0.06f),
+                                    center = center,
+                                )
+                            }
+                        }
+                        LauncherTextStyle.NONE -> Unit
+                    }
+                    drawCircle(
+                        color = fontColor,
+                        radius = outerR,
+                        center = center,
+                        style = stroke,
+                    )
+                    drawCircle(
+                        color = fontColor,
+                        radius = innerR,
+                        center = center,
+                    )
+                }
+            },
     )
 }
 
@@ -275,6 +410,8 @@ internal fun CircleInCircleGlyph(
 internal fun MonogramGlyph(
     label: String,
     modifier: Modifier = Modifier,
+    fontColor: Color = PureWhite,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
     val monogramChar = remember(label) {
         label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
@@ -283,31 +420,104 @@ internal fun MonogramGlyph(
     val letterFontSize = remember(density) {
         with(density) { 10.5.dp.toSp() }
     }
-    Box(
-        modifier = modifier.drawWithCache {
-            val dim = size.minDimension
-            val strokePx = (dim * (1.65f / 24f)).coerceAtLeast(1.1f)
-            val stroke = Stroke(width = strokePx)
-            val radius = dim * 0.43f
-            val center = Offset(size.width / 2f, size.height / 2f)
-            onDrawBehind {
-                drawCircle(
-                    color = PureWhite,
-                    radius = radius,
-                    center = center,
-                    style = stroke,
-                )
-            }
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = monogramChar,
-            color = PureWhite,
+    val letterStyle = remember(letterFontSize) {
+        TextStyle(
             fontSize = letterFontSize,
             lineHeight = letterFontSize,
             fontWeight = FontWeight.Medium,
+        )
+    }
+    Box(
+        modifier = modifier
+            .semantics {
+                this[GlyphFontColorArgbKey] = fontColor.toArgb()
+                this[GlyphTextStyleKey] = textRenderSpec.style
+            }
+            .drawWithCache {
+                val dim = size.minDimension
+                val strokePx = (dim * (1.65f / 24f)).coerceAtLeast(1.1f)
+                val stroke = Stroke(width = strokePx)
+                val radius = dim * 0.43f
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val effectStyle = textRenderSpec.style
+                val outlineStroke = textRenderSpec.compact.outlineStroke
+                val shadow = textRenderSpec.compact.shadow
+                val backingPadPx = if (outlineStroke != null) {
+                    outlineStroke.width.coerceAtLeast(strokePx * 0.9f)
+                } else {
+                    0f
+                }
+                val outerOutlineStroke = if (effectStyle == LauncherTextStyle.OUTLINE && backingPadPx > 0f) {
+                    Stroke(width = strokePx + backingPadPx)
+                } else {
+                    null
+                }
+                val shadowStroke = if (effectStyle == LauncherTextStyle.SHADOW && shadow != null) {
+                    Stroke(width = strokePx + (dim * 0.04f).coerceAtLeast(1f))
+                } else {
+                    null
+                }
+                val glowStroke = if (effectStyle == LauncherTextStyle.GLOW && shadow != null) {
+                    Stroke(width = strokePx + (dim * 0.12f).coerceAtLeast(2f))
+                } else {
+                    null
+                }
+                onDrawBehind {
+                    when (effectStyle) {
+                        LauncherTextStyle.OUTLINE -> {
+                            if (outerOutlineStroke != null) {
+                                drawCircle(
+                                    color = textRenderSpec.outlineColor,
+                                    radius = radius,
+                                    center = center,
+                                    style = outerOutlineStroke,
+                                )
+                            }
+                        }
+                        LauncherTextStyle.SHADOW -> {
+                            if (shadow != null && shadowStroke != null) {
+                                drawCircle(
+                                    color = shadow.color.copy(
+                                        alpha = (shadow.color.alpha * 0.78f).coerceIn(0f, 0.92f),
+                                    ),
+                                    radius = radius,
+                                    center = center + shadow.offset,
+                                    style = shadowStroke,
+                                )
+                            }
+                        }
+                        LauncherTextStyle.GLOW -> {
+                            if (shadow != null && glowStroke != null) {
+                                drawCircle(
+                                    color = shadow.color.copy(
+                                        alpha = (shadow.color.alpha * 0.40f).coerceIn(0f, 0.50f),
+                                    ),
+                                    radius = radius,
+                                    center = center,
+                                    style = glowStroke,
+                                )
+                            }
+                        }
+                        LauncherTextStyle.NONE -> Unit
+                    }
+                    drawCircle(
+                        color = fontColor,
+                        radius = radius,
+                        center = center,
+                        style = stroke,
+                    )
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        LauncherStyledText(
+            text = monogramChar,
+            style = letterStyle,
+            color = fontColor,
+            textRenderSpec = textRenderSpec,
+            contentAlignment = Alignment.Center,
             maxLines = 1,
+            softWrap = false,
             modifier = Modifier.testTag("home_monogram_char"),
         )
     }

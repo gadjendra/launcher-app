@@ -21,11 +21,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.IndicatorPaletteColors
@@ -138,9 +142,12 @@ internal fun CellularSignalIconGlyph(
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
     inactiveColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedPalette = paletteColors
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier
             .size(SIGNAL_ICON_COLUMN_WIDTH)
@@ -163,11 +170,64 @@ internal fun CellularSignalIconGlyph(
                     val frac = (i + 1) / barCount.toFloat()
                     Size(barW, drawH * (0.30f + 0.70f * frac))
                 }
+                val baseContourPx = 1.6.dp.toPx()
                 onDrawBehind {
                     val glyphColor = cellularLeadingIconColor(
                         percent = percentState.value,
                         inactiveColor = inactiveColor,
                     )
+                    if (!isPreview) {
+                        val graphicStyle = graphicStyleState.value
+                        val outlineStroke = Stroke(
+                            width = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 3.2f),
+                            join = StrokeJoin.Round,
+                            cap = StrokeCap.Round,
+                        )
+                        val shadowOffset = graphicStyle.shadowOffset
+                        val shadowColor = graphicStyle.shadowColor
+                        if (shadowOffset != null && shadowColor != null) {
+                            translate(
+                                left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                                top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                            ) {
+                                for (i in 0 until barCount) {
+                                    drawRoundRect(
+                                        color = shadowColor,
+                                        topLeft = barTopLefts[i],
+                                        size = barSizes[i],
+                                        cornerRadius = corner,
+                                        style = outlineStroke,
+                                    )
+                                }
+                            }
+                        }
+                        val glowColor = graphicStyle.glowColor
+                        if (glowColor != null) {
+                            val glowStroke = Stroke(
+                                width = outlineStroke.width + 1.5.dp.toPx(),
+                                join = StrokeJoin.Round,
+                                cap = StrokeCap.Round,
+                            )
+                            for (i in 0 until barCount) {
+                                drawRoundRect(
+                                    color = glowColor,
+                                    topLeft = barTopLefts[i],
+                                    size = barSizes[i],
+                                    cornerRadius = corner,
+                                    style = glowStroke,
+                                )
+                            }
+                        }
+                        for (i in 0 until barCount) {
+                            drawRoundRect(
+                                color = graphicStyle.outlineColor,
+                                topLeft = barTopLefts[i],
+                                size = barSizes[i],
+                                cornerRadius = corner,
+                                style = outlineStroke,
+                            )
+                        }
+                    }
                     for (i in 0 until barCount) {
                         drawRoundRect(
                             color = glyphColor,
@@ -191,12 +251,15 @@ internal fun CellularStyledSignalIndicator(
     displayedPercent: Int = signalPercentState.value.roundToInt().coerceIn(0, 100),
     isSignalLost: Boolean = displayedPercent <= 0,
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
     when (style) {
         SignalIndicatorStyle.CLASSIC -> SignalHorizontalBarCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
             showBorder = false,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(barWidth)
                 .height(SIGNAL_CLASSIC_BAR_HEIGHT),
@@ -205,6 +268,8 @@ internal fun CellularStyledSignalIndicator(
         SignalIndicatorStyle.STEPS -> SignalStepsCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(20.dp)
                 .height(16.dp),
@@ -213,6 +278,8 @@ internal fun CellularStyledSignalIndicator(
         SignalIndicatorStyle.ARCS -> SignalArcsCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(22.dp)
                 .height(16.dp),
@@ -222,6 +289,8 @@ internal fun CellularStyledSignalIndicator(
             segmentCount = 4,
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(barWidth)
                 .height(SIGNAL_SEGMENTS_BAR_HEIGHT),
@@ -231,6 +300,8 @@ internal fun CellularStyledSignalIndicator(
             dotCount = 5,
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(barWidth)
                 .height(SIGNAL_DOTS_BAR_HEIGHT),
@@ -239,6 +310,8 @@ internal fun CellularStyledSignalIndicator(
         SignalIndicatorStyle.VERTICAL_BAR -> SignalVerticalBarCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(10.dp)
                 .height(16.dp),
@@ -248,6 +321,8 @@ internal fun CellularStyledSignalIndicator(
             slashCount = 5,
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(barWidth)
                 .height(SIGNAL_SLASHES_BAR_HEIGHT),
@@ -276,24 +351,32 @@ internal fun CellularStyledSignalIndicator(
         SignalIndicatorStyle.CUBE -> SignalCubeCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.MOON -> SignalMoonCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.VORTEX -> SignalVortexCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.HONEYCOMB -> SignalHoneycombCanvas(
             percentState = signalPercentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
     }
@@ -307,12 +390,15 @@ internal fun WifiStyledSignalIndicator(
     modifier: Modifier = Modifier,
     barWidth: Dp = SIGNAL_HORIZONTAL_BAR_MAX_WIDTH,
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
     when (style) {
         SignalIndicatorStyle.CLASSIC -> SignalHorizontalBarCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
             showBorder = false,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(barWidth)
                 .height(SIGNAL_CLASSIC_BAR_HEIGHT),
@@ -322,6 +408,8 @@ internal fun WifiStyledSignalIndicator(
             segmentCount = 4,
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(barWidth)
                 .height(SIGNAL_SEGMENTS_BAR_HEIGHT),
@@ -330,6 +418,8 @@ internal fun WifiStyledSignalIndicator(
         SignalIndicatorStyle.STEPS -> SignalStepsCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(24.dp)
                 .height(16.dp),
@@ -339,6 +429,8 @@ internal fun WifiStyledSignalIndicator(
             dotCount = 5,
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(barWidth)
                 .height(SIGNAL_DOTS_BAR_HEIGHT),
@@ -347,6 +439,8 @@ internal fun WifiStyledSignalIndicator(
         SignalIndicatorStyle.VERTICAL_BAR -> SignalVerticalBarCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(10.dp)
                 .height(16.dp),
@@ -355,6 +449,8 @@ internal fun WifiStyledSignalIndicator(
         SignalIndicatorStyle.ARCS -> SignalArcsCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(22.dp)
                 .height(16.dp),
@@ -364,6 +460,8 @@ internal fun WifiStyledSignalIndicator(
             slashCount = 5,
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier
                 .width(barWidth)
                 .height(SIGNAL_SLASHES_BAR_HEIGHT),
@@ -385,24 +483,32 @@ internal fun WifiStyledSignalIndicator(
         SignalIndicatorStyle.CUBE -> SignalCubeCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.MOON -> SignalMoonCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.VORTEX -> SignalVortexCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
 
         SignalIndicatorStyle.HONEYCOMB -> SignalHoneycombCanvas(
             percentState = percentState,
             paletteColors = paletteColors,
+            textRenderSpec = textRenderSpec,
+            isPreview = isPreview,
             modifier = modifier.size(SIGNAL_COMPACT_SQUARE_SIZE),
         )
     }
@@ -426,6 +532,7 @@ internal fun SignalStylePreviewThumbnail(
                 percentState = percentState,
                 paletteColors = paletteColors,
                 showBorder = false,
+                isPreview = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
@@ -436,6 +543,7 @@ internal fun SignalStylePreviewThumbnail(
                 segmentCount = 4,
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
@@ -445,6 +553,7 @@ internal fun SignalStylePreviewThumbnail(
             SignalIndicatorStyle.STEPS -> SignalStepsCanvas(
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier
                     .width(26.dp)
                     .height(20.dp),
@@ -454,6 +563,7 @@ internal fun SignalStylePreviewThumbnail(
                 dotCount = 5,
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
@@ -463,6 +573,7 @@ internal fun SignalStylePreviewThumbnail(
             SignalIndicatorStyle.VERTICAL_BAR -> SignalVerticalBarCanvas(
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier
                     .width(10.dp)
                     .height(26.dp),
@@ -471,6 +582,7 @@ internal fun SignalStylePreviewThumbnail(
             SignalIndicatorStyle.ARCS -> SignalArcsCanvas(
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier.size(26.dp),
             )
 
@@ -478,6 +590,7 @@ internal fun SignalStylePreviewThumbnail(
                 slashCount = 5,
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier
                     .width(34.dp)
                     .height(16.dp),
@@ -502,24 +615,28 @@ internal fun SignalStylePreviewThumbnail(
             SignalIndicatorStyle.CUBE -> SignalCubeCanvas(
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier.size(24.dp),
             )
 
             SignalIndicatorStyle.MOON -> SignalMoonCanvas(
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier.size(24.dp),
             )
 
             SignalIndicatorStyle.VORTEX -> SignalVortexCanvas(
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier.size(22.dp),
             )
 
             SignalIndicatorStyle.HONEYCOMB -> SignalHoneycombCanvas(
                 percentState = percentState,
                 paletteColors = paletteColors,
+                isPreview = true,
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -532,38 +649,124 @@ internal fun SignalHorizontalBarCanvas(
     paletteColors: IndicatorPaletteColors,
     showBorder: Boolean,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier.drawWithCache {
             val radiusPx = size.height * 0.5f
             val trackRadius = CornerRadius(radiusPx, radiusPx)
             val borderStroke = if (showBorder) Stroke(width = 0.85.dp.toPx()) else null
             val borderColor = PureWhite.copy(alpha = 0.22f)
+            val baseContourPx = 1.05.dp.toPx()
+            val innerRimStroke = Stroke(width = 0.7.dp.toPx())
             onDrawBehind {
+                val currentPercent = percentState.value.coerceIn(0f, 100f)
+                val fraction = currentPercent / 100f
+                if (isPreview) {
+                    drawRoundRect(
+                        color = DimTrack,
+                        size = size,
+                        cornerRadius = trackRadius,
+                    )
+                    if (fraction > 0f) {
+                        val fillWidth = (size.width * fraction).coerceAtLeast(1f)
+                        val fillRadiusPx = minOf(radiusPx, fillWidth * 0.5f)
+                        drawRoundRect(
+                            color = indicatorColorForPercent(currentPercent, paletteColors),
+                            size = Size(width = fillWidth, height = size.height),
+                            cornerRadius = CornerRadius(fillRadiusPx, fillRadiusPx),
+                        )
+                    }
+                    if (borderStroke != null) {
+                        drawRoundRect(
+                            color = borderColor,
+                            size = size,
+                            cornerRadius = trackRadius,
+                            style = borderStroke,
+                        )
+                    }
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.9f, 2.2f)
+                val contourInset = contourPx * 0.5f
+                val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                val contourSize = Size(
+                    width = (size.width - contourPx).coerceAtLeast(1f),
+                    height = (size.height - contourPx).coerceAtLeast(1f),
+                )
+                val contourRadius = CornerRadius((radiusPx - contourInset).coerceAtLeast(0f))
+
+                val shadowOffset = graphicStyle.shadowOffset
+                val shadowColor = graphicStyle.shadowColor
+                if (shadowOffset != null && shadowColor != null) {
+                    translate(
+                        left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                        top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                    ) {
+                        drawRoundRect(
+                            color = shadowColor,
+                            topLeft = Offset(contourInset, contourInset),
+                            size = contourSize,
+                            cornerRadius = contourRadius,
+                            style = contourStroke,
+                        )
+                    }
+                }
+
                 drawRoundRect(
-                    color = DimTrack,
+                    color = graphicStyle.unfilledFillColor,
                     size = size,
                     cornerRadius = trackRadius,
                 )
-                val currentPercent = percentState.value.coerceIn(0f, 100f)
-                val fraction = currentPercent / 100f
+                drawRoundRect(
+                    color = graphicStyle.unfilledStrokeColor,
+                    topLeft = Offset(contourInset, contourInset),
+                    size = contourSize,
+                    cornerRadius = contourRadius,
+                    style = innerRimStroke,
+                )
+
                 if (fraction > 0f) {
+                    val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
                     val fillWidth = (size.width * fraction).coerceAtLeast(1f)
                     val fillRadiusPx = minOf(radiusPx, fillWidth * 0.5f)
+                    val glowColor = graphicStyle.glowColor
+                    if (glowColor != null) {
+                        drawRoundRect(
+                            color = glowColor,
+                            size = Size(width = fillWidth, height = size.height),
+                            cornerRadius = CornerRadius(fillRadiusPx, fillRadiusPx),
+                            style = Stroke(width = contourPx + 1.8.dp.toPx()),
+                        )
+                    }
                     drawRoundRect(
-                        color = indicatorColorForPercent(currentPercent, paletteColors),
+                        color = activeColor,
                         size = Size(width = fillWidth, height = size.height),
                         cornerRadius = CornerRadius(fillRadiusPx, fillRadiusPx),
                     )
+                    if (fraction < 0.99f) {
+                        val fillContourW = (fillWidth - contourPx).coerceAtLeast(1f)
+                        drawRoundRect(
+                            color = graphicStyle.outlineColor,
+                            topLeft = Offset(contourInset, contourInset),
+                            size = Size(width = fillContourW, height = contourSize.height),
+                            cornerRadius = CornerRadius(minOf(contourRadius.x, fillContourW * 0.5f)),
+                            style = contourStroke,
+                        )
+                    }
                 }
-                if (borderStroke != null) {
-                    drawRoundRect(
-                        color = borderColor,
-                        size = size,
-                        cornerRadius = trackRadius,
-                        style = borderStroke,
-                    )
-                }
+
+                drawRoundRect(
+                    color = graphicStyle.outlineColor,
+                    topLeft = Offset(contourInset, contourInset),
+                    size = contourSize,
+                    cornerRadius = contourRadius,
+                    style = contourStroke,
+                )
             }
         },
     )
@@ -575,7 +778,10 @@ private fun SignalSegmentsCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier.drawWithCache {
             val count = segmentCount.coerceAtLeast(1)
@@ -587,28 +793,107 @@ private fun SignalSegmentsCanvas(
             val segLefts = FloatArray(count) { i -> i * (segWidth + gap) }
             val segTopLefts = Array(count) { i -> Offset(segLefts[i], 0f) }
             val stepPercent = 100f / count
+            val baseContourPx = 1.05.dp.toPx()
+            val innerRimStroke = Stroke(width = 0.7.dp.toPx())
 
             onDrawBehind {
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                if (isPreview) {
+                    for (i in 0 until count) {
+                        drawRoundRect(
+                            color = DimTrack,
+                            topLeft = segTopLefts[i],
+                            size = segSize,
+                            cornerRadius = segCorner,
+                        )
+                        val fillFraction = ((currentPercent - i * stepPercent) / stepPercent).coerceIn(0f, 1f)
+                        if (fillFraction > 0f) {
+                            val fillW = (segWidth * fillFraction).coerceAtLeast(1f)
+                            val fillCorner = minOf(cornerPx, fillW * 0.5f)
+                            drawRoundRect(
+                                color = activeColor,
+                                topLeft = segTopLefts[i],
+                                size = Size(fillW, size.height),
+                                cornerRadius = CornerRadius(fillCorner, fillCorner),
+                            )
+                        }
+                    }
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.9f, 2.2f)
+                val contourInset = contourPx * 0.5f
+                val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                val contourSegW = (segWidth - contourPx).coerceAtLeast(1f)
+                val contourSegH = (size.height - contourPx).coerceAtLeast(1f)
+                val contourSegSize = Size(contourSegW, contourSegH)
+                val contourCorner = CornerRadius((cornerPx - contourInset).coerceAtLeast(0f))
+
                 for (i in 0 until count) {
+                    val segTopLeft = segTopLefts[i]
+                    val contourTopLeft = Offset(segTopLeft.x + contourInset, contourInset)
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        translate(
+                            left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                            top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                        ) {
+                            drawRoundRect(
+                                color = shadowColor,
+                                topLeft = contourTopLeft,
+                                size = contourSegSize,
+                                cornerRadius = contourCorner,
+                                style = contourStroke,
+                            )
+                        }
+                    }
+
                     drawRoundRect(
-                        color = DimTrack,
-                        topLeft = segTopLefts[i],
+                        color = graphicStyle.unfilledFillColor,
+                        topLeft = segTopLeft,
                         size = segSize,
                         cornerRadius = segCorner,
                     )
+                    drawRoundRect(
+                        color = graphicStyle.unfilledStrokeColor,
+                        topLeft = contourTopLeft,
+                        size = contourSegSize,
+                        cornerRadius = contourCorner,
+                        style = innerRimStroke,
+                    )
+
                     val fillFraction = ((currentPercent - i * stepPercent) / stepPercent).coerceIn(0f, 1f)
                     if (fillFraction > 0f) {
                         val fillW = (segWidth * fillFraction).coerceAtLeast(1f)
                         val fillCorner = minOf(cornerPx, fillW * 0.5f)
+                        val glowColor = graphicStyle.glowColor
+                        if (glowColor != null) {
+                            drawRoundRect(
+                                color = glowColor,
+                                topLeft = segTopLeft,
+                                size = Size(fillW, size.height),
+                                cornerRadius = CornerRadius(fillCorner, fillCorner),
+                                style = Stroke(width = contourPx + 1.6.dp.toPx()),
+                            )
+                        }
                         drawRoundRect(
                             color = activeColor,
-                            topLeft = segTopLefts[i],
+                            topLeft = segTopLeft,
                             size = Size(fillW, size.height),
                             cornerRadius = CornerRadius(fillCorner, fillCorner),
                         )
                     }
+
+                    drawRoundRect(
+                        color = graphicStyle.outlineColor,
+                        topLeft = contourTopLeft,
+                        size = contourSegSize,
+                        cornerRadius = contourCorner,
+                        style = contourStroke,
+                    )
                 }
             }
         },
@@ -620,7 +905,10 @@ internal fun SignalStepsCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier.drawWithCache {
             val barCount = 4
@@ -638,17 +926,77 @@ internal fun SignalStepsCanvas(
                 Offset(barLefts[i], size.height - barHeights[i])
             }
             val barSizes = Array(barCount) { i -> Size(barWidth, barHeights[i]) }
+            val baseContourPx = 1.0.dp.toPx()
+            val innerRimStroke = Stroke(width = 0.65.dp.toPx())
 
             onDrawBehind {
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                if (isPreview) {
+                    for (i in 0 until barCount) {
+                        drawRoundRect(
+                            color = DimTrack,
+                            topLeft = barTopLefts[i],
+                            size = barSizes[i],
+                            cornerRadius = trackCorner,
+                        )
+
+                        val fillFraction = ((currentPercent - i * stepPercent) / stepPercent).coerceIn(0f, 1f)
+                        if (fillFraction > 0f) {
+                            val filledHeight = barHeights[i] * fillFraction
+                            val filledTop = size.height - filledHeight
+                            val fillCornerPx = minOf(cornerPx, filledHeight * 0.5f)
+                            drawRoundRect(
+                                color = activeColor,
+                                topLeft = Offset(barLefts[i], filledTop),
+                                size = Size(barWidth, filledHeight),
+                                cornerRadius = CornerRadius(fillCornerPx, fillCornerPx),
+                            )
+                        }
+                    }
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.85f, 2.0f)
+                val contourInset = contourPx * 0.5f
+                val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                val contourBarW = (barWidth - contourPx).coerceAtLeast(1f)
+                val contourCorner = CornerRadius((cornerPx - contourInset).coerceAtLeast(0f))
 
                 for (i in 0 until barCount) {
+                    val contourTopLeft = Offset(barTopLefts[i].x + contourInset, barTopLefts[i].y + contourInset)
+                    val contourBarSize = Size(contourBarW, (barHeights[i] - contourPx).coerceAtLeast(1f))
+
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        translate(
+                            left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                            top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                        ) {
+                            drawRoundRect(
+                                color = shadowColor,
+                                topLeft = contourTopLeft,
+                                size = contourBarSize,
+                                cornerRadius = contourCorner,
+                                style = contourStroke,
+                            )
+                        }
+                    }
+
                     drawRoundRect(
-                        color = DimTrack,
+                        color = graphicStyle.unfilledFillColor,
                         topLeft = barTopLefts[i],
                         size = barSizes[i],
                         cornerRadius = trackCorner,
+                    )
+                    drawRoundRect(
+                        color = graphicStyle.unfilledStrokeColor,
+                        topLeft = contourTopLeft,
+                        size = contourBarSize,
+                        cornerRadius = contourCorner,
+                        style = innerRimStroke,
                     )
 
                     val fillFraction = ((currentPercent - i * stepPercent) / stepPercent).coerceIn(0f, 1f)
@@ -656,6 +1004,16 @@ internal fun SignalStepsCanvas(
                         val filledHeight = barHeights[i] * fillFraction
                         val filledTop = size.height - filledHeight
                         val fillCornerPx = minOf(cornerPx, filledHeight * 0.5f)
+                        val glowColor = graphicStyle.glowColor
+                        if (glowColor != null) {
+                            drawRoundRect(
+                                color = glowColor,
+                                topLeft = Offset(barLefts[i], filledTop),
+                                size = Size(barWidth, filledHeight),
+                                cornerRadius = CornerRadius(fillCornerPx, fillCornerPx),
+                                style = Stroke(width = contourPx + 1.4.dp.toPx()),
+                            )
+                        }
                         drawRoundRect(
                             color = activeColor,
                             topLeft = Offset(barLefts[i], filledTop),
@@ -663,6 +1021,14 @@ internal fun SignalStepsCanvas(
                             cornerRadius = CornerRadius(fillCornerPx, fillCornerPx),
                         )
                     }
+
+                    drawRoundRect(
+                        color = graphicStyle.outlineColor,
+                        topLeft = contourTopLeft,
+                        size = contourBarSize,
+                        cornerRadius = contourCorner,
+                        style = contourStroke,
+                    )
                 }
             }
         },
@@ -675,7 +1041,10 @@ private fun SignalDotsCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier.drawWithCache {
             val count = dotCount.coerceAtLeast(1)
@@ -684,26 +1053,90 @@ private fun SignalDotsCanvas(
             val cy = size.height * 0.5f
             val centers = Array(count) { i -> Offset(stepX * (i + 0.5f), cy) }
             val stepPercent = 100f / count
+            val baseContourPx = 1.05.dp.toPx()
+            val innerRimStroke = Stroke(width = 0.7.dp.toPx())
 
             onDrawBehind {
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                if (isPreview) {
+                    for (i in 0 until count) {
+                        drawCircle(
+                            color = DimTrack,
+                            radius = radius,
+                            center = centers[i],
+                        )
+                        val fillFraction = ((currentPercent - i * stepPercent) / stepPercent).coerceIn(0f, 1f)
+                        if (fillFraction > 0f) {
+                            val activeRadius = radius * (0.48f + 0.52f * fillFraction)
+                            val activeAlpha = (0.42f + 0.58f * fillFraction).coerceIn(0f, 1f)
+                            drawCircle(
+                                color = activeColor.copy(alpha = activeAlpha),
+                                radius = activeRadius,
+                                center = centers[i],
+                            )
+                        }
+                    }
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.9f, 2.2f)
+                val contourStroke = Stroke(width = contourPx)
+                val contourRadius = (radius - contourPx * 0.5f).coerceAtLeast(0.8f)
+
                 for (i in 0 until count) {
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        drawCircle(
+                            color = shadowColor,
+                            radius = contourRadius,
+                            center = centers[i] + Offset(
+                                shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                                shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                            ),
+                            style = contourStroke,
+                        )
+                    }
+
                     drawCircle(
-                        color = DimTrack,
+                        color = graphicStyle.unfilledFillColor,
                         radius = radius,
                         center = centers[i],
                     )
+                    drawCircle(
+                        color = graphicStyle.unfilledStrokeColor,
+                        radius = contourRadius,
+                        center = centers[i],
+                        style = innerRimStroke,
+                    )
+
                     val fillFraction = ((currentPercent - i * stepPercent) / stepPercent).coerceIn(0f, 1f)
                     if (fillFraction > 0f) {
                         val activeRadius = radius * (0.48f + 0.52f * fillFraction)
-                        val activeAlpha = (0.42f + 0.58f * fillFraction).coerceIn(0f, 1f)
+                        val activeAlpha = (0.50f + 0.50f * fillFraction).coerceIn(0f, 1f)
+                        val glowColor = graphicStyle.glowColor
+                        if (glowColor != null) {
+                            drawCircle(
+                                color = glowColor,
+                                radius = (activeRadius + 1.2.dp.toPx()).coerceAtMost(radius * 1.3f),
+                                center = centers[i],
+                            )
+                        }
                         drawCircle(
                             color = activeColor.copy(alpha = activeAlpha),
                             radius = activeRadius,
                             center = centers[i],
                         )
                     }
+
+                    drawCircle(
+                        color = graphicStyle.outlineColor,
+                        radius = contourRadius,
+                        center = centers[i],
+                        style = contourStroke,
+                    )
                 }
             }
         },
@@ -715,7 +1148,10 @@ private fun SignalVerticalBarCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier.drawWithCache {
             val barWidth = minOf(size.width, 6.dp.toPx()).coerceAtLeast(2f)
@@ -726,33 +1162,110 @@ private fun SignalVerticalBarCanvas(
             val corner = CornerRadius(radiusPx, radiusPx)
             val borderStroke = Stroke(width = 0.85.dp.toPx())
             val borderColor = PureWhite.copy(alpha = 0.22f)
+            val baseContourPx = 1.05.dp.toPx()
 
             onDrawBehind {
+                val currentPercent = percentState.value.coerceIn(0f, 100f)
+                val fraction = currentPercent / 100f
+                if (isPreview) {
+                    drawRoundRect(
+                        color = DimTrack,
+                        topLeft = barTopLeft,
+                        size = barSize,
+                        cornerRadius = corner,
+                    )
+                    if (fraction > 0f) {
+                        val fillH = (size.height * fraction).coerceAtLeast(1f)
+                        val fillTop = size.height - fillH
+                        val fillCornerPx = minOf(radiusPx, fillH * 0.5f)
+                        drawRoundRect(
+                            color = indicatorColorForPercent(currentPercent, paletteColors),
+                            topLeft = Offset(barLeft, fillTop),
+                            size = Size(barWidth, fillH),
+                            cornerRadius = CornerRadius(fillCornerPx, fillCornerPx),
+                        )
+                    }
+                    drawRoundRect(
+                        color = borderColor,
+                        topLeft = barTopLeft,
+                        size = barSize,
+                        cornerRadius = corner,
+                        style = borderStroke,
+                    )
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.9f, 2.2f)
+                val contourInset = contourPx * 0.5f
+                val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                val contourTopLeft = Offset(barLeft + contourInset, contourInset)
+                val contourSize = Size(
+                    width = (barWidth - contourPx).coerceAtLeast(1f),
+                    height = (size.height - contourPx).coerceAtLeast(1f),
+                )
+                val contourRadius = CornerRadius((radiusPx - contourInset).coerceAtLeast(0f))
+
+                val shadowOffset = graphicStyle.shadowOffset
+                val shadowColor = graphicStyle.shadowColor
+                if (shadowOffset != null && shadowColor != null) {
+                    translate(
+                        left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                        top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                    ) {
+                        drawRoundRect(
+                            color = shadowColor,
+                            topLeft = contourTopLeft,
+                            size = contourSize,
+                            cornerRadius = contourRadius,
+                            style = contourStroke,
+                        )
+                    }
+                }
+
                 drawRoundRect(
-                    color = DimTrack,
+                    color = graphicStyle.unfilledFillColor,
                     topLeft = barTopLeft,
                     size = barSize,
                     cornerRadius = corner,
                 )
-                val currentPercent = percentState.value.coerceIn(0f, 100f)
-                val fraction = currentPercent / 100f
+                drawRoundRect(
+                    color = graphicStyle.unfilledStrokeColor,
+                    topLeft = contourTopLeft,
+                    size = contourSize,
+                    cornerRadius = contourRadius,
+                    style = borderStroke,
+                )
+
                 if (fraction > 0f) {
+                    val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
                     val fillH = (size.height * fraction).coerceAtLeast(1f)
                     val fillTop = size.height - fillH
                     val fillCornerPx = minOf(radiusPx, fillH * 0.5f)
+                    val glowColor = graphicStyle.glowColor
+                    if (glowColor != null) {
+                        drawRoundRect(
+                            color = glowColor,
+                            topLeft = Offset(barLeft, fillTop),
+                            size = Size(barWidth, fillH),
+                            cornerRadius = CornerRadius(fillCornerPx, fillCornerPx),
+                            style = Stroke(width = contourPx + 1.5.dp.toPx()),
+                        )
+                    }
                     drawRoundRect(
-                        color = indicatorColorForPercent(currentPercent, paletteColors),
+                        color = activeColor,
                         topLeft = Offset(barLeft, fillTop),
                         size = Size(barWidth, fillH),
                         cornerRadius = CornerRadius(fillCornerPx, fillCornerPx),
                     )
                 }
+
                 drawRoundRect(
-                    color = borderColor,
-                    topLeft = barTopLeft,
-                    size = barSize,
-                    cornerRadius = corner,
-                    style = borderStroke,
+                    color = graphicStyle.outlineColor,
+                    topLeft = contourTopLeft,
+                    size = contourSize,
+                    cornerRadius = contourRadius,
+                    style = contourStroke,
                 )
             }
         },
@@ -764,9 +1277,17 @@ private fun SignalArcsCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
+    val layerModifier = if (isPreview) {
+        modifier
+    } else {
+        modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    }
     Spacer(
-        modifier = modifier.drawWithCache {
+        modifier = layerModifier.drawWithCache {
             val strokePx = minOf(size.minDimension * 0.14f, 2.2.dp.toPx()).coerceAtLeast(1.2f)
             val arcStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
             val originX = size.width * 0.5f
@@ -784,26 +1305,82 @@ private fun SignalArcsCanvas(
                 val d = arcRadii[i] * 2f
                 Size(d, d)
             }
+            val baseRimPx = 1.4.dp.toPx()
 
             onDrawBehind {
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
 
-                // Tier 0: base dot (0..25%)
-                drawCircle(color = DimTrack, radius = dotRadius, center = dotCenter)
-                val dotFill = (currentPercent / 25f).coerceIn(0f, 1f)
-                if (dotFill > 0f) {
-                    drawCircle(
-                        color = activeColor.copy(alpha = dotFill),
-                        radius = dotRadius,
-                        center = dotCenter,
-                    )
+                if (isPreview) {
+                    drawCircle(color = DimTrack, radius = dotRadius, center = dotCenter)
+                    val dotFill = (currentPercent / 25f).coerceIn(0f, 1f)
+                    if (dotFill > 0f) {
+                        drawCircle(
+                            color = activeColor.copy(alpha = dotFill),
+                            radius = dotRadius,
+                            center = dotCenter,
+                        )
+                    }
+                    for (i in 0 until 3) {
+                        drawArc(
+                            color = DimTrack,
+                            startAngle = -135f,
+                            sweepAngle = 90f,
+                            useCenter = false,
+                            topLeft = arcTopLefts[i],
+                            size = arcSizes[i],
+                            style = arcStroke,
+                        )
+                        val tierStart = (i + 1) * 25f
+                        val arcFill = ((currentPercent - tierStart) / 25f).coerceIn(0f, 1f)
+                        if (arcFill > 0f) {
+                            drawArc(
+                                color = activeColor.copy(alpha = arcFill),
+                                startAngle = -135f,
+                                sweepAngle = 90f,
+                                useCenter = false,
+                                topLeft = arcTopLefts[i],
+                                size = arcSizes[i],
+                                style = arcStroke,
+                            )
+                        }
+                    }
+                    return@onDrawBehind
                 }
 
-                // Tiers 1..3: 3 fan arcs (25..50, 50..75, 75..100)
+                val graphicStyle = graphicStyleState.value
+                val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.1f, 2.8f)
+                val outerArcStroke = Stroke(width = strokePx + rimExtra, cap = StrokeCap.Round)
+                val clearArcStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                val outerDotRadius = dotRadius + rimExtra * 0.5f
+
+                // Unfilled outlined channel (dark border + transparent/light interior, no solid black fill)
+                drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = dotCenter)
+                drawCircle(color = Color.Transparent, radius = dotRadius, center = dotCenter, blendMode = BlendMode.Clear)
+                drawCircle(color = graphicStyle.unfilledStrokeColor, radius = dotRadius, center = dotCenter)
+
                 for (i in 0 until 3) {
                     drawArc(
-                        color = DimTrack,
+                        color = graphicStyle.outlineColor,
+                        startAngle = -135f,
+                        sweepAngle = 90f,
+                        useCenter = false,
+                        topLeft = arcTopLefts[i],
+                        size = arcSizes[i],
+                        style = outerArcStroke,
+                    )
+                    drawArc(
+                        color = Color.Transparent,
+                        startAngle = -135f,
+                        sweepAngle = 90f,
+                        useCenter = false,
+                        topLeft = arcTopLefts[i],
+                        size = arcSizes[i],
+                        style = clearArcStroke,
+                        blendMode = BlendMode.Clear,
+                    )
+                    drawArc(
+                        color = graphicStyle.unfilledStrokeColor,
                         startAngle = -135f,
                         sweepAngle = 90f,
                         useCenter = false,
@@ -811,9 +1388,37 @@ private fun SignalArcsCanvas(
                         size = arcSizes[i],
                         style = arcStroke,
                     )
+                }
+
+                val dotFill = (currentPercent / 25f).coerceIn(0f, 1f)
+                if (dotFill > 0f) {
+                    val glowColor = graphicStyle.glowColor
+                    if (glowColor != null) {
+                        drawCircle(color = glowColor, radius = outerDotRadius + 1.dp.toPx(), center = dotCenter)
+                    }
+                    drawCircle(
+                        color = activeColor.copy(alpha = dotFill),
+                        radius = dotRadius,
+                        center = dotCenter,
+                    )
+                }
+
+                for (i in 0 until 3) {
                     val tierStart = (i + 1) * 25f
                     val arcFill = ((currentPercent - tierStart) / 25f).coerceIn(0f, 1f)
                     if (arcFill > 0f) {
+                        val glowColor = graphicStyle.glowColor
+                        if (glowColor != null) {
+                            drawArc(
+                                color = glowColor,
+                                startAngle = -135f,
+                                sweepAngle = 90f,
+                                useCenter = false,
+                                topLeft = arcTopLefts[i],
+                                size = arcSizes[i],
+                                style = outerArcStroke,
+                            )
+                        }
                         drawArc(
                             color = activeColor.copy(alpha = arcFill),
                             startAngle = -135f,
@@ -836,9 +1441,17 @@ private fun SignalSlashesCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
+    val layerModifier = if (isPreview) {
+        modifier
+    } else {
+        modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    }
     Spacer(
-        modifier = modifier.drawWithCache {
+        modifier = layerModifier.drawWithCache {
             val count = slashCount.coerceAtLeast(1)
             val strokePx = minOf(size.height * 0.20f, 2.5.dp.toPx()).coerceAtLeast(1.3f)
             val halfStroke = strokePx * 0.5f
@@ -856,26 +1469,98 @@ private fun SignalSlashesCanvas(
                 Offset(halfStroke + i * stepX + slantDx, topY)
             }
             val stepPercent = 100f / count
+            val baseRimPx = 1.5.dp.toPx()
 
             onDrawBehind {
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                if (isPreview) {
+                    for (i in 0 until count) {
+                        val s = starts[i]
+                        val e = ends[i]
+                        drawLine(
+                            color = DimTrack,
+                            start = s,
+                            end = e,
+                            strokeWidth = strokePx,
+                            cap = StrokeCap.Round,
+                        )
+                        val fillFraction = ((currentPercent - i * stepPercent) / stepPercent).coerceIn(0f, 1f)
+                        if (fillFraction > 0f) {
+                            drawLine(
+                                color = activeColor,
+                                start = s,
+                                end = Offset(s.x + slantDx * fillFraction, s.y + dy * fillFraction),
+                                strokeWidth = strokePx,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 2.8f)
+                val outerWidth = strokePx + rimExtra
+
                 for (i in 0 until count) {
                     val s = starts[i]
                     val e = ends[i]
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        val off = Offset(
+                            shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                            shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                        )
+                        drawLine(
+                            color = shadowColor,
+                            start = s + off,
+                            end = e + off,
+                            strokeWidth = outerWidth,
+                            cap = StrokeCap.Round,
+                        )
+                    }
                     drawLine(
-                        color = DimTrack,
+                        color = graphicStyle.outlineColor,
+                        start = s,
+                        end = e,
+                        strokeWidth = outerWidth,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = Color.Transparent,
+                        start = s,
+                        end = e,
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Clear,
+                    )
+                    drawLine(
+                        color = graphicStyle.unfilledStrokeColor,
                         start = s,
                         end = e,
                         strokeWidth = strokePx,
                         cap = StrokeCap.Round,
                     )
+
                     val fillFraction = ((currentPercent - i * stepPercent) / stepPercent).coerceIn(0f, 1f)
                     if (fillFraction > 0f) {
+                        val activeEnd = Offset(s.x + slantDx * fillFraction, s.y + dy * fillFraction)
+                        val glowColor = graphicStyle.glowColor
+                        if (glowColor != null) {
+                            drawLine(
+                                color = glowColor,
+                                start = s,
+                                end = activeEnd,
+                                strokeWidth = outerWidth + 1.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
                         drawLine(
                             color = activeColor,
                             start = s,
-                            end = Offset(s.x + slantDx * fillFraction, s.y + dy * fillFraction),
+                            end = activeEnd,
                             strokeWidth = strokePx,
                             cap = StrokeCap.Round,
                         )
@@ -891,7 +1576,10 @@ internal fun SignalCubeCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier.drawWithCache {
             val outlineStrokePx = minOf(size.minDimension * 0.08f, 1.5.dp.toPx()).coerceAtLeast(1.1f)
@@ -948,25 +1636,91 @@ internal fun SignalCubeCanvas(
             onDrawBehind {
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
                 val step = signalDiscreteStep(currentPercent)
+                if (isPreview) {
+                    if (step == 0) {
+                        drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
+                        return@onDrawBehind
+                    }
+
+                    val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                    when (step) {
+                        1 -> {
+                            drawPath(path = topFace, color = DimTrack)
+                            drawPath(path = rightFace, color = DimTrack)
+                            drawPath(path = leftFace, color = activeColor)
+                            drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
+                        }
+
+                        2 -> {
+                            drawPath(path = topFace, color = DimTrack)
+                            drawPath(path = leftFace, color = activeColor)
+                            drawPath(path = rightFace, color = activeColor)
+                            drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
+                        }
+
+                        3 -> {
+                            val dimFill = activeColor.copy(alpha = 0.58f)
+                            drawPath(path = topFace, color = dimFill)
+                            drawPath(path = leftFace, color = dimFill)
+                            drawPath(path = rightFace, color = dimFill)
+                        }
+
+                        else -> {
+                            drawPath(path = topFace, color = activeColor)
+                            drawPath(path = leftFace, color = activeColor)
+                            drawPath(path = rightFace, color = activeColor)
+                        }
+                    }
+
+                    drawLine(color = seamColor, start = center, end = topLeft, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+                    drawLine(color = seamColor, start = center, end = topRight, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+                    drawLine(color = seamColor, start = center, end = bottom, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val scaledOutlinePx = (outlineStrokePx * graphicStyle.outlineWidthMultiplier).coerceIn(outlineStrokePx, 3.dp.toPx())
+                val scaledOutlineStroke = Stroke(width = scaledOutlinePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                val lightRimStroke = Stroke(width = (outlineStrokePx * 0.7f).coerceAtLeast(0.8f), join = StrokeJoin.Round, cap = StrokeCap.Round)
+
+                val shadowOffset = graphicStyle.shadowOffset
+                val shadowColor = graphicStyle.shadowColor
+                if (shadowOffset != null && shadowColor != null) {
+                    translate(
+                        left = shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                        top = shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                    ) {
+                        drawPath(path = outerHex, color = shadowColor, style = scaledOutlineStroke)
+                    }
+                }
+                val glowColor = graphicStyle.glowColor
+                if (glowColor != null && step > 0) {
+                    drawPath(
+                        path = outerHex,
+                        color = glowColor,
+                        style = Stroke(width = scaledOutlinePx + 1.5.dp.toPx(), join = StrokeJoin.Round),
+                    )
+                }
+
                 if (step == 0) {
-                    drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
+                    drawPath(path = outerHex, color = graphicStyle.unfilledFillColor)
+                    drawPath(path = outerHex, color = graphicStyle.outlineColor, style = scaledOutlineStroke)
+                    drawPath(path = outerHex, color = graphicStyle.unfilledStrokeColor, style = lightRimStroke)
                     return@onDrawBehind
                 }
 
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
                 when (step) {
                     1 -> {
-                        drawPath(path = topFace, color = DimTrack)
-                        drawPath(path = rightFace, color = DimTrack)
+                        drawPath(path = topFace, color = graphicStyle.unfilledFillColor)
+                        drawPath(path = rightFace, color = graphicStyle.unfilledFillColor)
                         drawPath(path = leftFace, color = activeColor)
-                        drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
                     }
 
                     2 -> {
-                        drawPath(path = topFace, color = DimTrack)
+                        drawPath(path = topFace, color = graphicStyle.unfilledFillColor)
                         drawPath(path = leftFace, color = activeColor)
                         drawPath(path = rightFace, color = activeColor)
-                        drawPath(path = outerHex, color = DimOutlineColor, style = outlineStroke)
                     }
 
                     3 -> {
@@ -983,10 +1737,14 @@ internal fun SignalCubeCanvas(
                     }
                 }
 
-                // Clear edges separating the three faces
-                drawLine(color = seamColor, start = center, end = topLeft, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
-                drawLine(color = seamColor, start = center, end = topRight, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
-                drawLine(color = seamColor, start = center, end = bottom, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+                drawPath(path = outerHex, color = graphicStyle.outlineColor, style = scaledOutlineStroke)
+                if (step <= 2) {
+                    drawPath(path = outerHex, color = graphicStyle.unfilledStrokeColor, style = lightRimStroke)
+                }
+                val effectiveSeam = graphicStyle.outlineColor.copy(alpha = graphicStyle.outlineColor.alpha.coerceAtLeast(0.84f))
+                drawLine(color = effectiveSeam, start = center, end = topLeft, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+                drawLine(color = effectiveSeam, start = center, end = topRight, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
+                drawLine(color = effectiveSeam, start = center, end = bottom, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
             }
         },
     )
@@ -1001,7 +1759,6 @@ internal fun buildSignalMoonPhasePath(
     val circleRect = Rect(cx - radius, cy - radius, cx + radius, cy + radius)
     return when (step) {
         1 -> {
-            // Waxing crescent lit on the right edge (Northern Hemisphere)
             val crescentRx = radius * 0.54f
             val crescentInnerRect = Rect(cx - crescentRx, cy - radius, cx + crescentRx, cy + radius)
             Path().apply {
@@ -1013,7 +1770,6 @@ internal fun buildSignalMoonPhasePath(
         }
 
         2 -> {
-            // First quarter: right half lit
             Path().apply {
                 moveTo(cx, cy - radius)
                 arcTo(circleRect, startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false)
@@ -1023,7 +1779,6 @@ internal fun buildSignalMoonPhasePath(
         }
 
         3 -> {
-            // Waxing gibbous: right half + central-left lit, dark crescent on the left
             val gibbousRx = radius * 0.50f
             val gibbousInnerRect = Rect(cx - gibbousRx, cy - radius, cx + gibbousRx, cy + radius)
             Path().apply {
@@ -1043,7 +1798,10 @@ internal fun SignalMoonCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier.drawWithCache {
             val strokePx = minOf(size.minDimension * 0.08f, 1.5.dp.toPx()).coerceAtLeast(1.1f)
@@ -1059,33 +1817,100 @@ internal fun SignalMoonCanvas(
             onDrawBehind {
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
                 val step = signalDiscreteStep(currentPercent)
+                if (isPreview) {
+                    if (step == 0) {
+                        drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                        return@onDrawBehind
+                    }
+
+                    val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                    when (step) {
+                        1 -> {
+                            drawCircle(color = DimTrack, radius = radius, center = center)
+                            drawPath(path = crescentPath, color = activeColor)
+                            drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                        }
+
+                        2 -> {
+                            drawCircle(color = DimTrack, radius = radius, center = center)
+                            drawPath(path = halfPath, color = activeColor)
+                            drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                        }
+
+                        3 -> {
+                            drawCircle(color = DimTrack, radius = radius, center = center)
+                            drawPath(path = gibbousPath, color = activeColor)
+                            drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                        }
+
+                        else -> {
+                            drawCircle(color = activeColor, radius = radius, center = center)
+                        }
+                    }
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val scaledStrokePx = (strokePx * graphicStyle.outlineWidthMultiplier).coerceIn(strokePx, 2.8.dp.toPx())
+                val darkRingStroke = Stroke(width = scaledStrokePx)
+                val lightRimStroke = Stroke(width = (strokePx * 0.7f).coerceAtLeast(0.8f))
+
+                val shadowOffset = graphicStyle.shadowOffset
+                val shadowColor = graphicStyle.shadowColor
+                if (shadowOffset != null && shadowColor != null) {
+                    drawCircle(
+                        color = shadowColor,
+                        radius = radius,
+                        center = center + Offset(
+                            shadowOffset.x.coerceIn(0.5f, 2.dp.toPx()),
+                            shadowOffset.y.coerceIn(0.5f, 2.dp.toPx()),
+                        ),
+                        style = darkRingStroke,
+                    )
+                }
+                val glowColor = graphicStyle.glowColor
+                if (glowColor != null && step > 0) {
+                    drawCircle(
+                        color = glowColor,
+                        radius = radius,
+                        center = center,
+                        style = Stroke(width = scaledStrokePx + 1.4.dp.toPx()),
+                    )
+                }
+
                 if (step == 0) {
-                    drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                    drawCircle(color = graphicStyle.unfilledFillColor, radius = radius, center = center)
+                    drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                    drawCircle(color = graphicStyle.unfilledStrokeColor, radius = radius, center = center, style = lightRimStroke)
                     return@onDrawBehind
                 }
 
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
                 when (step) {
                     1 -> {
-                        drawCircle(color = DimTrack, radius = radius, center = center)
+                        drawCircle(color = graphicStyle.unfilledFillColor, radius = radius, center = center)
                         drawPath(path = crescentPath, color = activeColor)
-                        drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        drawCircle(color = graphicStyle.unfilledStrokeColor, radius = radius, center = center, style = lightRimStroke)
                     }
 
                     2 -> {
-                        drawCircle(color = DimTrack, radius = radius, center = center)
+                        drawCircle(color = graphicStyle.unfilledFillColor, radius = radius, center = center)
                         drawPath(path = halfPath, color = activeColor)
-                        drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        drawCircle(color = graphicStyle.unfilledStrokeColor, radius = radius, center = center, style = lightRimStroke)
                     }
 
                     3 -> {
-                        drawCircle(color = DimTrack, radius = radius, center = center)
+                        drawCircle(color = graphicStyle.unfilledFillColor, radius = radius, center = center)
                         drawPath(path = gibbousPath, color = activeColor)
-                        drawCircle(color = DimOutlineColor, radius = radius, center = center, style = outlineStroke)
+                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        drawCircle(color = graphicStyle.unfilledStrokeColor, radius = radius, center = center, style = lightRimStroke)
                     }
 
                     else -> {
                         drawCircle(color = activeColor, radius = radius, center = center)
+                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
                     }
                 }
             }
@@ -1181,9 +2006,17 @@ internal fun SignalVortexCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
+    val layerModifier = if (isPreview) {
+        modifier
+    } else {
+        modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    }
     Spacer(
-        modifier = modifier.drawWithCache {
+        modifier = layerModifier.drawWithCache {
             val params = computeSignalVortexStrokeParams(
                 minDimensionPx = size.minDimension,
                 strokeCapLimitPx = 1.8.dp.toPx(),
@@ -1196,6 +2029,7 @@ internal fun SignalVortexCanvas(
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val center = Offset(cx, cy)
+            val baseRimPx = 1.4.dp.toPx()
 
             var cachedPercent = Float.NaN
             var cachedActivePath: Path? = null
@@ -1203,12 +2037,71 @@ internal fun SignalVortexCanvas(
 
             onDrawBehind {
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
-                if (currentPercent <= 0f) {
+                if (isPreview) {
+                    if (currentPercent <= 0f) {
+                        drawCircle(
+                            color = DimOutlineColor,
+                            radius = params.dotRadiusPx,
+                            center = center,
+                        )
+                        return@onDrawBehind
+                    }
+
+                    if (currentPercent != cachedPercent) {
+                        cachedPercent = currentPercent
+                        val activeTurns = signalVortexActiveTurns(currentPercent)
+                        cachedInactivePath = if (activeTurns < SIGNAL_VORTEX_MAX_TURNS) {
+                            buildSignalVortexPath(
+                                cx = cx,
+                                cy = cy,
+                                maxRadius = params.maxRadiusPx,
+                                startTurn = activeTurns,
+                                endTurn = SIGNAL_VORTEX_MAX_TURNS,
+                            )
+                        } else {
+                            null
+                        }
+                        cachedActivePath = if (activeTurns > 0f) {
+                            buildSignalVortexPath(
+                                cx = cx,
+                                cy = cy,
+                                maxRadius = params.maxRadiusPx,
+                                startTurn = 0f,
+                                endTurn = activeTurns,
+                            )
+                        } else {
+                            null
+                        }
+                    }
+
+                    val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                    cachedInactivePath?.let { path ->
+                        drawPath(path = path, color = DimTrack, style = stroke)
+                    }
+                    cachedActivePath?.let { path ->
+                        drawPath(path = path, color = activeColor, style = stroke)
+                    }
                     drawCircle(
-                        color = DimOutlineColor,
+                        color = activeColor,
                         radius = params.dotRadiusPx,
                         center = center,
                     )
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.0f, 2.5f)
+                val outerStroke = Stroke(
+                    width = params.strokePx + rimExtra,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                )
+                val outerDotRadius = params.dotRadiusPx + rimExtra * 0.5f
+
+                if (currentPercent <= 0f) {
+                    drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = center)
+                    drawCircle(color = Color.Transparent, radius = params.dotRadiusPx, center = center, blendMode = BlendMode.Clear)
+                    drawCircle(color = graphicStyle.unfilledStrokeColor, radius = params.dotRadiusPx, center = center)
                     return@onDrawBehind
                 }
 
@@ -1241,16 +2134,28 @@ internal fun SignalVortexCanvas(
 
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
                 cachedInactivePath?.let { path ->
-                    drawPath(path = path, color = DimTrack, style = stroke)
+                    drawPath(path = path, color = graphicStyle.outlineColor, style = outerStroke)
+                    drawPath(path = path, color = Color.Transparent, style = stroke, blendMode = BlendMode.Clear)
+                    drawPath(path = path, color = graphicStyle.unfilledStrokeColor, style = stroke)
                 }
                 cachedActivePath?.let { path ->
+                    val glowColor = graphicStyle.glowColor
+                    if (glowColor != null) {
+                        drawPath(
+                            path = path,
+                            color = glowColor,
+                            style = Stroke(
+                                width = params.strokePx + rimExtra + 1.2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        )
+                    }
+                    drawPath(path = path, color = graphicStyle.outlineColor, style = outerStroke)
                     drawPath(path = path, color = activeColor, style = stroke)
                 }
-                drawCircle(
-                    color = activeColor,
-                    radius = params.dotRadiusPx,
-                    center = center,
-                )
+                drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = center)
+                drawCircle(color = activeColor, radius = params.dotRadiusPx, center = center)
             }
         },
     )
@@ -1261,24 +2166,49 @@ internal fun SignalHoneycombCanvas(
     percentState: State<Float>,
     paletteColors: IndicatorPaletteColors,
     modifier: Modifier = Modifier,
+    textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
+    isPreview: Boolean = false,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
     Spacer(
         modifier = modifier.drawWithCache {
             val cellCount = 12
             val hexPaths = buildHoneycomb12Paths(size.width, size.height)
+            val baseContourPx = 0.85.dp.toPx()
+            val innerRimStroke = Stroke(width = 0.55.dp.toPx(), join = StrokeJoin.Round)
             onDrawBehind {
-                for (i in 0 until cellCount) {
-                    drawPath(path = hexPaths[i], color = DimTrack)
-                }
                 val currentPercent = percentState.value.coerceIn(0f, 100f)
                 val lit = litStepCount(currentPercent, cellCount)
-                if (lit > 0) {
-                    val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
-                    for (i in 0 until lit) {
-                        drawPath(path = hexPaths[i], color = activeColor)
+                if (isPreview) {
+                    for (i in 0 until cellCount) {
+                        drawPath(path = hexPaths[i], color = DimTrack)
+                    }
+                    if (lit > 0) {
+                        val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
+                        for (i in 0 until lit) {
+                            drawPath(path = hexPaths[i], color = activeColor)
+                        }
+                    }
+                    return@onDrawBehind
+                }
+
+                val graphicStyle = graphicStyleState.value
+                val contourPx = (baseContourPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.75f, 1.8f)
+                val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
+                val activeColor = if (lit > 0) indicatorColorForPercent(currentPercent, paletteColors) else null
+                for (i in 0 until cellCount) {
+                    val isLit = i < lit && activeColor != null
+                    if (isLit) {
+                        drawPath(path = hexPaths[i], color = activeColor!!)
+                        drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                    } else {
+                        drawPath(path = hexPaths[i], color = graphicStyle.unfilledFillColor)
+                        drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                        drawPath(path = hexPaths[i], color = graphicStyle.unfilledStrokeColor, style = innerRimStroke)
                     }
                 }
             }
         },
     )
 }
+
