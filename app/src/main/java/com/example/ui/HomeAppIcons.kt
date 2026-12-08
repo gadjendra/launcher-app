@@ -144,10 +144,12 @@ internal fun HomeAppIconStyled(
         }
         val fallbackIcon = remember(app.seedKey) { AppIconMapper.iconFor(app) }
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Icon(
+            OutlinedVectorIcon(
                 imageVector = fallbackIcon,
                 contentDescription = null,
                 tint = PureWhite,
+                textRenderSpec = textRenderSpec,
+                baseOutlineDp = 0.85.dp,
                 modifier = Modifier.size(if (isPopup) 28.dp else 22.dp),
             )
         }
@@ -158,10 +160,12 @@ internal fun HomeAppIconStyled(
     val glyphModifier = if (isPopup) Modifier.size(26.dp) else Modifier.size(22.dp)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (linearIcon != null) {
-            Icon(
+            OutlinedVectorIcon(
                 imageVector = linearIcon,
                 contentDescription = null,
                 tint = PureWhite,
+                textRenderSpec = textRenderSpec,
+                baseOutlineDp = 0.85.dp,
                 modifier = glyphModifier,
             )
         } else {

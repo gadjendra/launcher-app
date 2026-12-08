@@ -17,7 +17,6 @@ data class InstalledApp(
     val indexBucket: Char = computeIndexBucket(label)
 
     companion object {
-        const val FAVORITES_BUCKET: Char = '☆'
         const val SYMBOL_BUCKET: Char = '#'
         const val OTHER_BUCKET: Char = '◦'
 

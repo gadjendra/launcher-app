@@ -1525,12 +1525,12 @@ class AdaptiveHomeLimitRobolectricTest {
             viewModel.uiState.value.homeApps.size == 8
         }
 
-        // At 640dp: 8 shown, app9 & app10 hidden, DataStore still holds all 10, empty_home_hint not shown, FAVORITES_BUCKET present
+        // At 640dp: 8 shown, app9 & app10 hidden, DataStore still holds all 10, empty_home_hint not shown, no star in rail
         assertEquals(8, viewModel.uiState.value.homeAppLimit)
         assertEquals(8, viewModel.uiState.value.homeApps.size)
         assertEquals(10, runBlocking { appsRepo.homeAppKeys.first().size })
         composeRule.onNodeWithTag("empty_home_hint").assertDoesNotExist()
-        assertEquals(InstalledApp.FAVORITES_BUCKET, viewModel.uiState.value.indexData.railSymbols.first())
+        assertTrue('☆' !in viewModel.uiState.value.indexData.railSymbols)
         composeRule.onNodeWithTag("home_item_com.store.app8").assertIsDisplayed()
         composeRule.onNodeWithTag("home_item_com.store.app9").assertDoesNotExist()
 

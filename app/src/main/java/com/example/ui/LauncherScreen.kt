@@ -1,15 +1,18 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -103,6 +106,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -211,7 +215,9 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.VoidBlack
 import com.example.ui.theme.launcherTypography
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlin.math.PI
@@ -465,9 +471,8 @@ fun LauncherScreen(
 
     val onBucketSelected = remember(selectedBucketState) {
         { symbol: Char ->
-            val targetBucket = if (symbol == InstalledApp.FAVORITES_BUCKET) null else symbol
-            if (selectedBucketState.value != targetBucket) {
-                selectedBucketState.value = targetBucket
+            if (selectedBucketState.value != symbol) {
+                selectedBucketState.value = symbol
             }
         }
     }
@@ -623,6 +628,8 @@ fun LauncherScreen(
                     onSearchAction = onHomeSearchAction,
                     isImeVisible = isImeVisible,
                     isSearchFocused = isSearchFieldFocused,
+                    isPopupAutoHidePaused = hasOtherDialogOrMenuOpen,
+                    resetOverlaySignal = resetOverlaySignal,
                     onSearchFocusChanged = { focused -> isSearchFieldFocused = focused },
                     onHomeAppLimitChanged = onHomeAppLimitChanged,
                 )
@@ -988,6 +995,8 @@ internal fun LauncherHomeContent(
     onSearchAction: () -> Unit = {},
     isImeVisible: Boolean = false,
     isSearchFocused: Boolean = false,
+    isPopupAutoHidePaused: Boolean = false,
+    resetOverlaySignal: Int = 0,
     onSearchFocusChanged: (Boolean) -> Unit = {},
     onHomeAppLimitChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -1161,6 +1170,14 @@ internal fun LauncherHomeContent(
             rememberUpdatedState(0f)
         }
 
+        var popupInteractionNonce by remember { mutableIntStateOf(0) }
+        var isPopupScrolling by remember { mutableStateOf(false) }
+        var isPopupListTouched by remember { mutableStateOf(false) }
+        val contextForPopupTimeout = LocalContext.current
+        val lifecycleStateForPopup by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+        val isScreenActiveForPopup = lifecycleStateForPopup.isAtLeast(Lifecycle.State.RESUMED)
+        val currentOnDismissPopup by rememberUpdatedState(onDismissPopup)
+
         var homeZoneWidthPx by remember { mutableIntStateOf(0) }
         val currentTapHomeEmptySpace by rememberUpdatedState(onTapHomeEmptySpace)
         val currentLongPressHomeEmptySpace by rememberUpdatedState(onLongPressHomeEmptySpace)
@@ -1175,6 +1192,36 @@ internal fun LauncherHomeContent(
         }
         DisposableEffect(activeStreams) {
             onDispose { activeStreams.setScrubbing(false) }
+        }
+        val activeBucketForAutoHide = selectedBucketState.value
+        val isPopupVisibleForAutoHide = isPopupVisibleState.value
+        val isScrubberTouchingForAutoHide = scrubberState.isTouchingState.value
+        LaunchedEffect(
+            interactive,
+            isPopupVisibleForAutoHide,
+            activeBucketForAutoHide,
+            isScrubberTouchingForAutoHide,
+            isPopupAutoHidePaused,
+            isPopupScrolling,
+            isPopupListTouched,
+            isScreenActiveForPopup,
+            popupInteractionNonce,
+            resetOverlaySignal,
+        ) {
+            if (!interactive ||
+                !isPopupVisibleForAutoHide ||
+                activeBucketForAutoHide == null ||
+                isScrubberTouchingForAutoHide ||
+                isPopupAutoHidePaused ||
+                isPopupScrolling ||
+                isPopupListTouched ||
+                !isScreenActiveForPopup
+            ) {
+                return@LaunchedEffect
+            }
+            val timeoutMs = resolveAlphabetPopupAutoHideTimeoutMs(contextForPopupTimeout)
+            delay(timeoutMs)
+            currentOnDismissPopup()
         }
         val homeRowBoundsInRoot = remember { HashMap<String, Rect>() }
         val popupRowBoundsInRoot = remember { HashMap<String, Rect>() }
@@ -1543,6 +1590,9 @@ internal fun LauncherHomeContent(
                     getCachedAppIcon = getCachedAppIcon,
                     getCachedAppColor = getCachedAppColor,
                     rowBoundsMap = popupRowBoundsInRoot,
+                    onPopupInteraction = { popupInteractionNonce += 1 },
+                    onPopupScrollStateChanged = { scrolling -> isPopupScrolling = scrolling },
+                    onPopupTouchChanged = { touched -> isPopupListTouched = touched },
                     onDismissPopup = onDismissPopup,
                     onLaunchApp = onAppClick,
                     onLongClickApp = onAppLongClick,
@@ -1714,6 +1764,37 @@ internal class RailLayoutMetrics {
 }
 
 internal const val ALPHABET_HAPTIC_MIN_INTERVAL_MS = 45L
+internal const val ALPHABET_POPUP_AUTO_HIDE_MS = 10_000L
+
+internal fun resolveAlphabetPopupAutoHideTimeoutMs(
+    context: Context,
+    baseTimeoutMs: Long = ALPHABET_POPUP_AUTO_HIDE_MS,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): Long {
+    if (sdkInt < Build.VERSION_CODES.Q) {
+        return baseTimeoutMs
+    }
+    val accessibilityManager =
+        context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            ?: return baseTimeoutMs
+    val recommended = Api29AccessibilityTimeoutHelper.getRecommendedTimeoutMillis(
+        accessibilityManager = accessibilityManager,
+        originalTimeoutMs = baseTimeoutMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+        uiContentFlags = AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS,
+    )
+    return if (recommended > 0) recommended.toLong() else baseTimeoutMs
+}
+
+@RequiresApi(Build.VERSION_CODES.Q)
+private object Api29AccessibilityTimeoutHelper {
+    fun getRecommendedTimeoutMillis(
+        accessibilityManager: AccessibilityManager,
+        originalTimeoutMs: Int,
+        uiContentFlags: Int,
+    ): Int {
+        return accessibilityManager.getRecommendedTimeoutMillis(originalTimeoutMs, uiContentFlags)
+    }
+}
 
 internal fun alphabetScrubHapticConstant(sdkInt: Int = Build.VERSION.SDK_INT): Int {
     return if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -1785,12 +1866,21 @@ internal val AlphabetRailTouchWidthDpKey =
     SemanticsPropertyKey<Float>("AlphabetRailTouchWidthDp")
 internal val AlphabetRailHasOutlineKey =
     SemanticsPropertyKey<Boolean>("AlphabetRailHasOutline")
+internal val AlphabetRailOutlineWidthPxKey =
+    SemanticsPropertyKey<Float>("AlphabetRailOutlineWidthPx")
+internal val AlphabetRailInactiveFillAlphaKey =
+    SemanticsPropertyKey<Float>("AlphabetRailInactiveFillAlpha")
 internal val AlphabetBadgeHasOutlineKey =
     SemanticsPropertyKey<Boolean>("AlphabetBadgeHasOutline")
+internal val AlphabetBadgeOutlineWidthPxKey =
+    SemanticsPropertyKey<Float>("AlphabetBadgeOutlineWidthPx")
 
 private class RailGlyphLayoutsCache(
     val normalFontSizeSp: Float,
     val hasOutline: Boolean,
+    val glyphOutlineWidthPx: Float,
+    val badgeOutlineWidthPx: Float,
+    val inactiveFillAlpha: Float,
     val normalLayouts: Array<TextLayoutResult>,
     val activeLayouts: Array<TextLayoutResult>,
     val badgeLayouts: Array<TextLayoutResult>,
@@ -1877,20 +1967,37 @@ private fun NiagaraAlphabetScroller(
     val dotHaloRadiusPx = remember(density) { with(density) { 12.dp.toPx() } }
     val badgeSizePx = remember(density) { with(density) { 42.dp.toPx() } }
     val dotHaloColor = remember { PureWhite.copy(alpha = 0.24f) }
-    val inactiveSymbolColor = remember(secondaryFontColor) { secondaryFontColor.copy(alpha = 0.85f) }
+    val isOutlineStyle = textRenderSpec.style == LauncherTextStyle.OUTLINE
+    val railRenderSpec = remember(textRenderSpec) {
+        if (textRenderSpec.style == LauncherTextStyle.OUTLINE) {
+            textRenderSpec.forThinMarker()
+        } else {
+            textRenderSpec
+        }
+    }
+    val inactiveSymbolColor = remember(secondaryFontColor, isOutlineStyle) {
+        if (isOutlineStyle) {
+            secondaryFontColor.copy(alpha = 1f)
+        } else {
+            secondaryFontColor.copy(alpha = 0.85f)
+        }
+    }
+    val activeSymbolColor = remember(fontColor, isOutlineStyle) {
+        if (isOutlineStyle) fontColor.copy(alpha = 1f) else fontColor
+    }
 
     val glyphCache = remember(
         symbols,
         effectiveTextSizeSp,
         fontFamily,
-        fontColor,
+        activeSymbolColor,
         inactiveSymbolColor,
-        textRenderSpec,
+        railRenderSpec,
         density,
         badgeSizePx,
     ) {
-        val glyphTier = textRenderSpec.tierForFontSizeSp(effectiveTextSizeSp)
-        val badgeTier = textRenderSpec.tierForFontSizeSp(19f)
+        val glyphTier = railRenderSpec.tierForFontSizeSp(effectiveTextSizeSp)
+        val badgeTier = railRenderSpec.tierForFontSizeSp(19f)
         val normalStyle = TextStyle(
             fontFamily = fontFamily,
             fontSize = effectiveTextSizeSp.sp,
@@ -1904,14 +2011,14 @@ private fun NiagaraAlphabetScroller(
             fontSize = effectiveTextSizeSp.sp,
             lineHeight = (effectiveTextSizeSp * 1.05f).sp,
             fontWeight = FontWeight.Bold,
-            color = fontColor,
+            color = activeSymbolColor,
             shadow = glyphTier.shadow,
         )
         val badgeStyle = TextStyle(
             fontFamily = fontFamily,
             fontSize = 19.sp,
             fontWeight = FontWeight.Normal,
-            color = fontColor,
+            color = activeSymbolColor,
             shadow = badgeTier.shadow,
         )
         val normalLayouts = Array(symbols.size) { index ->
@@ -1945,11 +2052,37 @@ private fun NiagaraAlphabetScroller(
                 y = (badgeSizePx - layout.size.height) * 0.5f,
             )
         }
-        val glyphOutlineStroke = glyphTier.outlineStroke
-        val badgeOutlineStroke = badgeTier.outlineStroke
+        val minRailStrokePx = with(density) { 3.0.dp.toPx() }
+        val glyphOutlineStroke = glyphTier.outlineStroke?.let { s ->
+            if (s.width < minRailStrokePx) {
+                Stroke(
+                    width = minRailStrokePx,
+                    miter = s.miter,
+                    cap = s.cap,
+                    join = s.join,
+                    pathEffect = s.pathEffect,
+                )
+            } else {
+                s
+            }
+        }
+        val badgeOutlineStroke = badgeTier.outlineStroke?.let { s ->
+            if (s.width < minRailStrokePx) {
+                Stroke(
+                    width = minRailStrokePx,
+                    miter = s.miter,
+                    cap = s.cap,
+                    join = s.join,
+                    pathEffect = s.pathEffect,
+                )
+            } else {
+                s
+            }
+        }
+        val railOutlineColor = railRenderSpec.outlineColor
         val normalOutlineLayouts = if (glyphOutlineStroke != null) {
             val normalOutlineStyle = normalStyle.copy(
-                color = textRenderSpec.outlineColor,
+                color = railOutlineColor,
                 drawStyle = glyphOutlineStroke,
                 shadow = null,
             )
@@ -1966,7 +2099,7 @@ private fun NiagaraAlphabetScroller(
         }
         val activeOutlineLayouts = if (glyphOutlineStroke != null) {
             val activeOutlineStyle = activeStyle.copy(
-                color = textRenderSpec.outlineColor,
+                color = railOutlineColor,
                 drawStyle = glyphOutlineStroke,
                 shadow = null,
             )
@@ -1983,7 +2116,7 @@ private fun NiagaraAlphabetScroller(
         }
         val badgeOutlineLayouts = if (badgeOutlineStroke != null) {
             val badgeOutlineStyle = badgeStyle.copy(
-                color = textRenderSpec.outlineColor,
+                color = railOutlineColor,
                 drawStyle = badgeOutlineStroke,
                 shadow = null,
             )
@@ -2004,6 +2137,9 @@ private fun NiagaraAlphabetScroller(
         RailGlyphLayoutsCache(
             normalFontSizeSp = normalStyle.fontSize.value,
             hasOutline = hasOutline,
+            glyphOutlineWidthPx = glyphOutlineStroke?.width ?: 0f,
+            badgeOutlineWidthPx = badgeOutlineStroke?.width ?: 0f,
+            inactiveFillAlpha = inactiveSymbolColor.alpha,
             normalLayouts = normalLayouts,
             activeLayouts = activeLayouts,
             badgeLayouts = badgeLayouts,
@@ -2046,6 +2182,8 @@ private fun NiagaraAlphabetScroller(
                 this[AlphabetRailTextSizeSpKey] = glyphCache.normalFontSizeSp
                 this[AlphabetRailTouchWidthDpKey] = effectiveTouchWidthDp.value
                 this[AlphabetRailHasOutlineKey] = glyphCache.hasOutline
+                this[AlphabetRailOutlineWidthPxKey] = glyphCache.glyphOutlineWidthPx
+                this[AlphabetRailInactiveFillAlphaKey] = glyphCache.inactiveFillAlpha
             }
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) {
@@ -2155,6 +2293,8 @@ private fun NiagaraAlphabetScroller(
                 metrics = metrics,
                 badgeLeftShiftPx = badgeLeftShiftPx,
                 badgeSizePx = badgeSizePx,
+                fontColor = activeSymbolColor,
+                textRenderSpec = textRenderSpec,
                 modifier = Modifier.align(Alignment.TopEnd),
             )
         }
@@ -2171,8 +2311,12 @@ private fun ScrubberActiveBadge(
     metrics: RailLayoutMetrics,
     badgeLeftShiftPx: Float,
     badgeSizePx: Float,
+    fontColor: Color,
+    textRenderSpec: LauncherTextRenderSpec,
     modifier: Modifier = Modifier,
 ) {
+    val graphicStyleState = rememberUpdatedState(resolveGraphicOutlineStyle(textRenderSpec))
+    val fontColorState = rememberUpdatedState(fontColor)
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -2183,10 +2327,57 @@ private fun ScrubberActiveBadge(
                     .coerceIn(0f, (metrics.maxHeightPx - badgeSizePx).coerceAtLeast(0f))
             }
             .size(42.dp)
-            .clip(CircleShape)
-            .background(ObsidianSurfaceVariant)
-            .border(1.dp, HairlineBorder, CircleShape)
-            .semantics { this[AlphabetBadgeHasOutlineKey] = glyphCache.badgeOutlineLayouts != null }
+            .drawWithCache {
+                val innerBorderPx = 1.dp.toPx()
+                val inset = innerBorderPx * 0.5f + 1.1.dp.toPx()
+                val innerStroke = Stroke(width = innerBorderPx)
+
+                onDrawBehind {
+                    val graphicStyle = graphicStyleState.value
+                    val currentFontColor = fontColorState.value
+                    val radius = (size.minDimension * 0.5f - inset).coerceAtLeast(1f)
+                    val circleCenter = center
+                    val outlineExtra = (1.6.dp.toPx() * graphicStyle.outlineWidthMultiplier)
+                        .coerceIn(1.2f, inset * 2.2f)
+                    val glowColor = graphicStyle.glowColor
+                    if (glowColor != null) {
+                        drawCircle(
+                            color = glowColor,
+                            radius = radius,
+                            center = circleCenter,
+                            style = Stroke(width = innerBorderPx + outlineExtra * 2.1f),
+                        )
+                    }
+                    val shadowOffset = graphicStyle.shadowOffset
+                    val shadowColor = graphicStyle.shadowColor
+                    if (shadowOffset != null && shadowColor != null) {
+                        val sx = shadowOffset.x.coerceIn(0.5f, 3f)
+                        val sy = shadowOffset.y.coerceIn(0.5f, 3f)
+                        drawCircle(
+                            color = shadowColor,
+                            radius = radius,
+                            center = Offset(circleCenter.x + sx, circleCenter.y + sy),
+                            style = innerStroke,
+                        )
+                    }
+                    drawCircle(
+                        color = graphicStyle.outlineColor,
+                        radius = radius,
+                        center = circleCenter,
+                        style = Stroke(width = innerBorderPx + outlineExtra),
+                    )
+                    drawCircle(
+                        color = currentFontColor.copy(alpha = 0.58f),
+                        radius = radius,
+                        center = circleCenter,
+                        style = innerStroke,
+                    )
+                }
+            }
+            .semantics {
+                this[AlphabetBadgeHasOutlineKey] = glyphCache.badgeOutlineLayouts != null
+                this[AlphabetBadgeOutlineWidthPxKey] = glyphCache.badgeOutlineWidthPx
+            }
             .testTag("niagara_active_badge"),
         contentAlignment = Alignment.Center,
     ) {
@@ -2227,6 +2418,9 @@ private fun NiagaraPopupOverlay(
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
     getCachedAppColor: (InstalledApp) -> Color?,
     rowBoundsMap: MutableMap<String, Rect>,
+    onPopupInteraction: () -> Unit = {},
+    onPopupScrollStateChanged: (Boolean) -> Unit = {},
+    onPopupTouchChanged: (Boolean) -> Unit = {},
     onDismissPopup: () -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
     onLongClickApp: (InstalledApp) -> Unit,
@@ -2279,6 +2473,9 @@ private fun NiagaraPopupOverlay(
             getCachedAppIcon = getCachedAppIcon,
             getCachedAppColor = getCachedAppColor,
             rowBoundsMap = rowBoundsMap,
+            onPopupInteraction = onPopupInteraction,
+            onPopupScrollStateChanged = onPopupScrollStateChanged,
+            onPopupTouchChanged = onPopupTouchChanged,
             onLaunchApp = onLaunchApp,
             onLongClickApp = onLongClickApp,
             modifier = Modifier
@@ -2309,14 +2506,36 @@ private fun NiagaraBucketPopupList(
     getCachedAppIcon: (InstalledApp) -> ImageBitmap?,
     getCachedAppColor: (InstalledApp) -> Color?,
     rowBoundsMap: MutableMap<String, Rect>? = null,
+    onPopupInteraction: () -> Unit = {},
+    onPopupScrollStateChanged: (Boolean) -> Unit = {},
+    onPopupTouchChanged: (Boolean) -> Unit = {},
     onLaunchApp: (InstalledApp) -> Unit,
     onLongClickApp: (InstalledApp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val popupListState = rememberLazyListState()
-    LaunchedEffect(heading) {
+    val currentOnPopupInteraction by rememberUpdatedState(onPopupInteraction)
+    val currentOnPopupScrollStateChanged by rememberUpdatedState(onPopupScrollStateChanged)
+    val currentOnPopupTouchChanged by rememberUpdatedState(onPopupTouchChanged)
+    LaunchedEffect(heading, popupListState) {
         if (popupListState.firstVisibleItemIndex != 0 || popupListState.firstVisibleItemScrollOffset != 0) {
             popupListState.scrollToItem(0)
+        }
+        snapshotFlow {
+            popupListState.firstVisibleItemIndex to popupListState.firstVisibleItemScrollOffset
+        }
+            .drop(1)
+            .collect {
+                currentOnPopupInteraction()
+            }
+    }
+    LaunchedEffect(popupListState.isScrollInProgress) {
+        currentOnPopupScrollStateChanged(popupListState.isScrollInProgress)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            currentOnPopupScrollStateChanged(false)
+            currentOnPopupTouchChanged(false)
         }
     }
     val headingStyle = remember(fontFamily) {
@@ -2328,7 +2547,24 @@ private fun NiagaraBucketPopupList(
     }
 
     Column(
-        modifier = modifier,
+        modifier = modifier.pointerInput(popupListState) {
+            awaitPointerEventScope {
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val anyPressed = event.changes.any { it.pressed }
+                        val hasActivity = anyPressed ||
+                            event.changes.any { it.changedToUpIgnoreConsumed() || it.scrollDelta != Offset.Zero }
+                        currentOnPopupTouchChanged(anyPressed)
+                        if (hasActivity) {
+                            currentOnPopupInteraction()
+                        }
+                    }
+                } finally {
+                    currentOnPopupTouchChanged(false)
+                }
+            }
+        },
         horizontalAlignment = Alignment.Start,
     ) {
         LauncherStyledText(
@@ -3524,11 +3760,15 @@ private fun AppListRow(
             modifier = Modifier.widthIn(max = maxNameWidth),
         )
         Spacer(modifier = Modifier.width(12.dp))
-        Icon(
+        OutlinedVectorIcon(
             imageVector = icon,
             contentDescription = null,
             tint = PureWhite,
-            modifier = Modifier.size(22.dp),
+            textRenderSpec = textRenderSpec,
+            baseOutlineDp = 0.85.dp,
+            modifier = Modifier
+                .size(22.dp)
+                .testTag("${testTagPrefix}icon_${app.packageName}"),
         )
     }
 }

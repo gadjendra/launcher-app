@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -23,7 +26,11 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.getTextLayoutResult
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -272,7 +279,18 @@ internal fun LauncherStyledText(
         val strokeStyle = remember(style, outlineStroke) {
             style.copy(drawStyle = outlineStroke, shadow = null)
         }
-        Box(contentAlignment = contentAlignment) {
+        var latestLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+        Box(
+            modifier = modifier.semantics {
+                this.text = AnnotatedString(text)
+                getTextLayoutResult { resultList ->
+                    val layoutResult = latestLayoutResult ?: return@getTextLayoutResult false
+                    resultList.add(layoutResult)
+                    true
+                }
+            },
+            contentAlignment = contentAlignment,
+        ) {
             Text(
                 text = text,
                 style = strokeStyle,
@@ -291,7 +309,8 @@ internal fun LauncherStyledText(
                 maxLines = maxLines,
                 softWrap = softWrap,
                 overflow = overflow,
-                modifier = modifier,
+                onTextLayout = { latestLayoutResult = it },
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
     }

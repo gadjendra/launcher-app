@@ -338,7 +338,6 @@ class ExampleRobolectricTest {
 
         assertEquals(
             listOf(
-                InstalledApp.FAVORITES_BUCKET,
                 InstalledApp.SYMBOL_BUCKET,
                 'Б',
                 'К',
@@ -5393,7 +5392,7 @@ class ExampleRobolectricTest {
 
     @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
     @Test
-    fun `favorites star stays topmost in rail, 8 home apps remain unclipped without star heading, and tapping star returns to home favorites`() {
+    fun `8 home apps remain unclipped without star in rail, opening bucket shows apps, and scrim returns to home favorites`() {
         val favoriteApps = listOf(
             InstalledApp("MultiTimer", "com.timer", "Main"),
             InstalledApp("monobank", "com.mono", "Main"),
@@ -5436,7 +5435,9 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         val symbols = viewModel.uiState.value.indexData.railSymbols
-        assertEquals(InstalledApp.FAVORITES_BUCKET, symbols.first())
+        assertTrue('☆' !in symbols)
+        assertTrue('☆' !in viewModel.uiState.value.indexData.buckets.keys)
+        assertEquals('К', symbols.first())
 
         composeRule.onNodeWithTag("niagara_popup_heading").assertDoesNotExist()
         composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
@@ -5451,16 +5452,7 @@ class ExampleRobolectricTest {
             assertEquals(48f * density, rowBounds.height, 2f * density)
         }
 
-        // Tapping top of alphabet rail (☆) must keep 8 home favorites without opening a ☆ heading popup
-        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
-            click(Offset(centerX, top + 4f))
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("niagara_popup_heading").assertDoesNotExist()
-        composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
-        composeRule.onNodeWithTag("home_app_list").assertIsDisplayed()
-
-        // Opening 'Z' bucket shows all 7 Zebra apps without 320dp clipping, then tapping ☆ returns to home favorites
+        // Opening 'Z' bucket shows all 7 Zebra apps without 320dp clipping, then tapping scrim returns to home favorites
         composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
             click(Offset(centerX, bottom - 4f))
         }
@@ -5469,9 +5461,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("popup_app_com.zebra1").assertIsDisplayed()
         composeRule.onNodeWithTag("popup_app_com.zebra7").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
-            click(Offset(centerX, top + 4f))
-        }
+        composeRule.onNodeWithTag("popup_dismiss_scrim").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
         composeRule.onNodeWithTag("niagara_popup_heading").assertDoesNotExist()
@@ -5667,7 +5657,8 @@ class ExampleRobolectricTest {
 
         val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
         val symbols = viewModel.uiState.value.indexData.railSymbols
-        assertEquals(InstalledApp.FAVORITES_BUCKET, symbols.first())
+        assertTrue('☆' !in symbols)
+        assertEquals('A', symbols.first())
 
         val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
         val ringBounds = composeRule.onNodeWithTag("battery_ring").fetchSemanticsNode().boundsInRoot
@@ -5698,10 +5689,8 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
 
-        // Return to home favorites via top star
-        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
-            click(Offset(extendedLeftX, 4f))
-        }
+        // Return to home favorites via dismiss scrim
+        composeRule.onNodeWithTag("popup_dismiss_scrim").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("niagara_bucket_popup").assertDoesNotExist()
 

@@ -1110,17 +1110,11 @@ class LauncherViewModel(
         homeApps: StableList<InstalledApp>,
     ): NiagaraIndexData {
         val buckets = LinkedHashMap<Char, MutableList<InstalledApp>>()
-        if (homeApps.isNotEmpty()) {
-            buckets[InstalledApp.FAVORITES_BUCKET] = homeApps.toMutableList()
-        }
         for (app in allApps) {
             buckets.getOrPut(app.indexBucket) { ArrayList() }.add(app)
         }
 
         val symbols = ArrayList<Char>(48)
-        if (buckets.containsKey(InstalledApp.FAVORITES_BUCKET)) {
-            symbols.add(InstalledApp.FAVORITES_BUCKET)
-        }
         if (buckets.containsKey(InstalledApp.SYMBOL_BUCKET)) {
             symbols.add(InstalledApp.SYMBOL_BUCKET)
         }
