@@ -165,6 +165,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
@@ -1876,7 +1877,7 @@ internal val AlphabetBadgeHasOutlineKey =
 internal val AlphabetBadgeOutlineWidthPxKey =
     SemanticsPropertyKey<Float>("AlphabetBadgeOutlineWidthPx")
 
-private class RailGlyphLayoutsCache(
+internal class RailGlyphLayoutsCache(
     val normalFontSizeSp: Float,
     val hasOutline: Boolean,
     val glyphOutlineWidthPx: Float,
@@ -1890,6 +1891,168 @@ private class RailGlyphLayoutsCache(
     val activeOutlineLayouts: Array<TextLayoutResult>? = null,
     val badgeOutlineLayouts: Array<TextLayoutResult>? = null,
 )
+
+internal fun buildRailGlyphLayoutsCache(
+    symbols: List<Char>,
+    effectiveTextSizeSp: Float,
+    fontFamily: FontFamily,
+    resolvedBadgeTypeface: android.graphics.Typeface?,
+    activeSymbolColor: Color,
+    inactiveSymbolColor: Color,
+    textRenderSpec: LauncherTextRenderSpec,
+    density: Density,
+    badgeSizePx: Float,
+    textMeasurer: TextMeasurer,
+): RailGlyphLayoutsCache {
+    val glyphTier = textRenderSpec.tierForFontSizeSp(effectiveTextSizeSp)
+    val badgeTier = textRenderSpec.tierForFontSizeSp(19f)
+    val normalStyle = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = effectiveTextSizeSp.sp,
+        lineHeight = (effectiveTextSizeSp * 1.05f).sp,
+        fontWeight = FontWeight.Normal,
+        color = inactiveSymbolColor,
+        shadow = glyphTier.shadow,
+    )
+    val activeStyle = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = effectiveTextSizeSp.sp,
+        lineHeight = (effectiveTextSizeSp * 1.05f).sp,
+        fontWeight = FontWeight.Bold,
+        color = activeSymbolColor,
+        shadow = glyphTier.shadow,
+    )
+    val badgeStyle = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 19.sp,
+        fontWeight = FontWeight.Normal,
+        color = activeSymbolColor,
+        shadow = badgeTier.shadow,
+    )
+    val normalLayouts = Array(symbols.size) { index ->
+        textMeasurer.measure(
+            text = symbols[index].toString(),
+            style = normalStyle,
+            maxLines = 1,
+            softWrap = false,
+            skipCache = true,
+        )
+    }
+    val activeLayouts = Array(symbols.size) { index ->
+        textMeasurer.measure(
+            text = symbols[index].toString(),
+            style = activeStyle,
+            maxLines = 1,
+            softWrap = false,
+            skipCache = true,
+        )
+    }
+    val badgeLayouts = Array(symbols.size) { index ->
+        textMeasurer.measure(
+            text = symbols[index].toString(),
+            style = badgeStyle,
+            maxLines = 1,
+            softWrap = false,
+            skipCache = true,
+        )
+    }
+    val inkPaint = android.text.TextPaint().apply {
+        textSize = with(density) { 19.sp.toPx() }
+        typeface = resolvedBadgeTypeface
+        isAntiAlias = true
+    }
+    val inkBounds = android.graphics.Rect()
+    val badgeTopLefts = Array(symbols.size) { index ->
+        val layout = badgeLayouts[index]
+        val symbolText = symbols[index].toString()
+        inkPaint.getTextBounds(symbolText, 0, symbolText.length, inkBounds)
+        val x = if (!inkBounds.isEmpty && resolvedBadgeTypeface != null) {
+            val inkCenterRelX = layout.getLineLeft(0) + (inkBounds.left + inkBounds.right) * 0.5f
+            badgeSizePx * 0.5f - inkCenterRelX
+        } else {
+            (badgeSizePx - layout.size.width) * 0.5f
+        }
+        val y = if (!inkBounds.isEmpty && resolvedBadgeTypeface != null) {
+            val inkCenterRelY = layout.firstBaseline + (inkBounds.top + inkBounds.bottom) * 0.5f
+            badgeSizePx * 0.5f - inkCenterRelY
+        } else {
+            (badgeSizePx - layout.size.height) * 0.5f
+        }
+        Offset(x = x, y = y)
+    }
+    val glyphOutlineStroke = glyphTier.outlineStroke
+    val badgeOutlineStroke = badgeTier.outlineStroke
+    val railOutlineColor = textRenderSpec.outlineColor
+    val normalOutlineLayouts = if (glyphOutlineStroke != null) {
+        val outlineStyle = normalStyle.copy(
+            color = railOutlineColor,
+            shadow = null,
+            drawStyle = glyphOutlineStroke,
+        )
+        Array(symbols.size) { index ->
+            textMeasurer.measure(
+                text = symbols[index].toString(),
+                style = outlineStyle,
+                maxLines = 1,
+                softWrap = false,
+                skipCache = true,
+            )
+        }
+    } else {
+        null
+    }
+    val activeOutlineLayouts = if (glyphOutlineStroke != null) {
+        val outlineStyle = activeStyle.copy(
+            color = railOutlineColor,
+            shadow = null,
+            drawStyle = glyphOutlineStroke,
+        )
+        Array(symbols.size) { index ->
+            textMeasurer.measure(
+                text = symbols[index].toString(),
+                style = outlineStyle,
+                maxLines = 1,
+                softWrap = false,
+                skipCache = true,
+            )
+        }
+    } else {
+        null
+    }
+    val badgeOutlineLayouts = if (badgeOutlineStroke != null) {
+        val outlineStyle = badgeStyle.copy(
+            color = railOutlineColor,
+            shadow = null,
+            drawStyle = badgeOutlineStroke,
+        )
+        Array(symbols.size) { index ->
+            textMeasurer.measure(
+                text = symbols[index].toString(),
+                style = outlineStyle,
+                maxLines = 1,
+                softWrap = false,
+                skipCache = true,
+            )
+        }
+    } else {
+        null
+    }
+    val hasOutline = glyphOutlineStroke != null || badgeOutlineStroke != null
+    return RailGlyphLayoutsCache(
+        normalFontSizeSp = normalStyle.fontSize.value,
+        hasOutline = hasOutline,
+        glyphOutlineWidthPx = glyphOutlineStroke?.width ?: 0f,
+        badgeOutlineWidthPx = badgeOutlineStroke?.width ?: 0f,
+        inactiveFillAlpha = inactiveSymbolColor.alpha,
+        normalLayouts = normalLayouts,
+        activeLayouts = activeLayouts,
+        badgeLayouts = badgeLayouts,
+        badgeTopLefts = badgeTopLefts,
+        normalOutlineLayouts = normalOutlineLayouts,
+        activeOutlineLayouts = activeOutlineLayouts,
+        badgeOutlineLayouts = badgeOutlineLayouts,
+    )
+}
 
 private class RailSlotGeometryCache(
     val slotHeightPx: Float,
@@ -1999,150 +2162,17 @@ private fun NiagaraAlphabetScroller(
         density,
         badgeSizePx,
     ) {
-        val glyphTier = textRenderSpec.tierForFontSizeSp(effectiveTextSizeSp)
-        val badgeTier = textRenderSpec.tierForFontSizeSp(19f)
-        val normalStyle = TextStyle(
+        buildRailGlyphLayoutsCache(
+            symbols = symbols,
+            effectiveTextSizeSp = effectiveTextSizeSp,
             fontFamily = fontFamily,
-            fontSize = effectiveTextSizeSp.sp,
-            lineHeight = (effectiveTextSizeSp * 1.05f).sp,
-            fontWeight = FontWeight.Normal,
-            color = inactiveSymbolColor,
-            shadow = glyphTier.shadow,
-        )
-        val activeStyle = TextStyle(
-            fontFamily = fontFamily,
-            fontSize = effectiveTextSizeSp.sp,
-            lineHeight = (effectiveTextSizeSp * 1.05f).sp,
-            fontWeight = FontWeight.Bold,
-            color = activeSymbolColor,
-            shadow = glyphTier.shadow,
-        )
-        val badgeStyle = TextStyle(
-            fontFamily = fontFamily,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Normal,
-            color = activeSymbolColor,
-            shadow = badgeTier.shadow,
-        )
-        val normalLayouts = Array(symbols.size) { index ->
-            textMeasurer.measure(
-                text = symbols[index].toString(),
-                style = normalStyle,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-        val activeLayouts = Array(symbols.size) { index ->
-            textMeasurer.measure(
-                text = symbols[index].toString(),
-                style = activeStyle,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-        val badgeLayouts = Array(symbols.size) { index ->
-            textMeasurer.measure(
-                text = symbols[index].toString(),
-                style = badgeStyle,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-        val inkPaint = android.text.TextPaint().apply {
-            textSize = with(density) { 19.sp.toPx() }
-            typeface = resolvedBadgeTypeface
-            isAntiAlias = true
-        }
-        val inkBounds = android.graphics.Rect()
-        val badgeTopLefts = Array(symbols.size) { index ->
-            val layout = badgeLayouts[index]
-            val symbolText = symbols[index].toString()
-            inkPaint.getTextBounds(symbolText, 0, symbolText.length, inkBounds)
-            val x = if (!inkBounds.isEmpty && resolvedBadgeTypeface != null) {
-                val inkCenterRelX = layout.getLineLeft(0) + (inkBounds.left + inkBounds.right) * 0.5f
-                badgeSizePx * 0.5f - inkCenterRelX
-            } else {
-                (badgeSizePx - layout.size.width) * 0.5f
-            }
-            val y = if (!inkBounds.isEmpty && resolvedBadgeTypeface != null) {
-                val inkCenterRelY = layout.firstBaseline + (inkBounds.top + inkBounds.bottom) * 0.5f
-                badgeSizePx * 0.5f - inkCenterRelY
-            } else {
-                (badgeSizePx - layout.size.height) * 0.5f
-            }
-            Offset(x = x, y = y)
-        }
-        val glyphOutlineStroke = glyphTier.outlineStroke
-        val badgeOutlineStroke = badgeTier.outlineStroke
-        val railOutlineColor = textRenderSpec.outlineColor
-        val normalOutlineLayouts = if (glyphOutlineStroke != null) {
-            val outlineStyle = normalStyle.copy(
-                color = railOutlineColor,
-                shadow = null,
-                drawStyle = glyphOutlineStroke,
-            )
-            Array(symbols.size) { index ->
-                textMeasurer.measure(
-                    text = symbols[index].toString(),
-                    style = outlineStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                    skipCache = true,
-                )
-            }
-        } else {
-            null
-        }
-        val activeOutlineLayouts = if (glyphOutlineStroke != null) {
-            val outlineStyle = activeStyle.copy(
-                color = railOutlineColor,
-                shadow = null,
-                drawStyle = glyphOutlineStroke,
-            )
-            Array(symbols.size) { index ->
-                textMeasurer.measure(
-                    text = symbols[index].toString(),
-                    style = outlineStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                    skipCache = true,
-                )
-            }
-        } else {
-            null
-        }
-        val badgeOutlineLayouts = if (badgeOutlineStroke != null) {
-            val outlineStyle = badgeStyle.copy(
-                color = railOutlineColor,
-                shadow = null,
-                drawStyle = badgeOutlineStroke,
-            )
-            Array(symbols.size) { index ->
-                textMeasurer.measure(
-                    text = symbols[index].toString(),
-                    style = outlineStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                    skipCache = true,
-                )
-            }
-        } else {
-            null
-        }
-        val hasOutline = glyphOutlineStroke != null || badgeOutlineStroke != null
-        RailGlyphLayoutsCache(
-            normalFontSizeSp = normalStyle.fontSize.value,
-            hasOutline = hasOutline,
-            glyphOutlineWidthPx = glyphOutlineStroke?.width ?: 0f,
-            badgeOutlineWidthPx = badgeOutlineStroke?.width ?: 0f,
-            inactiveFillAlpha = inactiveSymbolColor.alpha,
-            normalLayouts = normalLayouts,
-            activeLayouts = activeLayouts,
-            badgeLayouts = badgeLayouts,
-            badgeTopLefts = badgeTopLefts,
-            normalOutlineLayouts = normalOutlineLayouts,
-            activeOutlineLayouts = activeOutlineLayouts,
-            badgeOutlineLayouts = badgeOutlineLayouts,
+            resolvedBadgeTypeface = resolvedBadgeTypeface,
+            activeSymbolColor = activeSymbolColor,
+            inactiveSymbolColor = inactiveSymbolColor,
+            textRenderSpec = textRenderSpec,
+            density = density,
+            badgeSizePx = badgeSizePx,
+            textMeasurer = textMeasurer,
         )
     }
 
