@@ -55,6 +55,7 @@ import com.example.ui.HomeAppIconStyled
 import com.example.ui.LauncherScreen
 import com.example.ui.LauncherStyledText
 import com.example.ui.LauncherViewModel
+import com.example.ui.buildLauncherTextRenderSpec
 import com.example.ui.rememberLauncherTextRenderSpec
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.VoidHomeTheme
@@ -281,13 +282,21 @@ class UiFixesNew26RobolectricTest {
             composeRule.onAllNodesWithTag("alphabet_rail").fetchSemanticsNodes().isNotEmpty()
         }
 
-        val minStrokePx = with(composeRule.density) { 3.0.dp.toPx() }
+        val expectedSpec = buildLauncherTextRenderSpec(
+            textStyle = LauncherTextStyle.OUTLINE,
+            strength = DEFAULT_TEXT_STYLE_STRENGTH,
+            fontColor = PureWhite,
+            density = composeRule.density,
+        )
+        val expectedRailStrokePx = requireNotNull(expectedSpec.compact.outlineStroke).width
+        val expectedBadgeStrokePx = requireNotNull(expectedSpec.body.outlineStroke).width
         val outlineRail = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
         val outlineBadge = composeRule.onNodeWithTag("niagara_active_badge", useUnmergedTree = true).fetchSemanticsNode()
         assertEquals(true, outlineRail.config.getOrElse(AlphabetRailHasOutlineKey) { false })
-        assertTrue(
-            "Rail outline stroke width must be >= 3.0.dp (~1.5.dp outside)",
-            outlineRail.config.getOrElse(AlphabetRailOutlineWidthPxKey) { 0f } >= minStrokePx - 0.1f,
+        assertEquals(
+            expectedRailStrokePx,
+            outlineRail.config.getOrElse(AlphabetRailOutlineWidthPxKey) { 0f },
+            0.1f,
         )
         assertEquals(
             1.0f,
@@ -295,9 +304,10 @@ class UiFixesNew26RobolectricTest {
             0.001f,
         )
         assertEquals(true, outlineBadge.config.getOrElse(AlphabetBadgeHasOutlineKey) { false })
-        assertTrue(
-            "Badge outline stroke width must be >= 3.0.dp",
-            outlineBadge.config.getOrElse(AlphabetBadgeOutlineWidthPxKey) { 0f } >= minStrokePx - 0.1f,
+        assertEquals(
+            expectedBadgeStrokePx,
+            outlineBadge.config.getOrElse(AlphabetBadgeOutlineWidthPxKey) { 0f },
+            0.1f,
         )
 
         // Verify popup heading unmerged semantics work in OUTLINE mode

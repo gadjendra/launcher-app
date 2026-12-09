@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.BatteryIndicatorStyle
 import com.example.data.IndicatorPaletteColors
+import com.example.data.LauncherTextStyle
 import com.example.data.indicatorColorForPercent
 import com.example.ui.theme.DimTrack
 import com.example.ui.theme.PureWhite
@@ -491,6 +492,25 @@ private fun BatteryPercentLabel(
         )
         return
     }
+    val hasOutlineText = textRenderSpec.style == LauncherTextStyle.OUTLINE
+    val effectivePercentAlpha = if (staticVisuals) 1f else percentAlpha.value.coerceIn(0f, 1f)
+    val percentTextColor = if (hasOutlineText) {
+        fontColor
+    } else {
+        fontColor.copy(alpha = (fontColor.alpha * effectivePercentAlpha).coerceIn(0f, 1f))
+    }
+    val percentRenderSpec = if (hasOutlineText) {
+        textRenderSpec
+    } else {
+        textRenderSpec.withShadowAlphaScale(effectivePercentAlpha)
+    }
+    val percentTextModifier = if (hasOutlineText) {
+        Modifier
+            .graphicsLayer { alpha = if (staticVisuals) 1f else percentAlpha.value }
+            .testTag("${tagPrefix}battery_percent_text")
+    } else {
+        Modifier.testTag("${tagPrefix}battery_percent_text")
+    }
     if (inlineBolt) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -499,15 +519,13 @@ private fun BatteryPercentLabel(
             AutoFitEndEllipsisText(
                 text = "$displayedPercent%",
                 baseStyle = textStyle,
-                color = fontColor,
-                textRenderSpec = textRenderSpec,
+                color = percentTextColor,
+                textRenderSpec = percentRenderSpec,
                 textAlign = TextAlign.Center,
                 contentAlignment = Alignment.Center,
                 minScale = 0.60f,
                 modifier = Modifier.widthIn(max = maxWidthDp),
-                textModifier = Modifier
-                    .graphicsLayer { alpha = if (staticVisuals) 1f else percentAlpha.value }
-                    .testTag("${tagPrefix}battery_percent_text"),
+                textModifier = percentTextModifier,
             )
             if (isCharging) {
                 Spacer(modifier = Modifier.width(2.dp))
@@ -532,15 +550,13 @@ private fun BatteryPercentLabel(
             AutoFitEndEllipsisText(
                 text = "$displayedPercent%",
                 baseStyle = textStyle,
-                color = fontColor,
-                textRenderSpec = textRenderSpec,
+                color = percentTextColor,
+                textRenderSpec = percentRenderSpec,
                 textAlign = TextAlign.Center,
                 contentAlignment = Alignment.Center,
                 minScale = 0.60f,
                 modifier = Modifier.widthIn(max = maxWidthDp),
-                textModifier = Modifier
-                    .graphicsLayer { alpha = if (staticVisuals) 1f else percentAlpha.value }
-                    .testTag("${tagPrefix}battery_percent_text"),
+                textModifier = percentTextModifier,
             )
             if (isCharging) {
                 OutlinedVectorIcon(
@@ -621,27 +637,29 @@ private fun RingBatteryContent(
                         val trackStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
                         onDrawBehind {
                             val graphicStyle = graphicStyleState.value
-                            val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 3.2f)
-                            val outerStroke = Stroke(width = strokePx + rimExtra, cap = StrokeCap.Round)
-                            drawArc(
-                                color = graphicStyle.outlineColor,
-                                startAngle = 0f,
-                                sweepAngle = 360f,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = outerStroke,
-                            )
-                            drawArc(
-                                color = Color.Transparent,
-                                startAngle = 0f,
-                                sweepAngle = 360f,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = trackStroke,
-                                blendMode = BlendMode.Clear,
-                            )
+                            if (graphicStyle.hasOutline) {
+                                val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 3.2f)
+                                val outerStroke = Stroke(width = strokePx + rimExtra, cap = StrokeCap.Round)
+                                drawArc(
+                                    color = graphicStyle.outlineColor,
+                                    startAngle = 0f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = outerStroke,
+                                )
+                                drawArc(
+                                    color = Color.Transparent,
+                                    startAngle = 0f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = trackStroke,
+                                    blendMode = BlendMode.Clear,
+                                )
+                            }
                             drawArc(
                                 color = graphicStyle.unfilledStrokeColor.copy(alpha = 0.28f),
                                 startAngle = 0f,
@@ -709,15 +727,17 @@ private fun RingBatteryContent(
                                         )
                                     }
                                 }
-                                drawArc(
-                                    color = graphicStyle.outlineColor,
-                                    startAngle = -90f,
-                                    sweepAngle = sweep,
-                                    useCenter = false,
-                                    topLeft = topLeft,
-                                    size = arcSize,
-                                    style = outerStroke,
-                                )
+                                if (graphicStyle.hasOutline) {
+                                    drawArc(
+                                        color = graphicStyle.outlineColor,
+                                        startAngle = -90f,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = outerStroke,
+                                    )
+                                }
                             }
                             drawArc(
                                 color = activeColor,
@@ -832,21 +852,23 @@ private fun LiquidLevelBatteryContent(
                         center = innerCenter,
                         style = outerStroke,
                     )
-                    drawCircle(
-                        color = graphicStyle.outlineColor,
-                        radius = innerRadius,
-                        center = innerCenter,
-                        style = darkContourStroke,
-                    )
-                    drawArc(
-                        color = graphicStyle.outlineColor,
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = Offset(safeOuterInset, safeOuterInset),
-                        size = safeOuterSize,
-                        style = darkContourStroke,
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawCircle(
+                            color = graphicStyle.outlineColor,
+                            radius = innerRadius,
+                            center = innerCenter,
+                            style = darkContourStroke,
+                        )
+                        drawArc(
+                            color = graphicStyle.outlineColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = Offset(safeOuterInset, safeOuterInset),
+                            size = safeOuterSize,
+                            style = darkContourStroke,
+                        )
+                    }
                     drawArc(
                         color = graphicStyle.unfilledStrokeColor,
                         startAngle = 0f,
@@ -904,13 +926,15 @@ private fun LiquidLevelBatteryContent(
                             }
                             if (!isPreview) {
                                 val graphicStyle = graphicStyleState.value
-                                val rimPx = (outerStrokePx * graphicStyle.outlineWidthMultiplier).coerceIn(1.dp.toPx(), 2.dp.toPx())
-                                drawCircle(
-                                    color = graphicStyle.outlineColor,
-                                    radius = innerRadius,
-                                    center = innerCenter,
-                                    style = Stroke(width = rimPx),
-                                )
+                                if (graphicStyle.hasOutline) {
+                                    val rimPx = (outerStrokePx * graphicStyle.outlineWidthMultiplier).coerceIn(1.dp.toPx(), 2.dp.toPx())
+                                    drawCircle(
+                                        color = graphicStyle.outlineColor,
+                                        radius = innerRadius,
+                                        center = innerCenter,
+                                        style = Stroke(width = rimPx),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1068,13 +1092,15 @@ private fun HorizontalPillBarCanvas(
                         cornerRadius = contourCorner,
                         style = borderStroke,
                     )
-                    drawRoundRect(
-                        color = graphicStyle.outlineColor,
-                        topLeft = Offset(inset, inset),
-                        size = contourSize,
-                        cornerRadius = contourCorner,
-                        style = contourStroke,
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawRoundRect(
+                            color = graphicStyle.outlineColor,
+                            topLeft = Offset(inset, inset),
+                            size = contourSize,
+                            cornerRadius = contourCorner,
+                            style = contourStroke,
+                        )
+                    }
                 }
             }
         },
@@ -1133,14 +1159,16 @@ private fun HorizontalPillBarCanvas(
                                     size = Size(fillW, innerH),
                                     cornerRadius = corner,
                                 )
-                                val rimPx = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.8f, 1.8f)
-                                drawRoundRect(
-                                    color = graphicStyle.outlineColor,
-                                    topLeft = innerTopLeft,
-                                    size = Size(fillW, innerH),
-                                    cornerRadius = corner,
-                                    style = Stroke(width = rimPx),
-                                )
+                                if (graphicStyle.hasOutline) {
+                                    val rimPx = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.8f, 1.8f)
+                                    drawRoundRect(
+                                        color = graphicStyle.outlineColor,
+                                        topLeft = innerTopLeft,
+                                        size = Size(fillW, innerH),
+                                        cornerRadius = corner,
+                                        style = Stroke(width = rimPx),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1233,13 +1261,15 @@ private fun Segments10BatteryContent(
                                     cornerRadius = contourRadius,
                                     style = innerRimStroke,
                                 )
-                                drawRoundRect(
-                                    color = graphicStyle.outlineColor,
-                                    topLeft = contourTopLeft,
-                                    size = contourSize,
-                                    cornerRadius = contourRadius,
-                                    style = contourStroke,
-                                )
+                                if (graphicStyle.hasOutline) {
+                                    drawRoundRect(
+                                        color = graphicStyle.outlineColor,
+                                        topLeft = contourTopLeft,
+                                        size = contourSize,
+                                        cornerRadius = contourRadius,
+                                        style = contourStroke,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1296,13 +1326,15 @@ private fun Segments10BatteryContent(
                                             size = segSize,
                                             cornerRadius = radius,
                                         )
-                                        drawRoundRect(
-                                            color = graphicStyle.outlineColor,
-                                            topLeft = contourTopLeft,
-                                            size = contourSize,
-                                            cornerRadius = contourRadius,
-                                            style = contourStroke,
-                                        )
+                                        if (graphicStyle.hasOutline) {
+                                            drawRoundRect(
+                                                color = graphicStyle.outlineColor,
+                                                topLeft = contourTopLeft,
+                                                size = contourSize,
+                                                cornerRadius = contourRadius,
+                                                style = contourStroke,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1394,13 +1426,15 @@ private fun VerticalBarBatteryContent(
                                 cornerRadius = contourCorner,
                                 style = borderStroke,
                             )
-                            drawRoundRect(
-                                color = graphicStyle.outlineColor,
-                                topLeft = Offset(inset, inset),
-                                size = contourSize,
-                                cornerRadius = contourCorner,
-                                style = contourStroke,
-                            )
+                            if (graphicStyle.hasOutline) {
+                                drawRoundRect(
+                                    color = graphicStyle.outlineColor,
+                                    topLeft = Offset(inset, inset),
+                                    size = contourSize,
+                                    cornerRadius = contourCorner,
+                                    style = contourStroke,
+                                )
+                            }
                         }
                     }
                 },
@@ -1454,14 +1488,16 @@ private fun VerticalBarBatteryContent(
                                         size = Size(innerW, innerBottom - topY),
                                         cornerRadius = fillCorner,
                                     )
-                                    val rimPx = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.8f, 1.8f)
-                                    drawRoundRect(
-                                        color = graphicStyle.outlineColor,
-                                        topLeft = Offset(padPx, topY),
-                                        size = Size(innerW, innerBottom - topY),
-                                        cornerRadius = fillCorner,
-                                        style = Stroke(width = rimPx),
-                                    )
+                                    if (graphicStyle.hasOutline) {
+                                        val rimPx = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(0.8f, 1.8f)
+                                        drawRoundRect(
+                                            color = graphicStyle.outlineColor,
+                                            topLeft = Offset(padPx, topY),
+                                            size = Size(innerW, innerBottom - topY),
+                                            cornerRadius = fillCorner,
+                                            style = Stroke(width = rimPx),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1564,12 +1600,14 @@ private fun Dots10BatteryContent(
                                     center = centers[i],
                                     style = innerRimStroke,
                                 )
-                                drawCircle(
-                                    color = graphicStyle.outlineColor,
-                                    radius = contourR,
-                                    center = centers[i],
-                                    style = contourStroke,
-                                )
+                                if (graphicStyle.hasOutline) {
+                                    drawCircle(
+                                        color = graphicStyle.outlineColor,
+                                        radius = contourR,
+                                        center = centers[i],
+                                        style = contourStroke,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1624,12 +1662,14 @@ private fun Dots10BatteryContent(
                                             radius = radius,
                                             center = centers[i],
                                         )
-                                        drawCircle(
-                                            color = graphicStyle.outlineColor,
-                                            radius = contourR,
-                                            center = centers[i],
-                                            style = contourStroke,
-                                        )
+                                        if (graphicStyle.hasOutline) {
+                                            drawCircle(
+                                                color = graphicStyle.outlineColor,
+                                                radius = contourR,
+                                                center = centers[i],
+                                                style = contourStroke,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1912,21 +1952,23 @@ private fun Rays20BatteryContent(
                             val rimExtra = (baseRimPx * graphicStyle.outlineWidthMultiplier).coerceIn(1.2f, 2.8f)
                             val outerWidth = strokePx + rimExtra
                             for (i in 0 until rayCount) {
-                                drawLine(
-                                    color = graphicStyle.outlineColor,
-                                    start = starts[i],
-                                    end = ends[i],
-                                    strokeWidth = outerWidth,
-                                    cap = StrokeCap.Round,
-                                )
-                                drawLine(
-                                    color = Color.Transparent,
-                                    start = starts[i],
-                                    end = ends[i],
-                                    strokeWidth = strokePx,
-                                    cap = StrokeCap.Round,
-                                    blendMode = BlendMode.Clear,
-                                )
+                                if (graphicStyle.hasOutline) {
+                                    drawLine(
+                                        color = graphicStyle.outlineColor,
+                                        start = starts[i],
+                                        end = ends[i],
+                                        strokeWidth = outerWidth,
+                                        cap = StrokeCap.Round,
+                                    )
+                                    drawLine(
+                                        color = Color.Transparent,
+                                        start = starts[i],
+                                        end = ends[i],
+                                        strokeWidth = strokePx,
+                                        cap = StrokeCap.Round,
+                                        blendMode = BlendMode.Clear,
+                                    )
+                                }
                                 drawLine(
                                     color = graphicStyle.unfilledStrokeColor,
                                     start = starts[i],
@@ -2000,13 +2042,15 @@ private fun Rays20BatteryContent(
                                             cap = StrokeCap.Round,
                                         )
                                     }
-                                    drawLine(
-                                        color = graphicStyle.outlineColor,
-                                        start = starts[i],
-                                        end = ends[i],
-                                        strokeWidth = outerWidth,
-                                        cap = StrokeCap.Round,
-                                    )
+                                    if (graphicStyle.hasOutline) {
+                                        drawLine(
+                                            color = graphicStyle.outlineColor,
+                                            start = starts[i],
+                                            end = ends[i],
+                                            strokeWidth = outerWidth,
+                                            cap = StrokeCap.Round,
+                                        )
+                                    }
                                     drawLine(
                                         color = activeColor,
                                         start = starts[i],
@@ -2072,7 +2116,9 @@ private fun Honeycomb12BatteryContent(
                     val contourStroke = Stroke(width = contourPx, join = StrokeJoin.Round)
                     for (i in 0 until cellCount) {
                         drawPath(path = hexPaths[i], color = graphicStyle.unfilledFillColor)
-                        drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                        if (graphicStyle.hasOutline) {
+                            drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                        }
                         drawPath(path = hexPaths[i], color = graphicStyle.unfilledStrokeColor, style = innerRimStroke)
                     }
                 }
@@ -2111,7 +2157,9 @@ private fun Honeycomb12BatteryContent(
                                         )
                                     }
                                     drawPath(path = hexPaths[i], color = activeColor)
-                                    drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                                    if (graphicStyle.hasOutline) {
+                                        drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                                    }
                                 }
                             }
                         }

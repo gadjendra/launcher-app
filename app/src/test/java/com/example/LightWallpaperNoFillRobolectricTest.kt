@@ -87,7 +87,7 @@ class LightWallpaperNoFillRobolectricTest {
     }
 
     @Test
-    fun `resolveGraphicOutlineStyle provides baseline contour at NONE and enhanced effects per style`() {
+    fun `resolveGraphicOutlineStyle provides dark contour ONLY at OUTLINE and preserves shadow or glow effects`() {
         val density = composeRule.density
         val noneSpec = buildLauncherTextRenderSpec(LauncherTextStyle.NONE, 0.5f, PureWhite, density)
         val outlineSpec = buildLauncherTextRenderSpec(LauncherTextStyle.OUTLINE, 0.8f, PureWhite, density)
@@ -99,16 +99,22 @@ class LightWallpaperNoFillRobolectricTest {
         val shadowGraphic = resolveGraphicOutlineStyle(shadowSpec)
         val glowGraphic = resolveGraphicOutlineStyle(glowSpec)
 
-        assertTrue(noneGraphic.outlineColor.alpha >= 0.70f)
+        assertEquals(false, noneGraphic.hasOutline)
+        assertEquals(0f, noneGraphic.outlineColor.alpha, 0.001f)
         assertNull(noneGraphic.shadowOffset)
         assertNull(noneGraphic.glowColor)
 
+        assertEquals(true, outlineGraphic.hasOutline)
         assertTrue(outlineGraphic.outlineWidthMultiplier > noneGraphic.outlineWidthMultiplier)
-        assertTrue(outlineGraphic.outlineColor.alpha >= noneGraphic.outlineColor.alpha)
+        assertTrue(outlineGraphic.outlineColor.alpha >= 0.84f)
 
+        assertEquals(false, shadowGraphic.hasOutline)
+        assertEquals(0f, shadowGraphic.outlineColor.alpha, 0.001f)
         assertNotNull(shadowGraphic.shadowOffset)
         assertNotNull(shadowGraphic.shadowColor)
 
+        assertEquals(false, glowGraphic.hasOutline)
+        assertEquals(0f, glowGraphic.outlineColor.alpha, 0.001f)
         assertNotNull(glowGraphic.glowColor)
     }
 

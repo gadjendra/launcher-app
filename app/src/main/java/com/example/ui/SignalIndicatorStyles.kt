@@ -218,14 +218,16 @@ internal fun CellularSignalIconGlyph(
                                 )
                             }
                         }
-                        for (i in 0 until barCount) {
-                            drawRoundRect(
-                                color = graphicStyle.outlineColor,
-                                topLeft = barTopLefts[i],
-                                size = barSizes[i],
-                                cornerRadius = corner,
-                                style = outlineStroke,
-                            )
+                        if (graphicStyle.hasOutline) {
+                            for (i in 0 until barCount) {
+                                drawRoundRect(
+                                    color = graphicStyle.outlineColor,
+                                    topLeft = barTopLefts[i],
+                                    size = barSizes[i],
+                                    cornerRadius = corner,
+                                    style = outlineStroke,
+                                )
+                            }
                         }
                     }
                     for (i in 0 until barCount) {
@@ -748,7 +750,7 @@ internal fun SignalHorizontalBarCanvas(
                         size = Size(width = fillWidth, height = size.height),
                         cornerRadius = CornerRadius(fillRadiusPx, fillRadiusPx),
                     )
-                    if (fraction < 0.99f) {
+                    if (graphicStyle.hasOutline && fraction < 0.99f) {
                         val fillContourW = (fillWidth - contourPx).coerceAtLeast(1f)
                         drawRoundRect(
                             color = graphicStyle.outlineColor,
@@ -760,13 +762,15 @@ internal fun SignalHorizontalBarCanvas(
                     }
                 }
 
-                drawRoundRect(
-                    color = graphicStyle.outlineColor,
-                    topLeft = Offset(contourInset, contourInset),
-                    size = contourSize,
-                    cornerRadius = contourRadius,
-                    style = contourStroke,
-                )
+                if (graphicStyle.hasOutline) {
+                    drawRoundRect(
+                        color = graphicStyle.outlineColor,
+                        topLeft = Offset(contourInset, contourInset),
+                        size = contourSize,
+                        cornerRadius = contourRadius,
+                        style = contourStroke,
+                    )
+                }
             }
         },
     )
@@ -887,13 +891,15 @@ private fun SignalSegmentsCanvas(
                         )
                     }
 
-                    drawRoundRect(
-                        color = graphicStyle.outlineColor,
-                        topLeft = contourTopLeft,
-                        size = contourSegSize,
-                        cornerRadius = contourCorner,
-                        style = contourStroke,
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawRoundRect(
+                            color = graphicStyle.outlineColor,
+                            topLeft = contourTopLeft,
+                            size = contourSegSize,
+                            cornerRadius = contourCorner,
+                            style = contourStroke,
+                        )
+                    }
                 }
             }
         },
@@ -1022,13 +1028,15 @@ internal fun SignalStepsCanvas(
                         )
                     }
 
-                    drawRoundRect(
-                        color = graphicStyle.outlineColor,
-                        topLeft = contourTopLeft,
-                        size = contourBarSize,
-                        cornerRadius = contourCorner,
-                        style = contourStroke,
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawRoundRect(
+                            color = graphicStyle.outlineColor,
+                            topLeft = contourTopLeft,
+                            size = contourBarSize,
+                            cornerRadius = contourCorner,
+                            style = contourStroke,
+                        )
+                    }
                 }
             }
         },
@@ -1131,12 +1139,14 @@ private fun SignalDotsCanvas(
                         )
                     }
 
-                    drawCircle(
-                        color = graphicStyle.outlineColor,
-                        radius = contourRadius,
-                        center = centers[i],
-                        style = contourStroke,
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawCircle(
+                            color = graphicStyle.outlineColor,
+                            radius = contourRadius,
+                            center = centers[i],
+                            style = contourStroke,
+                        )
+                    }
                 }
             }
         },
@@ -1260,13 +1270,15 @@ private fun SignalVerticalBarCanvas(
                     )
                 }
 
-                drawRoundRect(
-                    color = graphicStyle.outlineColor,
-                    topLeft = contourTopLeft,
-                    size = contourSize,
-                    cornerRadius = contourRadius,
-                    style = contourStroke,
-                )
+                if (graphicStyle.hasOutline) {
+                    drawRoundRect(
+                        color = graphicStyle.outlineColor,
+                        topLeft = contourTopLeft,
+                        size = contourSize,
+                        cornerRadius = contourRadius,
+                        style = contourStroke,
+                    )
+                }
             }
         },
     )
@@ -1354,31 +1366,35 @@ private fun SignalArcsCanvas(
                 val clearArcStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
                 val outerDotRadius = dotRadius + rimExtra * 0.5f
 
-                // Unfilled outlined channel (dark border + transparent/light interior, no solid black fill)
-                drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = dotCenter)
-                drawCircle(color = Color.Transparent, radius = dotRadius, center = dotCenter, blendMode = BlendMode.Clear)
+                // Unfilled outlined channel (dark border only in OUTLINE mode; light rim always)
+                if (graphicStyle.hasOutline) {
+                    drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = dotCenter)
+                    drawCircle(color = Color.Transparent, radius = dotRadius, center = dotCenter, blendMode = BlendMode.Clear)
+                }
                 drawCircle(color = graphicStyle.unfilledStrokeColor, radius = dotRadius, center = dotCenter)
 
                 for (i in 0 until 3) {
-                    drawArc(
-                        color = graphicStyle.outlineColor,
-                        startAngle = -135f,
-                        sweepAngle = 90f,
-                        useCenter = false,
-                        topLeft = arcTopLefts[i],
-                        size = arcSizes[i],
-                        style = outerArcStroke,
-                    )
-                    drawArc(
-                        color = Color.Transparent,
-                        startAngle = -135f,
-                        sweepAngle = 90f,
-                        useCenter = false,
-                        topLeft = arcTopLefts[i],
-                        size = arcSizes[i],
-                        style = clearArcStroke,
-                        blendMode = BlendMode.Clear,
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawArc(
+                            color = graphicStyle.outlineColor,
+                            startAngle = -135f,
+                            sweepAngle = 90f,
+                            useCenter = false,
+                            topLeft = arcTopLefts[i],
+                            size = arcSizes[i],
+                            style = outerArcStroke,
+                        )
+                        drawArc(
+                            color = Color.Transparent,
+                            startAngle = -135f,
+                            sweepAngle = 90f,
+                            useCenter = false,
+                            topLeft = arcTopLefts[i],
+                            size = arcSizes[i],
+                            style = clearArcStroke,
+                            blendMode = BlendMode.Clear,
+                        )
+                    }
                     drawArc(
                         color = graphicStyle.unfilledStrokeColor,
                         startAngle = -135f,
@@ -1521,21 +1537,23 @@ private fun SignalSlashesCanvas(
                             cap = StrokeCap.Round,
                         )
                     }
-                    drawLine(
-                        color = graphicStyle.outlineColor,
-                        start = s,
-                        end = e,
-                        strokeWidth = outerWidth,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = Color.Transparent,
-                        start = s,
-                        end = e,
-                        strokeWidth = strokePx,
-                        cap = StrokeCap.Round,
-                        blendMode = BlendMode.Clear,
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawLine(
+                            color = graphicStyle.outlineColor,
+                            start = s,
+                            end = e,
+                            strokeWidth = outerWidth,
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = Color.Transparent,
+                            start = s,
+                            end = e,
+                            strokeWidth = strokePx,
+                            cap = StrokeCap.Round,
+                            blendMode = BlendMode.Clear,
+                        )
+                    }
                     drawLine(
                         color = graphicStyle.unfilledStrokeColor,
                         start = s,
@@ -1704,7 +1722,9 @@ internal fun SignalCubeCanvas(
 
                 if (step == 0) {
                     drawPath(path = outerHex, color = graphicStyle.unfilledFillColor)
-                    drawPath(path = outerHex, color = graphicStyle.outlineColor, style = scaledOutlineStroke)
+                    if (graphicStyle.hasOutline) {
+                        drawPath(path = outerHex, color = graphicStyle.outlineColor, style = scaledOutlineStroke)
+                    }
                     drawPath(path = outerHex, color = graphicStyle.unfilledStrokeColor, style = lightRimStroke)
                     return@onDrawBehind
                 }
@@ -1737,11 +1757,17 @@ internal fun SignalCubeCanvas(
                     }
                 }
 
-                drawPath(path = outerHex, color = graphicStyle.outlineColor, style = scaledOutlineStroke)
-                if (step <= 2) {
+                if (graphicStyle.hasOutline) {
+                    drawPath(path = outerHex, color = graphicStyle.outlineColor, style = scaledOutlineStroke)
+                }
+                if (step <= 2 || !graphicStyle.hasOutline) {
                     drawPath(path = outerHex, color = graphicStyle.unfilledStrokeColor, style = lightRimStroke)
                 }
-                val effectiveSeam = graphicStyle.outlineColor.copy(alpha = graphicStyle.outlineColor.alpha.coerceAtLeast(0.84f))
+                val effectiveSeam = if (graphicStyle.hasOutline) {
+                    graphicStyle.outlineColor.copy(alpha = graphicStyle.outlineColor.alpha.coerceAtLeast(0.84f))
+                } else {
+                    graphicStyle.unfilledStrokeColor
+                }
                 drawLine(color = effectiveSeam, start = center, end = topLeft, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
                 drawLine(color = effectiveSeam, start = center, end = topRight, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
                 drawLine(color = effectiveSeam, start = center, end = bottom, strokeWidth = seamStroke.width, cap = StrokeCap.Round)
@@ -1880,7 +1906,9 @@ internal fun SignalMoonCanvas(
 
                 if (step == 0) {
                     drawCircle(color = graphicStyle.unfilledFillColor, radius = radius, center = center)
-                    drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                    if (graphicStyle.hasOutline) {
+                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                    }
                     drawCircle(color = graphicStyle.unfilledStrokeColor, radius = radius, center = center, style = lightRimStroke)
                     return@onDrawBehind
                 }
@@ -1890,27 +1918,35 @@ internal fun SignalMoonCanvas(
                     1 -> {
                         drawCircle(color = graphicStyle.unfilledFillColor, radius = radius, center = center)
                         drawPath(path = crescentPath, color = activeColor)
-                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        if (graphicStyle.hasOutline) {
+                            drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        }
                         drawCircle(color = graphicStyle.unfilledStrokeColor, radius = radius, center = center, style = lightRimStroke)
                     }
 
                     2 -> {
                         drawCircle(color = graphicStyle.unfilledFillColor, radius = radius, center = center)
                         drawPath(path = halfPath, color = activeColor)
-                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        if (graphicStyle.hasOutline) {
+                            drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        }
                         drawCircle(color = graphicStyle.unfilledStrokeColor, radius = radius, center = center, style = lightRimStroke)
                     }
 
                     3 -> {
                         drawCircle(color = graphicStyle.unfilledFillColor, radius = radius, center = center)
                         drawPath(path = gibbousPath, color = activeColor)
-                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        if (graphicStyle.hasOutline) {
+                            drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        }
                         drawCircle(color = graphicStyle.unfilledStrokeColor, radius = radius, center = center, style = lightRimStroke)
                     }
 
                     else -> {
                         drawCircle(color = activeColor, radius = radius, center = center)
-                        drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        if (graphicStyle.hasOutline) {
+                            drawCircle(color = graphicStyle.outlineColor, radius = radius, center = center, style = darkRingStroke)
+                        }
                     }
                 }
             }
@@ -2099,8 +2135,10 @@ internal fun SignalVortexCanvas(
                 val outerDotRadius = params.dotRadiusPx + rimExtra * 0.5f
 
                 if (currentPercent <= 0f) {
-                    drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = center)
-                    drawCircle(color = Color.Transparent, radius = params.dotRadiusPx, center = center, blendMode = BlendMode.Clear)
+                    if (graphicStyle.hasOutline) {
+                        drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = center)
+                        drawCircle(color = Color.Transparent, radius = params.dotRadiusPx, center = center, blendMode = BlendMode.Clear)
+                    }
                     drawCircle(color = graphicStyle.unfilledStrokeColor, radius = params.dotRadiusPx, center = center)
                     return@onDrawBehind
                 }
@@ -2134,8 +2172,10 @@ internal fun SignalVortexCanvas(
 
                 val activeColor = indicatorColorForPercent(currentPercent, paletteColors)
                 cachedInactivePath?.let { path ->
-                    drawPath(path = path, color = graphicStyle.outlineColor, style = outerStroke)
-                    drawPath(path = path, color = Color.Transparent, style = stroke, blendMode = BlendMode.Clear)
+                    if (graphicStyle.hasOutline) {
+                        drawPath(path = path, color = graphicStyle.outlineColor, style = outerStroke)
+                        drawPath(path = path, color = Color.Transparent, style = stroke, blendMode = BlendMode.Clear)
+                    }
                     drawPath(path = path, color = graphicStyle.unfilledStrokeColor, style = stroke)
                 }
                 cachedActivePath?.let { path ->
@@ -2151,10 +2191,14 @@ internal fun SignalVortexCanvas(
                             ),
                         )
                     }
-                    drawPath(path = path, color = graphicStyle.outlineColor, style = outerStroke)
+                    if (graphicStyle.hasOutline) {
+                        drawPath(path = path, color = graphicStyle.outlineColor, style = outerStroke)
+                    }
                     drawPath(path = path, color = activeColor, style = stroke)
                 }
-                drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = center)
+                if (graphicStyle.hasOutline) {
+                    drawCircle(color = graphicStyle.outlineColor, radius = outerDotRadius, center = center)
+                }
                 drawCircle(color = activeColor, radius = params.dotRadiusPx, center = center)
             }
         },
@@ -2200,10 +2244,14 @@ internal fun SignalHoneycombCanvas(
                     val isLit = i < lit && activeColor != null
                     if (isLit) {
                         drawPath(path = hexPaths[i], color = activeColor!!)
-                        drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                        if (graphicStyle.hasOutline) {
+                            drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                        }
                     } else {
                         drawPath(path = hexPaths[i], color = graphicStyle.unfilledFillColor)
-                        drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                        if (graphicStyle.hasOutline) {
+                            drawPath(path = hexPaths[i], color = graphicStyle.outlineColor, style = contourStroke)
+                        }
                         drawPath(path = hexPaths[i], color = graphicStyle.unfilledStrokeColor, style = innerRimStroke)
                     }
                 }

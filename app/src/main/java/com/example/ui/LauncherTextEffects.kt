@@ -93,6 +93,19 @@ internal data class LauncherTextRenderSpec(
         LauncherTextStyle.GLOW -> this
     }
 
+    fun withShadowAlphaScale(alphaScale: Float): LauncherTextRenderSpec {
+        val clamped = alphaScale.coerceIn(0f, 1f)
+        if (clamped >= 0.999f || style == LauncherTextStyle.NONE || style == LauncherTextStyle.OUTLINE) {
+            return this
+        }
+        return copy(
+            searchFieldShadow = searchFieldShadow?.scaledAlpha(clamped),
+            compact = compact.scaledShadowAlpha(clamped),
+            body = body.scaledShadowAlpha(clamped),
+            display = display.scaledShadowAlpha(clamped),
+        )
+    }
+
     companion object {
         val None = LauncherTextRenderSpec()
     }
@@ -109,6 +122,14 @@ private fun TextEffectPaintTier.boostedOutline(widthScale: Float): TextEffectPai
             pathEffect = stroke.pathEffect,
         ),
     )
+}
+
+private fun Shadow.scaledAlpha(scale: Float): Shadow =
+    copy(color = color.copy(alpha = (color.alpha * scale).coerceIn(0f, 1f)))
+
+private fun TextEffectPaintTier.scaledShadowAlpha(scale: Float): TextEffectPaintTier {
+    val s = shadow ?: return this
+    return copy(shadow = s.scaledAlpha(scale))
 }
 
 private fun TextEffectPaintTier.boostedShadow(
@@ -318,6 +339,7 @@ internal fun LauncherStyledText(
 
 @Immutable
 internal data class GraphicOutlineStyle(
+    val hasOutline: Boolean,
     val outlineColor: Color,
     val outlineWidthMultiplier: Float,
     val unfilledFillColor: Color,
@@ -334,7 +356,8 @@ internal fun resolveGraphicOutlineStyle(
     val compactShadow = textRenderSpec.compact.shadow
     return when (textRenderSpec.style) {
         LauncherTextStyle.NONE -> GraphicOutlineStyle(
-            outlineColor = VoidBlack.copy(alpha = 0.72f),
+            hasOutline = false,
+            outlineColor = Color.Transparent,
             outlineWidthMultiplier = 1.0f,
             unfilledFillColor = PureWhite.copy(alpha = 0.16f),
             unfilledStrokeColor = PureWhite.copy(alpha = 0.40f),
@@ -347,6 +370,7 @@ internal fun resolveGraphicOutlineStyle(
                 1.25f
             }
             GraphicOutlineStyle(
+                hasOutline = true,
                 outlineColor = textRenderSpec.outlineColor.copy(
                     alpha = textRenderSpec.outlineColor.alpha.coerceAtLeast(0.84f),
                 ),
@@ -357,9 +381,8 @@ internal fun resolveGraphicOutlineStyle(
         }
 
         LauncherTextStyle.SHADOW -> GraphicOutlineStyle(
-            outlineColor = VoidBlack.copy(
-                alpha = (compactShadow?.color?.alpha ?: 0.78f).coerceIn(0.68f, 0.90f),
-            ),
+            hasOutline = false,
+            outlineColor = Color.Transparent,
             outlineWidthMultiplier = 1.0f,
             unfilledFillColor = PureWhite.copy(alpha = 0.16f),
             unfilledStrokeColor = PureWhite.copy(alpha = 0.40f),
@@ -370,7 +393,8 @@ internal fun resolveGraphicOutlineStyle(
         )
 
         LauncherTextStyle.GLOW -> GraphicOutlineStyle(
-            outlineColor = VoidBlack.copy(alpha = 0.72f),
+            hasOutline = false,
+            outlineColor = Color.Transparent,
             outlineWidthMultiplier = 1.0f,
             unfilledFillColor = PureWhite.copy(alpha = 0.16f),
             unfilledStrokeColor = PureWhite.copy(alpha = 0.42f),
@@ -409,7 +433,6 @@ internal fun OutlinedVectorIcon(
                     val currentTint = tintState.value
                     val r = (basePx * graphicStyle.outlineWidthMultiplier).coerceIn(0.8f, 2.8f)
                     val diag = r * 0.7071f
-                    val outlineFilter = ColorFilter.tint(graphicStyle.outlineColor)
                     val tintFilter = ColorFilter.tint(currentTint)
 
                     val glowColor = graphicStyle.glowColor
@@ -439,19 +462,22 @@ internal fun OutlinedVectorIcon(
                         }
                     }
 
-                    val outlineOffsets = arrayOf(
-                        Offset(-r, 0f),
-                        Offset(r, 0f),
-                        Offset(0f, -r),
-                        Offset(0f, r),
-                        Offset(-diag, -diag),
-                        Offset(diag, -diag),
-                        Offset(-diag, diag),
-                        Offset(diag, diag),
-                    )
-                    for (offset in outlineOffsets) {
-                        translate(left = offset.x, top = offset.y) {
-                            with(painter) { draw(size = size, colorFilter = outlineFilter) }
+                    if (graphicStyle.hasOutline) {
+                        val outlineFilter = ColorFilter.tint(graphicStyle.outlineColor)
+                        val outlineOffsets = arrayOf(
+                            Offset(-r, 0f),
+                            Offset(r, 0f),
+                            Offset(0f, -r),
+                            Offset(0f, r),
+                            Offset(-diag, -diag),
+                            Offset(diag, -diag),
+                            Offset(-diag, diag),
+                            Offset(diag, diag),
+                        )
+                        for (offset in outlineOffsets) {
+                            translate(left = offset.x, top = offset.y) {
+                                with(painter) { draw(size = size, colorFilter = outlineFilter) }
+                            }
                         }
                     }
                     with(painter) {

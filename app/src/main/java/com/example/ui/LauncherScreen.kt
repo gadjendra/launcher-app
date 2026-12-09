@@ -145,6 +145,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -1968,13 +1969,6 @@ private fun NiagaraAlphabetScroller(
     val badgeSizePx = remember(density) { with(density) { 42.dp.toPx() } }
     val dotHaloColor = remember { PureWhite.copy(alpha = 0.24f) }
     val isOutlineStyle = textRenderSpec.style == LauncherTextStyle.OUTLINE
-    val railRenderSpec = remember(textRenderSpec) {
-        if (textRenderSpec.style == LauncherTextStyle.OUTLINE) {
-            textRenderSpec.forThinMarker()
-        } else {
-            textRenderSpec
-        }
-    }
     val inactiveSymbolColor = remember(secondaryFontColor, isOutlineStyle) {
         if (isOutlineStyle) {
             secondaryFontColor.copy(alpha = 1f)
@@ -1985,19 +1979,28 @@ private fun NiagaraAlphabetScroller(
     val activeSymbolColor = remember(fontColor, isOutlineStyle) {
         if (isOutlineStyle) fontColor.copy(alpha = 1f) else fontColor
     }
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val badgeTypefaceState = remember(fontFamilyResolver, fontFamily) {
+        fontFamilyResolver.resolve(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Normal,
+        )
+    }
+    val resolvedBadgeTypeface = badgeTypefaceState.value as? android.graphics.Typeface
 
     val glyphCache = remember(
         symbols,
         effectiveTextSizeSp,
         fontFamily,
+        resolvedBadgeTypeface,
         activeSymbolColor,
         inactiveSymbolColor,
-        railRenderSpec,
+        textRenderSpec,
         density,
         badgeSizePx,
     ) {
-        val glyphTier = railRenderSpec.tierForFontSizeSp(effectiveTextSizeSp)
-        val badgeTier = railRenderSpec.tierForFontSizeSp(19f)
+        val glyphTier = textRenderSpec.tierForFontSizeSp(effectiveTextSizeSp)
+        val badgeTier = textRenderSpec.tierForFontSizeSp(19f)
         val normalStyle = TextStyle(
             fontFamily = fontFamily,
             fontSize = effectiveTextSizeSp.sp,
@@ -2045,95 +2048,88 @@ private fun NiagaraAlphabetScroller(
                 softWrap = false,
             )
         }
+        val inkPaint = android.text.TextPaint().apply {
+            textSize = with(density) { 19.sp.toPx() }
+            typeface = resolvedBadgeTypeface
+            isAntiAlias = true
+        }
+        val inkBounds = android.graphics.Rect()
         val badgeTopLefts = Array(symbols.size) { index ->
             val layout = badgeLayouts[index]
-            Offset(
-                x = (badgeSizePx - layout.size.width) * 0.5f,
-                y = (badgeSizePx - layout.size.height) * 0.5f,
-            )
-        }
-        val minRailStrokePx = with(density) { 3.0.dp.toPx() }
-        val glyphOutlineStroke = glyphTier.outlineStroke?.let { s ->
-            if (s.width < minRailStrokePx) {
-                Stroke(
-                    width = minRailStrokePx,
-                    miter = s.miter,
-                    cap = s.cap,
-                    join = s.join,
-                    pathEffect = s.pathEffect,
-                )
+            val symbolText = symbols[index].toString()
+            inkPaint.getTextBounds(symbolText, 0, symbolText.length, inkBounds)
+            val x = if (!inkBounds.isEmpty && resolvedBadgeTypeface != null) {
+                val inkCenterRelX = layout.getLineLeft(0) + (inkBounds.left + inkBounds.right) * 0.5f
+                badgeSizePx * 0.5f - inkCenterRelX
             } else {
-                s
+                (badgeSizePx - layout.size.width) * 0.5f
             }
-        }
-        val badgeOutlineStroke = badgeTier.outlineStroke?.let { s ->
-            if (s.width < minRailStrokePx) {
-                Stroke(
-                    width = minRailStrokePx,
-                    miter = s.miter,
-                    cap = s.cap,
-                    join = s.join,
-                    pathEffect = s.pathEffect,
-                )
+            val y = if (!inkBounds.isEmpty && resolvedBadgeTypeface != null) {
+                val inkCenterRelY = layout.firstBaseline + (inkBounds.top + inkBounds.bottom) * 0.5f
+                badgeSizePx * 0.5f - inkCenterRelY
             } else {
-                s
+                (badgeSizePx - layout.size.height) * 0.5f
             }
+            Offset(x = x, y = y)
         }
-        val railOutlineColor = railRenderSpec.outlineColor
+        val glyphOutlineStroke = glyphTier.outlineStroke
+        val badgeOutlineStroke = badgeTier.outlineStroke
+        val railOutlineColor = textRenderSpec.outlineColor
         val normalOutlineLayouts = if (glyphOutlineStroke != null) {
-            val normalOutlineStyle = normalStyle.copy(
+            val outlineStyle = normalStyle.copy(
                 color = railOutlineColor,
-                drawStyle = glyphOutlineStroke,
                 shadow = null,
+                drawStyle = glyphOutlineStroke,
             )
             Array(symbols.size) { index ->
                 textMeasurer.measure(
                     text = symbols[index].toString(),
-                    style = normalOutlineStyle,
+                    style = outlineStyle,
                     maxLines = 1,
                     softWrap = false,
+                    skipCache = true,
                 )
             }
         } else {
             null
         }
         val activeOutlineLayouts = if (glyphOutlineStroke != null) {
-            val activeOutlineStyle = activeStyle.copy(
+            val outlineStyle = activeStyle.copy(
                 color = railOutlineColor,
-                drawStyle = glyphOutlineStroke,
                 shadow = null,
+                drawStyle = glyphOutlineStroke,
             )
             Array(symbols.size) { index ->
                 textMeasurer.measure(
                     text = symbols[index].toString(),
-                    style = activeOutlineStyle,
+                    style = outlineStyle,
                     maxLines = 1,
                     softWrap = false,
+                    skipCache = true,
                 )
             }
         } else {
             null
         }
         val badgeOutlineLayouts = if (badgeOutlineStroke != null) {
-            val badgeOutlineStyle = badgeStyle.copy(
+            val outlineStyle = badgeStyle.copy(
                 color = railOutlineColor,
-                drawStyle = badgeOutlineStroke,
                 shadow = null,
+                drawStyle = badgeOutlineStroke,
             )
             Array(symbols.size) { index ->
                 textMeasurer.measure(
                     text = symbols[index].toString(),
-                    style = badgeOutlineStyle,
+                    style = outlineStyle,
                     maxLines = 1,
                     softWrap = false,
+                    skipCache = true,
                 )
             }
         } else {
             null
         }
-        val hasOutline = normalOutlineLayouts != null ||
-            activeOutlineLayouts != null ||
-            badgeOutlineLayouts != null
+        val hasOutline = glyphOutlineStroke != null || badgeOutlineStroke != null
         RailGlyphLayoutsCache(
             normalFontSizeSp = normalStyle.fontSize.value,
             hasOutline = hasOutline,
@@ -2234,11 +2230,7 @@ private fun NiagaraAlphabetScroller(
             for (i in 0 until centers.size) {
                 val isActive = touching && activeIdx == i
                 val layout = if (isActive) activeLayouts[i] else normalLayouts[i]
-                val outlineLayout = if (isActive) {
-                    activeOutlineLayouts?.get(i)
-                } else {
-                    normalOutlineLayouts?.get(i)
-                }
+                val outlineLayout = if (isActive) activeOutlineLayouts?.get(i) else normalOutlineLayouts?.get(i)
                 val centerY = centers[i]
                 val drawX = columnLeft + (geom.letterColumnWidthPx - layout.size.width) * 0.5f
                 val drawY = centerY - layout.size.height * 0.5f
@@ -2326,7 +2318,7 @@ private fun ScrubberActiveBadge(
                 translationY = (fingerYState.value - badgeSizePx / 2f)
                     .coerceIn(0f, (metrics.maxHeightPx - badgeSizePx).coerceAtLeast(0f))
             }
-            .size(42.dp)
+            .requiredSize(42.dp)
             .drawWithCache {
                 val innerBorderPx = 1.dp.toPx()
                 val inset = innerBorderPx * 0.5f + 1.1.dp.toPx()
@@ -2360,12 +2352,14 @@ private fun ScrubberActiveBadge(
                             style = innerStroke,
                         )
                     }
-                    drawCircle(
-                        color = graphicStyle.outlineColor,
-                        radius = radius,
-                        center = circleCenter,
-                        style = Stroke(width = innerBorderPx + outlineExtra),
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawCircle(
+                            color = graphicStyle.outlineColor,
+                            radius = radius,
+                            center = circleCenter,
+                            style = Stroke(width = innerBorderPx + outlineExtra),
+                        )
+                    }
                     drawCircle(
                         color = currentFontColor.copy(alpha = 0.58f),
                         radius = radius,
@@ -2386,6 +2380,7 @@ private fun ScrubberActiveBadge(
             val activeIdx = activeIndexState.value
             if (activeIdx in 0 until symbolCount) {
                 val topLeft = glyphCache.badgeTopLefts[activeIdx]
+                val badgeLayout = glyphCache.badgeLayouts[activeIdx]
                 val badgeOutlineLayout = glyphCache.badgeOutlineLayouts?.get(activeIdx)
                 if (badgeOutlineLayout != null) {
                     drawText(
@@ -2394,7 +2389,7 @@ private fun ScrubberActiveBadge(
                     )
                 }
                 drawText(
-                    textLayoutResult = glyphCache.badgeLayouts[activeIdx],
+                    textLayoutResult = badgeLayout,
                     topLeft = topLeft,
                 )
             }
@@ -3483,13 +3478,15 @@ internal fun MobileDataTrafficIndicator(
                             style = borderStroke,
                         )
                     }
-                    drawRoundRect(
-                        color = graphicStyle.outlineColor,
-                        topLeft = Offset(borderInset, borderInset),
-                        size = Size(innerWidth, innerHeight),
-                        cornerRadius = innerCornerRadius,
-                        style = borderOutlineStroke,
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawRoundRect(
+                            color = graphicStyle.outlineColor,
+                            topLeft = Offset(borderInset, borderInset),
+                            size = Size(innerWidth, innerHeight),
+                            cornerRadius = innerCornerRadius,
+                            style = borderOutlineStroke,
+                        )
+                    }
                     drawRoundRect(
                         color = borderColor,
                         topLeft = Offset(borderInset, borderInset),
@@ -3508,62 +3505,64 @@ internal fun MobileDataTrafficIndicator(
                     } else {
                         baseArrowColor.copy(alpha = arrowAlpha)
                     }
-                    val arrowOutlineWidth = arrowStrokePx + (1.1.dp.toPx() * graphicStyle.outlineWidthMultiplier)
-                    val arrowOutlineStyle = Stroke(
-                        width = arrowOutlineWidth,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round,
-                    )
-                    val arrowOutlineColor = graphicStyle.outlineColor.copy(
-                        alpha = (graphicStyle.outlineColor.alpha * arrowAlpha).coerceIn(0.28f, 1f),
-                    )
+                    if (graphicStyle.hasOutline) {
+                        val arrowOutlineWidth = arrowStrokePx + (1.1.dp.toPx() * graphicStyle.outlineWidthMultiplier)
+                        val arrowOutlineStyle = Stroke(
+                            width = arrowOutlineWidth,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        )
+                        val arrowOutlineColor = graphicStyle.outlineColor.copy(
+                            alpha = (graphicStyle.outlineColor.alpha * arrowAlpha).coerceIn(0.28f, 1f),
+                        )
 
-                    drawLine(
-                        color = arrowOutlineColor,
-                        start = upStart,
-                        end = upEnd,
-                        strokeWidth = arrowOutlineWidth,
-                        cap = StrokeCap.Round,
-                    )
-                    drawPath(path = upHead, color = arrowOutlineColor, style = arrowOutlineStyle)
-                    drawLine(
-                        color = arrowOutlineColor,
-                        start = downStart,
-                        end = downEnd,
-                        strokeWidth = arrowOutlineWidth,
-                        cap = StrokeCap.Round,
-                    )
-                    drawPath(path = downHead, color = arrowOutlineColor, style = arrowOutlineStyle)
+                        drawLine(
+                            color = arrowOutlineColor,
+                            start = upStart,
+                            end = upEnd,
+                            strokeWidth = arrowOutlineWidth,
+                            cap = StrokeCap.Round,
+                        )
+                        drawPath(path = upHead, color = arrowOutlineColor, style = arrowOutlineStyle)
+                        drawLine(
+                            color = arrowOutlineColor,
+                            start = downStart,
+                            end = downEnd,
+                            strokeWidth = arrowOutlineWidth,
+                            cap = StrokeCap.Round,
+                        )
+                        drawPath(path = downHead, color = arrowOutlineColor, style = arrowOutlineStyle)
 
-                    // Clear inside arrow channel so translucent idle/pulsing colors don't darken against outline
-                    drawLine(
-                        color = Color.Transparent,
-                        start = upStart,
-                        end = upEnd,
-                        strokeWidth = arrowStrokePx,
-                        cap = StrokeCap.Round,
-                        blendMode = BlendMode.Clear,
-                    )
-                    drawPath(
-                        path = upHead,
-                        color = Color.Transparent,
-                        style = arrowStrokeStyle,
-                        blendMode = BlendMode.Clear,
-                    )
-                    drawLine(
-                        color = Color.Transparent,
-                        start = downStart,
-                        end = downEnd,
-                        strokeWidth = arrowStrokePx,
-                        cap = StrokeCap.Round,
-                        blendMode = BlendMode.Clear,
-                    )
-                    drawPath(
-                        path = downHead,
-                        color = Color.Transparent,
-                        style = arrowStrokeStyle,
-                        blendMode = BlendMode.Clear,
-                    )
+                        // Clear inside arrow channel so translucent idle/pulsing colors don't darken against outline
+                        drawLine(
+                            color = Color.Transparent,
+                            start = upStart,
+                            end = upEnd,
+                            strokeWidth = arrowStrokePx,
+                            cap = StrokeCap.Round,
+                            blendMode = BlendMode.Clear,
+                        )
+                        drawPath(
+                            path = upHead,
+                            color = Color.Transparent,
+                            style = arrowStrokeStyle,
+                            blendMode = BlendMode.Clear,
+                        )
+                        drawLine(
+                            color = Color.Transparent,
+                            start = downStart,
+                            end = downEnd,
+                            strokeWidth = arrowStrokePx,
+                            cap = StrokeCap.Round,
+                            blendMode = BlendMode.Clear,
+                        )
+                        drawPath(
+                            path = downHead,
+                            color = Color.Transparent,
+                            style = arrowStrokeStyle,
+                            blendMode = BlendMode.Clear,
+                        )
+                    }
 
                     drawLine(
                         color = arrowColor,
@@ -3592,13 +3591,15 @@ internal fun MobileDataTrafficIndicator(
                             cap = StrokeCap.Round,
                             blendMode = BlendMode.Clear,
                         )
-                        drawLine(
-                            color = graphicStyle.outlineColor,
-                            start = slashStart,
-                            end = slashEnd,
-                            strokeWidth = slashOutlineWidth,
-                            cap = StrokeCap.Round,
-                        )
+                        if (graphicStyle.hasOutline) {
+                            drawLine(
+                                color = graphicStyle.outlineColor,
+                                start = slashStart,
+                                end = slashEnd,
+                                strokeWidth = slashOutlineWidth,
+                                cap = StrokeCap.Round,
+                            )
+                        }
                         drawLine(
                             color = idleArrowColor,
                             start = slashStart,
@@ -4619,25 +4620,7 @@ internal fun MinimalSearchBar(
     modifier: Modifier = Modifier,
     textRenderSpec: LauncherTextRenderSpec = LauncherTextRenderSpec.None,
 ) {
-    val density = LocalDensity.current
-    val pillTextSpec = remember(textRenderSpec, density) {
-        if (textRenderSpec.style == LauncherTextStyle.NONE) {
-            val haloBlurPx = with(density) { 2.4.dp.toPx() }
-            val fallbackShadow = Shadow(
-                color = VoidBlack.copy(alpha = 0.78f),
-                offset = Offset.Zero,
-                blurRadius = haloBlurPx,
-            )
-            LauncherTextRenderSpec(
-                style = LauncherTextStyle.NONE,
-                searchFieldShadow = fallbackShadow,
-                compact = TextEffectPaintTier(shadow = fallbackShadow),
-                body = TextEffectPaintTier(shadow = fallbackShadow),
-            )
-        } else {
-            textRenderSpec
-        }
-    }
+    val pillTextSpec = textRenderSpec
     val placeholderColor = if (fontColor == PureWhite) {
         SoftWhite.copy(alpha = 0.86f)
     } else {
@@ -4695,13 +4678,15 @@ internal fun MinimalSearchBar(
                             style = innerStroke,
                         )
                     }
-                    drawRoundRect(
-                        color = graphicStyle.outlineColor,
-                        topLeft = Offset(inset, inset),
-                        size = Size(rectW, rectH),
-                        cornerRadius = innerCorner,
-                        style = Stroke(width = innerBorderPx + outlineExtra),
-                    )
+                    if (graphicStyle.hasOutline) {
+                        drawRoundRect(
+                            color = graphicStyle.outlineColor,
+                            topLeft = Offset(inset, inset),
+                            size = Size(rectW, rectH),
+                            cornerRadius = innerCorner,
+                            style = Stroke(width = innerBorderPx + outlineExtra),
+                        )
+                    }
                     drawRoundRect(
                         color = currentFontColor.copy(alpha = 0.58f),
                         topLeft = Offset(inset, inset),
