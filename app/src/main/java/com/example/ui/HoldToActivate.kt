@@ -44,8 +44,10 @@ import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.VoidBlack
+import kotlin.math.abs
 
 internal const val HOLD_MS = 450L
+internal const val SLIDER_EMIT_INTERVAL_MS = 80L
 
 internal val HoldArmedKey = SemanticsPropertyKey<Boolean>("HoldArmed")
 
@@ -224,6 +226,7 @@ internal fun AppTouchSlider(
                     if (!currentEnabled) return@awaitEachGesture
                     val downPosition = down.position
                     var latestPosition = downPosition
+                    var latestUptimeMillis = down.uptimeMillis
                     var cancelled = false
                     val waitOutcome = withTimeoutOrNull(HOLD_MS) {
                         while (true) {
@@ -239,6 +242,7 @@ internal fun AppTouchSlider(
                                 break
                             }
                             latestPosition = active.position
+                            latestUptimeMillis = active.uptimeMillis
                         }
                     }
                     if (cancelled || waitOutcome != null || !currentEnabled) {
@@ -250,6 +254,8 @@ internal fun AppTouchSlider(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val initialValue = xToValue(latestPosition.x)
                     localValue = initialValue
+                    var lastEmittedValue = initialValue
+                    var lastEmitUptimeMs = maxOf(latestUptimeMillis, down.uptimeMillis + HOLD_MS)
                     currentOnValueChange(initialValue)
                     try {
                         do {
@@ -260,12 +266,26 @@ internal fun AppTouchSlider(
                             if (activePointer != null && activePointer.pressed) {
                                 val nextValue = xToValue(activePointer.position.x)
                                 localValue = nextValue
-                                currentOnValueChange(nextValue)
+                                val rangeSpan = (currentRange.endInclusive - currentRange.start)
+                                    .coerceAtLeast(0.0001f)
+                                val minDelta = rangeSpan * 0.005f
+                                val elapsedMs = activePointer.uptimeMillis - lastEmitUptimeMs
+                                if (abs(nextValue - lastEmittedValue) >= minDelta &&
+                                    elapsedMs >= SLIDER_EMIT_INTERVAL_MS
+                                ) {
+                                    lastEmittedValue = nextValue
+                                    lastEmitUptimeMs = activePointer.uptimeMillis
+                                    currentOnValueChange(nextValue)
+                                }
                             }
                         } while (event.changes.any { it.pressed })
                     } finally {
                         isArmed = false
                         isDragging = false
+                        if (localValue != lastEmittedValue) {
+                            lastEmittedValue = localValue
+                            currentOnValueChange(localValue)
+                        }
                         lastSyncedExternal = localValue
                         currentOnValueChangeFinished(localValue)
                     }

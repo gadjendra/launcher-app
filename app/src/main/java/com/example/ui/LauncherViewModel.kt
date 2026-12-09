@@ -718,10 +718,8 @@ class LauncherViewModel(
         val target = Triple(clampedB, clampedS, clampedC)
         liveWallpaperAdjustments.value = target
         wallpaperSaveJob?.cancel()
+        if (!persistNow) return
         wallpaperSaveJob = viewModelScope.launch {
-            if (!persistNow) {
-                delay(200)
-            }
             wallpaperRepository.saveAdjustments(clampedB, clampedS, clampedC)
             if (liveWallpaperAdjustments.value == target) {
                 liveWallpaperAdjustments.value = null
@@ -746,10 +744,8 @@ class LauncherViewModel(
         val clamped = clampVignetteSettings(vignette)
         liveVignetteSettings.value = clamped
         vignetteSaveJob?.cancel()
+        if (!persistNow) return
         vignetteSaveJob = viewModelScope.launch {
-            if (!persistNow) {
-                delay(200)
-            }
             wallpaperRepository.saveVignette(clamped)
             if (liveVignetteSettings.value == clamped) {
                 liveVignetteSettings.value = null
@@ -781,10 +777,8 @@ class LauncherViewModel(
     fun onUpdateCustomIndicatorColorsChange(colors: IndicatorPaletteColors, persistNow: Boolean) {
         liveCustomIndicatorColors.value = colors
         customIndicatorSaveJob?.cancel()
+        if (!persistNow) return
         customIndicatorSaveJob = viewModelScope.launch {
-            if (!persistNow) {
-                delay(200)
-            }
             indicatorColorRepository.updateCustomColors(colors)
             if (liveCustomIndicatorColors.value == colors) {
                 liveCustomIndicatorColors.value = null
@@ -831,10 +825,8 @@ class LauncherViewModel(
     fun onUpdateFontColorChange(color: Color, persistNow: Boolean) {
         liveFontColor.value = color
         fontColorSaveJob?.cancel()
+        if (!persistNow) return
         fontColorSaveJob = viewModelScope.launch {
-            if (!persistNow) {
-                delay(200)
-            }
             fontSettingsRepository.updateFontColor(color)
             if (liveFontColor.value == color) {
                 liveFontColor.value = null
@@ -852,10 +844,8 @@ class LauncherViewModel(
         val clamped = strength.coerceIn(MIN_TEXT_STYLE_STRENGTH, MAX_TEXT_STYLE_STRENGTH)
         liveTextStyleStrength.value = clamped
         textStyleStrengthSaveJob?.cancel()
+        if (!persistNow) return
         textStyleStrengthSaveJob = viewModelScope.launch {
-            if (!persistNow) {
-                delay(200)
-            }
             fontSettingsRepository.updateTextStyleStrength(clamped)
             if (liveTextStyleStrength.value == clamped) {
                 liveTextStyleStrength.value = null
@@ -888,10 +878,8 @@ class LauncherViewModel(
         val target = clampedSize to clampedWidth
         liveAlphabetSettings.value = target
         alphabetSaveJob?.cancel()
+        if (!persistNow) return
         alphabetSaveJob = viewModelScope.launch {
-            if (!persistNow) {
-                delay(200)
-            }
             fontSettingsRepository.updateAlphabetSettings(clampedSize, clampedWidth)
             if (liveAlphabetSettings.value == target) {
                 liveAlphabetSettings.value = null

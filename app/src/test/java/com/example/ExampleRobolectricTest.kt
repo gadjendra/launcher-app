@@ -2275,7 +2275,7 @@ class ExampleRobolectricTest {
         // Open "Обои" dialog -> scroll to Vignette controls & enable vignette
         composeRule.onNodeWithTag("home_empty_space").performTouchInput { longClick(Offset(20f, 20f)) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vignette_enable_switch").performScrollTo().performHoldClick()
+        composeRule.onNodeWithTag("vignette_enable_row").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertTrue(viewModel.uiState.value.wallpaperSettings.vignette.enabled)
@@ -4807,7 +4807,7 @@ class ExampleRobolectricTest {
         assertTrue("Expected high contrast (> 1.25) after 80% drag, got $contrastAfterDrag", contrastAfterDrag > 1.25f)
 
         // Enable Vignette and verify all 6 sliders respond smoothly after 500ms hold without snap-back
-        composeRule.onNodeWithTag("vignette_enable_switch").performScrollTo().performHoldClick()
+        composeRule.onNodeWithTag("vignette_enable_row").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vignette_strength_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.85f, centerY))
@@ -6203,7 +6203,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("clock_reset_button").assertIsNotEnabled()
 
         // 1. Toggle 12-hour format: 14:05 -> "2:05" (no leading zero) + "PM"
-        composeRule.onNodeWithTag("clock_switch_12h_row").performHoldClick()
+        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.clockSettings.is12Hour)
         composeRule.onNodeWithTag("clock_reset_button").assertIsEnabled()
@@ -6227,7 +6227,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("clock_period", useUnmergedTree = true).assertTextEquals("PM")
 
         // 2. Toggle Date near clock ON (while Seconds is OFF) -> vertically centered next to clock
-        composeRule.onNodeWithTag("clock_switch_date_row").performHoldClick()
+        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.clockSettings.showDateNearClock)
         composeRule.onNodeWithTag("clock_date", useUnmergedTree = true).assertTextEquals("ВС, 29 НОЯ")
@@ -6242,8 +6242,8 @@ class ExampleRobolectricTest {
         )
 
         // 3. Turn Date OFF and Seconds ON -> seconds vertically centered next to clock
-        composeRule.onNodeWithTag("clock_switch_date_row").performHoldClick()
-        composeRule.onNodeWithTag("clock_switch_seconds_row").performHoldClick()
+        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_seconds_row").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("clock_date", useUnmergedTree = true).fetchSemanticsNodes().size)
         val clockRowWithSecOnly = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
@@ -6256,7 +6256,7 @@ class ExampleRobolectricTest {
         )
 
         // 4. Turn Date back ON with Seconds ON + 12h ON -> Date on top, Seconds below, no ring or operator overlap
-        composeRule.onNodeWithTag("clock_switch_date_row").performHoldClick()
+        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("clock_dialog_close").performClick()
         composeRule.waitForIdle()
@@ -6705,7 +6705,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_row_clock").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("clock_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("clock_switch_12h_row").performHoldClick()
+        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
         composeRule.onNodeWithTag("clock_reset_button").assertTextEquals("Сбросить")
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.clockSettings.is12Hour)

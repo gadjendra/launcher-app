@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,11 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -214,10 +210,11 @@ internal fun AlphabetSettingsSection(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .holdToActivate(
-                    shape = RoundedCornerShape(10.dp),
+                .toggleable(
+                    value = settings.alphabetVibrationEnabled,
+                    enabled = true,
                     role = Role.Switch,
-                    onActivate = { onToggleAlphabetVibration(!settings.alphabetVibrationEnabled) },
+                    onValueChange = { onToggleAlphabetVibration(!settings.alphabetVibrationEnabled) },
                 )
                 .padding(vertical = 4.dp)
                 .testTag("alphabet_vibration_row"),
@@ -242,16 +239,7 @@ internal fun AlphabetSettingsSection(
                     uncheckedTrackColor = ObsidianSurfaceVariant,
                     uncheckedBorderColor = HairlineBorder,
                 ),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Switch
-                        toggleableState = ToggleableState(settings.alphabetVibrationEnabled)
-                        onClick {
-                            onToggleAlphabetVibration(!settings.alphabetVibrationEnabled)
-                            true
-                        }
-                    }
-                    .testTag("alphabet_vibration_switch"),
+                modifier = Modifier.testTag("alphabet_vibration_switch"),
             )
         }
 

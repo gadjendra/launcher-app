@@ -1,5 +1,6 @@
 package com.example
 
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
@@ -9,8 +10,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,21 +28,35 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppLanguage
+import com.example.data.AppsRepository
+import com.example.data.BatteryIndicatorStyle
 import com.example.data.CitySearchResult
 import com.example.data.ClockSettings
 import com.example.data.DeviceStatus
 import com.example.data.DeviceStatusStreams
+import com.example.data.FontSettingsRepository
+import com.example.data.IndicatorColorRepository
 import com.example.data.IndicatorColorSettings
+import com.example.data.IndicatorPaletteColors
 import com.example.data.IndicatorPalettePreset
 import com.example.data.LauncherFontOption
 import com.example.data.LauncherFontSettings
 import com.example.data.LauncherTextStyle
+import com.example.data.SignalIndicatorStyle
 import com.example.data.StoredWeatherState
+import com.example.data.VignetteSettings
+import com.example.data.WallpaperCropSourceResult
+import com.example.data.WallpaperCropTransform
+import com.example.data.WallpaperLoadResult
+import com.example.data.WallpaperRepository
+import com.example.data.WallpaperSettings
 import com.example.data.WeatherLocationMode
 import com.example.data.createLocalizedContext
 import com.example.model.HomeIconStyle
+import com.example.model.InstalledApp
 import com.example.model.StableList
 import com.example.ui.AlphabetSettingsDialog
+import com.example.ui.AppTouchSlider
 import com.example.ui.CityPickerDialog
 import com.example.ui.CityPickerUiState
 import com.example.ui.ClockSettingsDialog
@@ -50,11 +68,18 @@ import com.example.ui.IndicatorColorsDialog
 import com.example.ui.LanguageSelectionDialog
 import com.example.ui.LauncherScreen
 import com.example.ui.LauncherUiState
+import com.example.ui.LauncherViewModel
+import com.example.ui.SLIDER_EMIT_INTERVAL_MS
 import com.example.ui.SettingsHubDialog
+import com.example.ui.WallpaperSettingsDialog
+import com.example.ui.hideImeHard
 import com.example.ui.theme.VoidHomeTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -250,21 +275,17 @@ class UiFixesNew29RobolectricTest {
         assertEquals(0, strengthUpdateCount)
         assertEquals(0, fontResetCount)
 
-        // ClockSettingsDialog short taps (both row & directly on Switch)
+        // ClockSettingsDialog: reset still requires hold, while switch toggles immediately on short tap
         mode = 1
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
-        composeRule.onNodeWithTag("clock_switch_12h").performTouchInput {
-            down(center)
-            advanceEventTime(200L)
-            up()
-        }
         composeRule.onNodeWithTag("clock_reset_button").performClick()
         composeRule.waitForIdle()
-        assertEquals(0, clock12hToggles)
         assertEquals(0, clockResetCount)
+        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clock12hToggles)
 
-        // AlphabetSettingsDialog short taps
+        // AlphabetSettingsDialog: sliders & reset still require hold, while switch toggles immediately on short tap
         mode = 2
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("alphabet_letter_size_slider").performTouchInput {
@@ -272,12 +293,13 @@ class UiFixesNew29RobolectricTest {
             advanceEventTime(250L)
             up()
         }
-        composeRule.onNodeWithTag("alphabet_vibration_switch").performClick()
         composeRule.onNodeWithTag("alphabet_reset_button").performClick()
         composeRule.waitForIdle()
         assertEquals(0, alphabetSliderUpdates)
-        assertEquals(0, alphabetVibrationToggles)
         assertEquals(0, alphabetResetCount)
+        composeRule.onNodeWithTag("alphabet_vibration_row").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, alphabetVibrationToggles)
 
         // LanguageSelectionDialog short tap
         mode = 3
@@ -371,14 +393,10 @@ class UiFixesNew29RobolectricTest {
         composeRule.waitForIdle()
         assertTrue(fontSettings.fontColor.toArgb() != Color.White.toArgb())
 
-        // Hold directly on Switch inside ClockSettingSwitchRow -> toggles switch
+        // ClockSettingsDialog: Reset button still activates after >= 450ms hold
         mode = 1
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("clock_switch_12h").performTouchInput {
-            down(center)
-            advanceEventTime(HOLD_MS + 30L)
-            up()
-        }
+        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
         composeRule.waitForIdle()
         assertTrue(clock12h)
 
@@ -747,5 +765,433 @@ class UiFixesNew29RobolectricTest {
             "Vertical swipe on city row must scroll city list (before=$initialTop, after=$afterTop)",
             afterTop < initialTop - 20f,
         )
+    }
+
+    @Test
+    fun switchPills_shortTap_togglesImmediately() {
+        var clock12h by mutableStateOf(false)
+        var clockSeconds by mutableStateOf(false)
+        var clockDate by mutableStateOf(false)
+        var alphabetVibration by mutableStateOf(true)
+        var wallpaperSettings by mutableStateOf(
+            WallpaperSettings(hasWallpaper = true, vignette = VignetteSettings(enabled = false)),
+        )
+        var mode by mutableStateOf(0)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                when (mode) {
+                    0 -> ClockSettingsDialog(
+                        settings = ClockSettings(
+                            is12Hour = clock12h,
+                            showSeconds = clockSeconds,
+                            showDateNearClock = clockDate,
+                        ),
+                        fontSettings = LauncherFontSettings(),
+                        clockFlow = MutableStateFlow("14:25"),
+                        dateFlow = MutableStateFlow("SUN, 29 NOV"),
+                        screenOnFlow = MutableStateFlow(true),
+                        onToggle12Hour = { clock12h = it },
+                        onToggleShowSeconds = { clockSeconds = it },
+                        onToggleShowDateNearClock = { clockDate = it },
+                        onReset = {},
+                        onDismiss = {},
+                    )
+                    1 -> AlphabetSettingsDialog(
+                        settings = LauncherFontSettings(alphabetVibrationEnabled = alphabetVibration),
+                        onUpdateAlphabetSettings = { _, _, _ -> },
+                        onToggleAlphabetVibration = { alphabetVibration = it },
+                        onResetAlphabet = {},
+                        onDismiss = {},
+                    )
+                    else -> WallpaperSettingsDialog(
+                        bitmap = null,
+                        settings = wallpaperSettings,
+                        errorMessage = null,
+                        isLoading = false,
+                        onPickImageUri = {},
+                        onPickFailed = {},
+                        onClearError = {},
+                        onRemoveWallpaper = {},
+                        onAdjustmentsChange = { _, _, _, _ -> },
+                        onResetAdjustments = {},
+                        onVignetteChange = { next, _ ->
+                            wallpaperSettings = wallpaperSettings.copy(vignette = next)
+                        },
+                        onResetVignette = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Short taps on Clock switches toggle immediately without hold
+        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_seconds_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
+        composeRule.waitForIdle()
+        assertTrue(clock12h)
+        assertTrue(clockSeconds)
+        assertTrue(clockDate)
+
+        // Short touch (50ms) on Alphabet vibration switch toggles immediately
+        mode = 1
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("alphabet_vibration_row").performTouchInput {
+            down(center)
+            advanceEventTime(50L)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(false, alphabetVibration)
+
+        // Short tap on Vignette switch row toggles immediately
+        mode = 2
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vignette_enable_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(wallpaperSettings.vignette.enabled)
+    }
+
+    @Test
+    @Config(qualifiers = "en-w360dp-h340dp-xhdpi")
+    fun switchPills_verticalSwipe_scrollsListWithoutToggling() {
+        var clock12hToggles = 0
+        var vignetteToggles = 0
+        var mode by mutableStateOf(0)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                when (mode) {
+                    0 -> Box(modifier = Modifier.size(width = 360.dp, height = 340.dp)) {
+                        ClockSettingsDialog(
+                            settings = ClockSettings(),
+                            fontSettings = LauncherFontSettings(),
+                            clockFlow = MutableStateFlow("14:25"),
+                            dateFlow = MutableStateFlow("SUN, 29 NOV"),
+                            screenOnFlow = MutableStateFlow(true),
+                            onToggle12Hour = { clock12hToggles += 1 },
+                            onToggleShowSeconds = {},
+                            onToggleShowDateNearClock = {},
+                            onReset = {},
+                            onDismiss = {},
+                        )
+                    }
+                    else -> Box(modifier = Modifier.size(width = 360.dp, height = 440.dp)) {
+                        WallpaperSettingsDialog(
+                            bitmap = null,
+                            settings = WallpaperSettings(hasWallpaper = true),
+                            errorMessage = null,
+                            isLoading = false,
+                            onPickImageUri = {},
+                            onPickFailed = {},
+                            onClearError = {},
+                            onRemoveWallpaper = {},
+                            onAdjustmentsChange = { _, _, _, _ -> },
+                            onResetAdjustments = {},
+                            onVignetteChange = { _, _ -> vignetteToggles += 1 },
+                            onResetVignette = {},
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialClockSwitchTop = composeRule.onNodeWithTag("clock_switch_12h_row")
+            .fetchSemanticsNode().boundsInRoot.top
+        composeRule.onNodeWithTag("clock_switch_12h_row").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -120f))
+            advanceEventTime(16L)
+            moveBy(Offset(0f, -120f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, clock12hToggles)
+        val afterClockSwitchTop = composeRule.onNodeWithTag("clock_switch_12h_row")
+            .fetchSemanticsNode().boundsInRoot.top
+        assertTrue(
+            "Vertical swipe on clock switch row must scroll dialog (before=$initialClockSwitchTop, after=$afterClockSwitchTop)",
+            afterClockSwitchTop < initialClockSwitchTop - 20f,
+        )
+
+        mode = 1
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vignette_enable_row").performScrollTo()
+        composeRule.waitForIdle()
+        val initialVignetteTop = composeRule.onNodeWithTag("vignette_enable_row")
+            .fetchSemanticsNode().boundsInRoot.top
+        composeRule.onNodeWithTag("vignette_enable_row").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -140f))
+            advanceEventTime(16L)
+            moveBy(Offset(0f, -140f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, vignetteToggles)
+        val afterVignetteTop = composeRule.onNodeWithTag("vignette_enable_row")
+            .fetchSemanticsNode().boundsInRoot.top
+        assertTrue(
+            "Vertical swipe on vignette switch row must scroll dialog (before=$initialVignetteTop, after=$afterVignetteTop)",
+            afterVignetteTop < initialVignetteTop - 20f,
+        )
+    }
+
+    @Test
+    fun appTouchSlider_throttles100MovesOver200ms_andFlushesFinalValueOnRelease() {
+        assertEquals(80L, SLIDER_EMIT_INTERVAL_MS)
+        val changeEmissions = mutableListOf<Float>()
+        val finishEmissions = mutableListOf<Float>()
+        var sliderValue by mutableStateOf(0f)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                Box(modifier = Modifier.size(width = 320.dp, height = 64.dp)) {
+                    AppTouchSlider(
+                        value = sliderValue,
+                        valueRange = 0f..100f,
+                        contentDescription = "test_slider",
+                        onValueChange = { next ->
+                            sliderValue = next
+                            changeEmissions += next
+                        },
+                        onValueChangeFinished = { finalVal ->
+                            finishEmissions += finalVal
+                        },
+                        modifier = Modifier.testTag("throttle_test_slider"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = composeRule.onNodeWithTag("throttle_test_slider")
+        node.performTouchInput {
+            down(Offset(width * 0.05f, centerY))
+            advanceEventTime(HOLD_MS + 30L)
+            moveBy(Offset.Zero)
+        }
+        composeRule.mainClock.advanceTimeBy(HOLD_MS + 30L)
+        composeRule.waitForIdle()
+
+        // Reset counter right before 100 rapid moves across 200ms
+        changeEmissions.clear()
+        node.performTouchInput {
+            for (step in 1..100) {
+                val targetX = width * (0.05f + 0.90f * (step / 100f))
+                moveTo(Offset(targetX, centerY), delayMillis = 2L)
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(
+            "Expected <= 3 onValueChange calls during 100 moves in 200ms, got ${changeEmissions.size}",
+            changeEmissions.size <= 3,
+        )
+
+        node.performTouchInput { up() }
+        composeRule.waitForIdle()
+        assertEquals(1, finishEmissions.size)
+        val finalEmitted = finishEmissions.single()
+        assertTrue("Expected final value near high end (> 85f), got $finalEmitted", finalEmitted > 85f)
+        assertEquals(finalEmitted, changeEmissions.last(), 0.001f)
+    }
+
+    @Test
+    fun launcherViewModel_sliders_doNotPersistWhileDragging_andPersistOnceOnFinish(): Unit = runBlocking {
+        class CountingWallpaperRepo : WallpaperRepository {
+            override val settings: Flow<WallpaperSettings> = MutableStateFlow(WallpaperSettings(hasWallpaper = true))
+            override val wallpaperBitmap: StateFlow<ImageBitmap?> = MutableStateFlow(null)
+            var adjustmentsSaveCount = 0
+            var vignetteSaveCount = 0
+            override suspend fun setWallpaperFromUri(uri: android.net.Uri) = WallpaperLoadResult.Success
+            override suspend fun preparePendingSourceFromUri(uri: android.net.Uri) = WallpaperCropSourceResult.Failure("unused")
+            override suspend fun loadExistingSourceForCrop() = WallpaperCropSourceResult.Failure("unused")
+            override suspend fun applyCroppedWallpaper(
+                transform: WallpaperCropTransform,
+                fromPendingSource: Boolean,
+                targetWidthPx: Int,
+                targetHeightPx: Int,
+            ) = WallpaperLoadResult.Success
+            override suspend fun removeWallpaper() {}
+            override suspend fun saveAdjustments(brightness: Float, saturation: Float, contrast: Float) {
+                adjustmentsSaveCount += 1
+            }
+            override suspend fun resetAdjustments() {}
+            override suspend fun saveVignette(vignette: VignetteSettings) {
+                vignetteSaveCount += 1
+            }
+            override suspend fun resetVignette() {}
+        }
+
+        class CountingIndicatorRepo : IndicatorColorRepository {
+            override val settings: Flow<IndicatorColorSettings> = MutableStateFlow(IndicatorColorSettings())
+            var customColorsSaveCount = 0
+            override suspend fun selectPreset(preset: IndicatorPalettePreset) {}
+            override suspend fun updateCustomColors(colors: IndicatorPaletteColors) {
+                customColorsSaveCount += 1
+            }
+            override suspend fun resetToClassic() {}
+            override suspend fun selectBatteryStyle(style: BatteryIndicatorStyle) {}
+            override suspend fun selectWifiStyle(style: SignalIndicatorStyle) {}
+            override suspend fun selectMobileSignalStyle(style: SignalIndicatorStyle) {}
+        }
+
+        class CountingFontRepo : FontSettingsRepository {
+            override val settings: Flow<LauncherFontSettings> = MutableStateFlow(LauncherFontSettings())
+            var fontColorSaveCount = 0
+            var textStrengthSaveCount = 0
+            var alphabetSaveCount = 0
+            override suspend fun selectFont(option: LauncherFontOption) {}
+            override suspend fun updateFontColor(color: Color) {
+                fontColorSaveCount += 1
+            }
+            override suspend fun selectTextStyle(style: LauncherTextStyle) {}
+            override suspend fun updateTextStyleStrength(strength: Float) {
+                textStrengthSaveCount += 1
+            }
+            override suspend fun resetToDefault() {}
+            override suspend fun updateAlphabetSettings(textSizeSp: Float, touchWidthDp: Float) {
+                alphabetSaveCount += 1
+            }
+            override suspend fun updateAlphabetVibration(enabled: Boolean) {}
+            override suspend fun resetAlphabetSettings() {}
+        }
+
+        class MinimalAppsRepo : AppsRepository {
+            override val homeAppKeys: Flow<List<String>> = MutableStateFlow(emptyList())
+            override val homeIconStyle: Flow<HomeIconStyle> = MutableStateFlow(HomeIconStyle.SYSTEM)
+            override suspend fun loadInstalledApps() = emptyList<InstalledApp>()
+            override fun getCachedAppIcon(app: InstalledApp): ImageBitmap? = null
+            override fun getCachedAppColor(app: InstalledApp): Color? = null
+            override suspend fun preloadAppIconsChanged(apps: List<InstalledApp>) = false
+            override suspend fun addHomeApp(componentKey: String): Boolean = true
+            override suspend fun removeHomeApp(componentKey: String) {}
+            override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {}
+            override suspend fun setHomeIconStyle(style: HomeIconStyle) {}
+            override fun launchApp(app: InstalledApp) = true
+            override fun openAppInfo(packageName: String) {}
+            override fun uninstallApp(packageName: String) {}
+            override fun isDefaultLauncher(): Boolean = true
+            override fun openHomeSettings() {}
+        }
+
+        val wallpaperRepo = CountingWallpaperRepo()
+        val indicatorRepo = CountingIndicatorRepo()
+        val fontRepo = CountingFontRepo()
+        val vm = LauncherViewModel(
+            repository = MinimalAppsRepo(),
+            wallpaperRepository = wallpaperRepo,
+            indicatorColorRepository = indicatorRepo,
+            fontSettingsRepository = fontRepo,
+        )
+
+        // All 6 slider methods with persistNow = false must NOT write to repositories even after >200ms
+        vm.onWallpaperAdjustmentsChanged(brightness = 0.8f, persistNow = false)
+        vm.onVignetteChanged(VignetteSettings(enabled = true, strength = 0.7f), persistNow = false)
+        vm.onUpdateCustomIndicatorColorsChange(IndicatorPaletteColors(Color.Cyan, Color.Yellow, Color.Red), persistNow = false)
+        vm.onUpdateFontColorChange(Color.Green, persistNow = false)
+        vm.onUpdateTextStyleStrengthChange(0.85f, persistNow = false)
+        vm.onUpdateAlphabetSettingsChange(textSizeSp = 15f, touchWidthDp = 50f, persistNow = false)
+        delay(250L)
+
+        assertEquals(0, wallpaperRepo.adjustmentsSaveCount)
+        assertEquals(0, wallpaperRepo.vignetteSaveCount)
+        assertEquals(0, indicatorRepo.customColorsSaveCount)
+        assertEquals(0, fontRepo.fontColorSaveCount)
+        assertEquals(0, fontRepo.textStrengthSaveCount)
+        assertEquals(0, fontRepo.alphabetSaveCount)
+
+        // With persistNow = true each writes cleanly once
+        vm.onWallpaperAdjustmentsChanged(brightness = 0.75f, persistNow = true)
+        vm.onVignetteChanged(VignetteSettings(enabled = true, strength = 0.8f), persistNow = true)
+        vm.onUpdateCustomIndicatorColorsChange(IndicatorPaletteColors(Color.Magenta, Color.Yellow, Color.Red), persistNow = true)
+        vm.onUpdateFontColorChange(Color.Cyan, persistNow = true)
+        vm.onUpdateTextStyleStrengthChange(0.90f, persistNow = true)
+        vm.onUpdateAlphabetSettingsChange(textSizeSp = 16f, touchWidthDp = 54f, persistNow = true)
+        delay(50L)
+
+        assertEquals(1, wallpaperRepo.adjustmentsSaveCount)
+        assertEquals(1, wallpaperRepo.vignetteSaveCount)
+        assertEquals(1, indicatorRepo.customColorsSaveCount)
+        assertEquals(1, fontRepo.fontColorSaveCount)
+        assertEquals(1, fontRepo.textStrengthSaveCount)
+        assertEquals(1, fontRepo.alphabetSaveCount)
+    }
+
+    @Test
+    fun hideImeHard_doesNotCrashInRobolectric() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val unattachedView = View(context)
+        hideImeHard(unattachedView)
+
+        var attachedView: View? = null
+        composeRule.setContent {
+            attachedView = LocalView.current
+        }
+        composeRule.waitForIdle()
+        hideImeHard(attachedView!!)
+    }
+
+    @Test
+    fun launcherScreen_emergencyImeExit_firesOnlyWhenImeVisibleWithoutSearchFocusOrCityDialog() {
+        var imeVisibleOverride by mutableStateOf(true)
+        var cityPickerOpen by mutableStateOf(true)
+        var hideImeHardCalls = 0
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                LauncherScreen(
+                    uiState = LauncherUiState(
+                        cityPickerState = CityPickerUiState(isOpen = cityPickerOpen),
+                    ),
+                    deviceStatus = DeviceStatus(),
+                    statusStreams = DeviceStatusStreams(DeviceStatus()),
+                    onSearchQueryChange = {},
+                    onClearSearch = {},
+                    onLaunchApp = {},
+                    onLaunchTopMatch = {},
+                    onAddToHomeScreen = {},
+                    onRemoveFromHomeScreen = {},
+                    onOpenAppInfo = {},
+                    onUninstallApp = {},
+                    onSelectAppForMenu = {},
+                    onDismissError = {},
+                    isImeVisibleOverride = imeVisibleOverride,
+                    onHideImeHard = { hideImeHardCalls += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. CityPickerDialog is open + IME visible -> emergency exit must NOT fire
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        assertEquals(0, hideImeHardCalls)
+
+        // 2. CityPickerDialog closes while search is unfocused and IME remains visible ->
+        //    only LaunchedEffect emergency exit can fire after 400ms
+        cityPickerOpen = false
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertEquals(0, hideImeHardCalls)
+        composeRule.mainClock.advanceTimeBy(200L)
+        composeRule.waitForIdle()
+        assertEquals(1, hideImeHardCalls)
+
+        // 3. When search field IS focused while IME is visible -> emergency exit must NOT fire
+        imeVisibleOverride = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_field").performClick()
+        composeRule.waitForIdle()
+        imeVisibleOverride = true
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        assertEquals(1, hideImeHardCalls)
     }
 }

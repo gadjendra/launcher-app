@@ -1272,16 +1272,12 @@ class AlphabetHapticsRobolectricTest {
 
         // Verify Russian label and default checked state
         composeRule.onNodeWithTag("alphabet_vibration_row").assertTextContains("Вибрация алфавита")
-        composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOn()
+        composeRule.onNodeWithTag("alphabet_vibration_row").assertIsOn()
 
         // Toggle OFF -> persists false, Reset button becomes enabled
-        composeRule.onNodeWithTag("alphabet_vibration_switch").performTouchInput {
-            down(center)
-            advanceEventTime(500L)
-            up()
-        }
+        composeRule.onNodeWithTag("alphabet_vibration_row").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOff()
+        composeRule.onNodeWithTag("alphabet_vibration_row").assertIsOff()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             !runBlocking { fontRepo.settings.first().alphabetVibrationEnabled }
         }
@@ -1315,7 +1311,7 @@ class AlphabetHapticsRobolectricTest {
             up()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOn()
+        composeRule.onNodeWithTag("alphabet_vibration_row").assertIsOn()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             runBlocking { fontRepo.settings.first().alphabetVibrationEnabled }
         }

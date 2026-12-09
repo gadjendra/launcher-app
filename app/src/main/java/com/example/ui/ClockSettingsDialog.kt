@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,11 +42,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -642,10 +638,11 @@ private fun ClockSettingSwitchRow(
             .clip(RoundedCornerShape(14.dp))
             .background(VoidBlack)
             .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-            .holdToActivate(
-                shape = RoundedCornerShape(14.dp),
+            .toggleable(
+                value = checked,
+                enabled = true,
                 role = Role.Switch,
-                onActivate = { onCheckedChange(!checked) },
+                onValueChange = { onCheckedChange(!checked) },
             )
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag(rowTestTag),
@@ -670,16 +667,7 @@ private fun ClockSettingSwitchRow(
                 uncheckedTrackColor = ObsidianSurfaceVariant,
                 uncheckedBorderColor = HairlineBorder,
             ),
-            modifier = Modifier
-                .semantics(mergeDescendants = true) {
-                    role = Role.Switch
-                    toggleableState = ToggleableState(checked)
-                    onClick {
-                        onCheckedChange(!checked)
-                        true
-                    }
-                }
-                .testTag(switchTestTag),
+            modifier = Modifier.testTag(switchTestTag),
         )
     }
 }

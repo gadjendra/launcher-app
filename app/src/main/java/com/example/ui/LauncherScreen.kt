@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -307,12 +308,16 @@ fun LauncherScreen(
     onHomeAppLimitChanged: (Int) -> Unit = {},
     onUpdateSearchBackInterceptor: (canExitSearch: Boolean, exitAction: () -> Unit) -> Unit = { _, _ -> },
     isImeVisibleOverride: Boolean? = null,
+    onHideImeHard: (View) -> Unit = ::hideImeHard,
 ) {
+    val hostView = LocalView.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val densityForIme = LocalDensity.current
     val isSystemImeVisible = WindowInsets.ime.getBottom(densityForIme) > 0
     val isImeVisible = isImeVisibleOverride ?: isSystemImeVisible
+    val currentIsImeVisible by rememberUpdatedState(isImeVisible)
+    val currentOnHideImeHard by rememberUpdatedState(onHideImeHard)
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     val inertFocusRequester = remember { FocusRequester() }
     val clearSearchFocus = remember(focusManager, inertFocusRequester) {
@@ -323,12 +328,23 @@ fun LauncherScreen(
             Unit
         }
     }
-    val onExitSearch = remember(onClearSearch, clearSearchFocus, keyboardController) {
+    val onExitSearch = remember(onClearSearch, clearSearchFocus, keyboardController, hostView) {
         {
             onClearSearch()
             clearSearchFocus()
             keyboardController?.hide()
+            currentOnHideImeHard(hostView)
             Unit
+        }
+    }
+
+    LaunchedEffect(isImeVisible, isSearchFieldFocused, uiState.cityPickerState.isOpen) {
+        if (isImeVisible && !isSearchFieldFocused && !uiState.cityPickerState.isOpen) {
+            delay(400)
+            if (currentIsImeVisible && !isSearchFieldFocused && !uiState.cityPickerState.isOpen) {
+                currentOnHideImeHard(hostView)
+                clearSearchFocus()
+            }
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -481,10 +497,11 @@ fun LauncherScreen(
     val onDismissPopup = remember(selectedBucketState) {
         { selectedBucketState.value = null }
     }
-    val onAppClick = remember(onLaunchApp, clearSearchFocus, selectedBucketState) {
+    val onAppClick = remember(onLaunchApp, clearSearchFocus, selectedBucketState, hostView) {
         { app: InstalledApp ->
             selectedBucketState.value = null
             clearSearchFocus()
+            currentOnHideImeHard(hostView)
             onLaunchApp(app)
         }
     }
@@ -518,8 +535,13 @@ fun LauncherScreen(
             isSignalQuickDialogOpen = true
         }
     }
-    val onEmptySpaceTap = remember(clearSearchFocus) {
-        { clearSearchFocus() }
+    val onEmptySpaceTap = remember(clearSearchFocus, hostView) {
+        {
+            clearSearchFocus()
+            if (currentIsImeVisible) {
+                currentOnHideImeHard(hostView)
+            }
+        }
     }
     val onEmptySpaceLongPress = remember(clearSearchFocus) {
         {
@@ -4226,6 +4248,22 @@ internal fun CityPickerDialog(
     onLocationPermissionResult: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
+    val focusManager = LocalFocusManager.current
+    var dialogView by remember { mutableStateOf<View?>(null) }
+    var dialogFocusManager by remember { mutableStateOf<androidx.compose.ui.focus.FocusManager?>(null) }
+    fun closeDialog(action: () -> Unit) {
+        dialogFocusManager?.clearFocus(force = true)
+        focusManager.clearFocus(force = true)
+        dialogView?.let { hideImeHard(it) }
+        hideImeHard(hostView)
+        action()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            hideImeHard(hostView)
+        }
+    }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -4234,9 +4272,15 @@ internal fun CityPickerDialog(
     val currentCity = weatherState.selectedCity
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closeDialog(onDismiss) },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        val currentDialogView = LocalView.current
+        val currentDialogFocusManager = LocalFocusManager.current
+        SideEffect {
+            dialogView = currentDialogView
+            dialogFocusManager = currentDialogFocusManager
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4273,7 +4317,7 @@ internal fun CityPickerDialog(
                     }
                 }
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = { closeDialog(onDismiss) },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("city_dialog_close"),
@@ -4542,7 +4586,7 @@ internal fun CityPickerDialog(
                                             .clip(RoundedCornerShape(10.dp))
                                             .holdToActivate(
                                                 shape = RoundedCornerShape(10.dp),
-                                                onActivate = { onSelectCity(city) },
+                                                onActivate = { closeDialog { onSelectCity(city) } },
                                             )
                                             .padding(horizontal = 10.dp, vertical = 8.dp)
                                             .testTag("city_result_${city.id}"),

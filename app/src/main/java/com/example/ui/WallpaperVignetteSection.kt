@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -42,12 +43,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -203,16 +198,17 @@ internal fun WallpaperVignetteSection(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .holdToActivate(
+                .toggleable(
+                    value = vignette.enabled,
                     enabled = canToggle,
-                    shape = RoundedCornerShape(12.dp),
                     role = Role.Switch,
-                    onActivate = {
+                    onValueChange = {
                         val next = draft.current.copy(enabled = !vignette.enabled)
                         draft.current = next
                         onVignetteChange(next, true)
                     },
-                ),
+                )
+                .testTag("vignette_enable_row"),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -239,22 +235,7 @@ internal fun WallpaperVignetteSection(
                     uncheckedTrackColor = ObsidianSurfaceVariant,
                     uncheckedBorderColor = HairlineBorder,
                 ),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Switch
-                        toggleableState = ToggleableState(vignette.enabled)
-                        if (!canToggle) {
-                            disabled()
-                        } else {
-                            onClick {
-                                val next = draft.current.copy(enabled = !vignette.enabled)
-                                draft.current = next
-                                onVignetteChange(next, true)
-                                true
-                            }
-                        }
-                    }
-                    .testTag("vignette_enable_switch"),
+                modifier = Modifier.testTag("vignette_enable_switch"),
             )
         }
 
