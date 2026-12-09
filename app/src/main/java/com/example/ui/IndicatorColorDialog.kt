@@ -265,7 +265,11 @@ internal fun IndicatorColorsDialog(
                             color = if (canReset) HairlineBorder else HairlineBorder.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(12.dp),
                         )
-                        .clickable(enabled = canReset, onClick = onResetToClassic)
+                        .holdToActivate(
+                            enabled = canReset,
+                            shape = RoundedCornerShape(12.dp),
+                            onActivate = onResetToClassic,
+                        )
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                         .testTag("indicator_reset_button"),
                     contentAlignment = Alignment.Center,
@@ -576,7 +580,10 @@ private fun BatteryStyleGridTile(
                 color = if (selected) PureWhite.copy(alpha = 0.72f) else HairlineBorder,
                 shape = RoundedCornerShape(12.dp),
             )
-            .clickable(onClick = onClick)
+            .holdToActivate(
+                shape = RoundedCornerShape(12.dp),
+                onActivate = onClick,
+            )
             .padding(horizontal = 6.dp, vertical = 8.dp)
             .testTag("battery_style_${style.id}"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -814,7 +821,10 @@ private fun SignalStyleGridTile(
                 color = if (selected) PureWhite.copy(alpha = 0.72f) else HairlineBorder,
                 shape = RoundedCornerShape(12.dp),
             )
-            .clickable(onClick = onClick)
+            .holdToActivate(
+                shape = RoundedCornerShape(12.dp),
+                onActivate = onClick,
+            )
             .padding(horizontal = 6.dp, vertical = 8.dp)
             .testTag(tileTag),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1113,7 +1123,10 @@ private fun PalettePresetRow(
                 color = if (selected) PureWhite.copy(alpha = 0.55f) else HairlineBorder,
                 shape = RoundedCornerShape(12.dp),
             )
-            .clickable(onClick = onClick)
+            .holdToActivate(
+                shape = RoundedCornerShape(12.dp),
+                onActivate = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,

@@ -516,6 +516,7 @@ internal fun WallpaperSettingsDialog(
                     onClick = onRemoveWallpaper,
                     testTag = "wallpaper_remove_button",
                     modifier = Modifier.fillMaxWidth(),
+                    requireHold = true,
                 )
 
                 if (!errorMessage.isNullOrBlank()) {
@@ -602,6 +603,7 @@ internal fun WallpaperSettingsDialog(
                     onClick = onResetAdjustments,
                     testTag = "wallpaper_reset_button",
                     modifier = Modifier.fillMaxWidth(),
+                    requireHold = true,
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -626,6 +628,7 @@ private fun WallpaperActionButton(
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
+    requireHold: Boolean = false,
 ) {
     val bgColor = when {
         !enabled -> ObsidianSurface
@@ -642,13 +645,22 @@ private fun WallpaperActionButton(
         emphasized -> PureWhite
         else -> SoftWhite
     }
+    val interactionModifier = if (requireHold) {
+        Modifier.holdToActivate(
+            enabled = enabled,
+            shape = RoundedCornerShape(12.dp),
+            onActivate = onClick,
+        )
+    } else {
+        Modifier.clickable(enabled = enabled, onClick = onClick)
+    }
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(interactionModifier)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center,

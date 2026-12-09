@@ -4215,7 +4215,7 @@ private fun BottomDateSlot(
 }
 
 @Composable
-private fun CityPickerDialog(
+internal fun CityPickerDialog(
     pickerState: CityPickerUiState,
     weatherState: StoredWeatherState,
     onDismiss: () -> Unit,
@@ -4540,7 +4540,10 @@ private fun CityPickerDialog(
                                             .fillMaxWidth()
                                             .heightIn(min = 52.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onSelectCity(city) }
+                                            .holdToActivate(
+                                                shape = RoundedCornerShape(10.dp),
+                                                onActivate = { onSelectCity(city) },
+                                            )
                                             .padding(horizontal = 10.dp, vertical = 8.dp)
                                             .testTag("city_result_${city.id}"),
                                         verticalArrangement = Arrangement.Center,
@@ -4599,7 +4602,10 @@ private fun WeatherModeSwitcher(
                     if (isManual) Modifier.border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
                     else Modifier,
                 )
-                .clickable(onClick = onSelectManual)
+                .holdToActivate(
+                    shape = RoundedCornerShape(10.dp),
+                    onActivate = onSelectManual,
+                )
                 .testTag("weather_mode_manual"),
             contentAlignment = Alignment.Center,
         ) {
@@ -4621,7 +4627,10 @@ private fun WeatherModeSwitcher(
                     if (isAuto) Modifier.border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
                     else Modifier,
                 )
-                .clickable(onClick = onSelectAuto)
+                .holdToActivate(
+                    shape = RoundedCornerShape(10.dp),
+                    onActivate = onSelectAuto,
+                )
                 .testTag("weather_mode_auto"),
             contentAlignment = Alignment.Center,
         ) {
@@ -5076,6 +5085,14 @@ private fun GesturesHintCard(
                                 .testTag("gestures_hint_line_$index"),
                         )
                     }
+                    Text(
+                        text = stringResource(R.string.gestures_hint_line_hold),
+                        style = lineStyle,
+                        color = SoftWhite,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gestures_hint_line_hold"),
+                    )
                 }
             }
         }

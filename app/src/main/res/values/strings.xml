@@ -205,6 +205,7 @@
     <string name="gestures_hint_line_signal">Long press signal &amp; Wi-Fi — network menu</string>
     <string name="gestures_hint_line_gear">Long press the gear icon — settings</string>
     <string name="gestures_hint_line_empty">Long press empty space — wallpaper</string>
+    <string name="gestures_hint_line_hold">Hold an item for about half a second to change a setting</string>
     <string name="gestures_hint_confirm">Got it</string>
     <string name="about_donate_beer">Buy the developer a beer</string>
     <string name="donate_dialog_title">Buy the developer a beer</string>

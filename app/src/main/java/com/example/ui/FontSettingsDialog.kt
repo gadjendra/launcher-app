@@ -3,9 +3,6 @@ package com.example.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,27 +34,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -427,7 +412,11 @@ internal fun FontSettingsDialog(
                         color = if (canReset) HairlineBorder else HairlineBorder.copy(alpha = 0.45f),
                         shape = RoundedCornerShape(12.dp),
                     )
-                    .clickable(enabled = canReset, onClick = onReset)
+                    .holdToActivate(
+                        enabled = canReset,
+                        shape = RoundedCornerShape(12.dp),
+                        onActivate = onReset,
+                    )
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag("font_reset_button"),
                 contentAlignment = Alignment.Center,
@@ -505,7 +494,10 @@ private fun TextStyleEffectSection(
                                 color = if (selected) PureWhite.copy(alpha = 0.65f) else HairlineBorder,
                                 shape = RoundedCornerShape(12.dp),
                             )
-                            .clickable { onSelectStyle(style) }
+                            .holdToActivate(
+                                shape = RoundedCornerShape(12.dp),
+                                onActivate = { onSelectStyle(style) },
+                            )
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                             .testTag("font_text_style_${style.id}"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -701,7 +693,10 @@ private fun FontOptionChip(
                 color = if (selected) PureWhite.copy(alpha = 0.65f) else HairlineBorder,
                 shape = RoundedCornerShape(12.dp),
             )
-            .clickable(onClick = onClick)
+            .holdToActivate(
+                shape = RoundedCornerShape(12.dp),
+                onActivate = onClick,
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag("font_option_${option.id}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -764,7 +759,10 @@ internal fun ColorSwatchRow(
                     .weight(1f)
                     .heightIn(min = 48.dp)
                     .clip(swatchShape)
-                    .clickable { onSelect(swatch) }
+                    .holdToActivate(
+                        shape = swatchShape,
+                        onActivate = { onSelect(swatch) },
+                    )
                     .testTag("$tagPrefix${rowOffset + idx}"),
                 contentAlignment = Alignment.Center,
             ) {
@@ -793,205 +791,6 @@ internal fun ColorSwatchRow(
         }
         repeat((columns - swatches.size).coerceAtLeast(0)) {
             Spacer(modifier = Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-internal fun ColorGradientSlider(
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    gradientBrush: Brush,
-    thumbColor: Color,
-    contentDescription: String,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    onValueChangeFinished: (Float) -> Unit = {},
-) {
-    AppTouchSlider(
-        value = value,
-        valueRange = valueRange,
-        contentDescription = contentDescription,
-        onValueChange = onValueChange,
-        onValueChangeFinished = onValueChangeFinished,
-        modifier = modifier,
-        enabled = enabled,
-        gradientBrush = gradientBrush,
-        thumbColor = thumbColor,
-    )
-}
-
-@Composable
-internal fun AppTouchSlider(
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    contentDescription: String,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: (Float) -> Unit = {},
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    gradientBrush: Brush? = null,
-    thumbColor: Color = PureWhite,
-    showCenterTick: Boolean = false,
-) {
-    val clampedExternal = value.coerceIn(valueRange.start, valueRange.endInclusive)
-    var isDragging by remember { mutableStateOf(false) }
-    var localValue by remember { mutableFloatStateOf(clampedExternal) }
-    var lastSyncedExternal by remember { mutableFloatStateOf(clampedExternal) }
-
-    if (!isDragging && clampedExternal != lastSyncedExternal) {
-        lastSyncedExternal = clampedExternal
-        localValue = clampedExternal
-    }
-
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
-    val currentRange by rememberUpdatedState(valueRange)
-
-    val displayValue = localValue.coerceIn(valueRange.start, valueRange.endInclusive)
-    val rangeSpan = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
-    val normalized = ((displayValue - valueRange.start) / rangeSpan).coerceIn(0f, 1f)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .progressSemantics(displayValue, valueRange, steps = 0)
-            .semantics {
-                this.contentDescription = contentDescription
-                if (enabled) {
-                    setProgress { targetValue ->
-                        val coerced = targetValue.coerceIn(currentRange.start, currentRange.endInclusive)
-                        localValue = coerced
-                        lastSyncedExternal = coerced
-                        currentOnValueChange(coerced)
-                        currentOnValueChangeFinished(coerced)
-                        true
-                    }
-                } else {
-                    disabled()
-                }
-            }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                val thumbRadiusPx = if (gradientBrush != null) 10.dp.toPx() else 9.dp.toPx()
-                fun xToValue(x: Float): Float {
-                    val usableSpan = (size.width - thumbRadiusPx * 2f).coerceAtLeast(1f)
-                    val fraction = ((x - thumbRadiusPx) / usableSpan).coerceIn(0f, 1f)
-                    return currentRange.start + fraction * (currentRange.endInclusive - currentRange.start)
-                }
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    isDragging = true
-                    val initialValue = xToValue(down.position.x)
-                    localValue = initialValue
-                    currentOnValueChange(initialValue)
-                    try {
-                        do {
-                            val event = awaitPointerEvent()
-                            val activePointer = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                            event.changes.forEach { it.consume() }
-                            if (activePointer != null && activePointer.pressed) {
-                                val nextValue = xToValue(activePointer.position.x)
-                                localValue = nextValue
-                                currentOnValueChange(nextValue)
-                            }
-                        } while (event.changes.any { it.pressed })
-                    } finally {
-                        isDragging = false
-                        lastSyncedExternal = localValue
-                        currentOnValueChangeFinished(localValue)
-                    }
-                }
-            },
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val isGradient = gradientBrush != null
-            val thumbRadiusPx = if (isGradient) 10.dp.toPx() else 9.dp.toPx()
-            val usableSpan = (size.width - thumbRadiusPx * 2f).coerceAtLeast(1f)
-            val thumbCenterX = thumbRadiusPx + normalized * usableSpan
-            val centerY = size.height / 2f
-            val thumbCenter = Offset(thumbCenterX, centerY)
-
-            if (gradientBrush != null) {
-                val trackHeightPx = 22.dp.toPx()
-                val trackTop = centerY - trackHeightPx / 2f
-                val trackCorner = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
-
-                drawRoundRect(
-                    brush = gradientBrush,
-                    topLeft = Offset(0f, trackTop),
-                    size = Size(size.width, trackHeightPx),
-                    cornerRadius = trackCorner,
-                )
-                drawRoundRect(
-                    color = PureWhite.copy(alpha = if (enabled) 0.25f else 0.10f),
-                    topLeft = Offset(0f, trackTop),
-                    size = Size(size.width, trackHeightPx),
-                    cornerRadius = trackCorner,
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-
-                val effectiveThumbColor = if (enabled) thumbColor else MutedSilver.copy(alpha = 0.4f)
-                drawCircle(
-                    color = VoidBlack.copy(alpha = 0.80f),
-                    radius = thumbRadiusPx,
-                    center = thumbCenter,
-                )
-                drawCircle(
-                    color = if (enabled) PureWhite else MutedSilver.copy(alpha = 0.45f),
-                    radius = 8.5.dp.toPx(),
-                    center = thumbCenter,
-                )
-                drawCircle(
-                    color = effectiveThumbColor,
-                    radius = 5.5.dp.toPx(),
-                    center = thumbCenter,
-                )
-            } else {
-                val trackHeightPx = 6.dp.toPx()
-                val trackTop = centerY - trackHeightPx / 2f
-                val trackCorner = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
-
-                drawRoundRect(
-                    color = if (enabled) HairlineBorder else HairlineBorder.copy(alpha = 0.4f),
-                    topLeft = Offset(0f, trackTop),
-                    size = Size(size.width, trackHeightPx),
-                    cornerRadius = trackCorner,
-                )
-                val activeWidth = thumbCenterX.coerceIn(0f, size.width)
-                if (activeWidth > 0f) {
-                    drawRoundRect(
-                        color = if (enabled) PureWhite else MutedSilver.copy(alpha = 0.25f),
-                        topLeft = Offset(0f, trackTop),
-                        size = Size(activeWidth, trackHeightPx),
-                        cornerRadius = trackCorner,
-                    )
-                }
-                if (showCenterTick) {
-                    val midX = size.width * 0.5f
-                    drawLine(
-                        color = PureWhite.copy(alpha = if (enabled) 0.45f else 0.2f),
-                        start = Offset(midX, centerY - 6.dp.toPx()),
-                        end = Offset(midX, centerY + 6.dp.toPx()),
-                        strokeWidth = 1.5.dp.toPx(),
-                    )
-                }
-
-                drawCircle(
-                    color = VoidBlack.copy(alpha = 0.75f),
-                    radius = thumbRadiusPx,
-                    center = thumbCenter,
-                )
-                drawCircle(
-                    color = if (enabled) PureWhite else MutedSilver.copy(alpha = 0.35f),
-                    radius = 7.5.dp.toPx(),
-                    center = thumbCenter,
-                )
-            }
         }
     }
 }

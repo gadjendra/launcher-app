@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -641,7 +640,10 @@ private fun IconStyleOptionRow(
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .holdToActivate(
+                shape = RoundedCornerShape(12.dp),
+                onActivate = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,

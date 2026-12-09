@@ -205,6 +205,7 @@
     <string name="gestures_hint_line_signal">Долгое нажатие на сеть и Wi-Fi — меню сети</string>
     <string name="gestures_hint_line_gear">Долгое нажатие на шестерёнку — настройки</string>
     <string name="gestures_hint_line_empty">Долгое нажатие на пустое место — обои</string>
+    <string name="gestures_hint_line_hold">Удерживайте элемент около полсекунды, чтобы изменить настройку</string>
     <string name="gestures_hint_confirm">Понятно</string>
     <string name="about_donate_beer">На пиво разработчику</string>
     <string name="donate_dialog_title">На пиво разработчику</string>

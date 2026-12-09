@@ -6,7 +6,6 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +41,13 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -195,7 +201,18 @@ internal fun WallpaperVignetteSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp),
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .holdToActivate(
+                    enabled = canToggle,
+                    shape = RoundedCornerShape(12.dp),
+                    role = Role.Switch,
+                    onActivate = {
+                        val next = draft.current.copy(enabled = !vignette.enabled)
+                        draft.current = next
+                        onVignetteChange(next, true)
+                    },
+                ),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -214,11 +231,7 @@ internal fun WallpaperVignetteSection(
             Switch(
                 checked = vignette.enabled,
                 enabled = canToggle,
-                onCheckedChange = { checked ->
-                    val next = draft.current.copy(enabled = checked)
-                    draft.current = next
-                    onVignetteChange(next, true)
-                },
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = VoidBlack,
                     checkedTrackColor = PureWhite,
@@ -226,7 +239,22 @@ internal fun WallpaperVignetteSection(
                     uncheckedTrackColor = ObsidianSurfaceVariant,
                     uncheckedBorderColor = HairlineBorder,
                 ),
-                modifier = Modifier.testTag("vignette_enable_switch"),
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Switch
+                        toggleableState = ToggleableState(vignette.enabled)
+                        if (!canToggle) {
+                            disabled()
+                        } else {
+                            onClick {
+                                val next = draft.current.copy(enabled = !vignette.enabled)
+                                draft.current = next
+                                onVignetteChange(next, true)
+                                true
+                            }
+                        }
+                    }
+                    .testTag("vignette_enable_switch"),
             )
         }
 
@@ -410,11 +438,15 @@ internal fun WallpaperVignetteSection(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = controlsEnabled) {
-                            val next = draft.current.copy(colorArgb = swatchArgb)
-                            draft.current = next
-                            onVignetteChange(next, true)
-                        }
+                        .holdToActivate(
+                            enabled = controlsEnabled,
+                            shape = CircleShape,
+                            onActivate = {
+                                val next = draft.current.copy(colorArgb = swatchArgb)
+                                draft.current = next
+                                onVignetteChange(next, true)
+                            },
+                        )
                         .testTag("vignette_color_swatch_$index"),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -493,7 +525,11 @@ internal fun WallpaperVignetteSection(
                     color = if (canToggle && !isDefaultVignette) HairlineBorder else HairlineBorder.copy(alpha = 0.5f),
                     shape = RoundedCornerShape(12.dp),
                 )
-                .clickable(enabled = canToggle && !isDefaultVignette, onClick = onResetVignette)
+                .holdToActivate(
+                    enabled = canToggle && !isDefaultVignette,
+                    shape = RoundedCornerShape(12.dp),
+                    onActivate = onResetVignette,
+                )
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag("vignette_reset_button"),
             contentAlignment = Alignment.Center,
@@ -539,7 +575,11 @@ private fun VignetteShapeChip(
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .holdToActivate(
+                enabled = enabled,
+                shape = RoundedCornerShape(12.dp),
+                onActivate = onClick,
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center,

@@ -845,7 +845,11 @@ class HomeSearchModeRobolectricTest {
         assertEquals(adjustBounds.height, removeBounds.height, 1f)
         assertTrue("Expected Remove Wallpaper below Adjust Wallpaper", removeBounds.top >= adjustBounds.bottom - 1f)
 
-        removeNode.performClick()
+        removeNode.performTouchInput {
+            down(center)
+            advanceEventTime(500L)
+            up()
+        }
         composeRule.waitForIdle()
         assertEquals(1, removeClicks)
     }
@@ -1271,7 +1275,11 @@ class AlphabetHapticsRobolectricTest {
         composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOn()
 
         // Toggle OFF -> persists false, Reset button becomes enabled
-        composeRule.onNodeWithTag("alphabet_vibration_switch").performClick()
+        composeRule.onNodeWithTag("alphabet_vibration_switch").performTouchInput {
+            down(center)
+            advanceEventTime(500L)
+            up()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOff()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
@@ -1301,7 +1309,11 @@ class AlphabetHapticsRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_row_alphabet").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("alphabet_reset_button").performClick()
+        composeRule.onNodeWithTag("alphabet_reset_button").performTouchInput {
+            down(center)
+            advanceEventTime(500L)
+            up()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("alphabet_vibration_switch").assertIsOn()
         composeRule.waitUntil(timeoutMillis = 3_000L) {

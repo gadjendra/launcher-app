@@ -693,7 +693,10 @@ internal fun LanguageSelectionDialog(
                                 shape = RoundedCornerShape(14.dp),
                             )
                             .semantics { selected = isSelected }
-                            .clickable { onSelectLanguage(option) }
+                            .holdToActivate(
+                                shape = RoundedCornerShape(14.dp),
+                                onActivate = { onSelectLanguage(option) },
+                            )
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                             .testTag("language_option_${option.tag}"),
                         verticalAlignment = Alignment.CenterVertically,

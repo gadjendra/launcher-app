@@ -257,7 +257,11 @@ class LanguageLocalizationRobolectricTest {
         assertEquals(0, composeRule.onAllNodesWithTag("language_option_check_ru", useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // Select Русский -> closes dialog and emits callback
-        composeRule.onNodeWithTag("language_option_ru").performClick()
+        composeRule.onNodeWithTag("language_option_ru").performTouchInput {
+            down(center)
+            advanceEventTime(500L)
+            up()
+        }
         composeRule.waitForIdle()
 
         assertEquals(AppLanguage.RUSSIAN, pickedLanguage)
@@ -313,7 +317,11 @@ class LanguageLocalizationRobolectricTest {
         composeRule.onNodeWithTag("language_option_en").assertIsNotSelected()
         composeRule.onNodeWithTag("language_option_check_ru", useUnmergedTree = true).assertIsDisplayed()
 
-        composeRule.onNodeWithTag("language_option_en").performClick()
+        composeRule.onNodeWithTag("language_option_en").performTouchInput {
+            down(center)
+            advanceEventTime(500L)
+            up()
+        }
         composeRule.waitForIdle()
         assertEquals(AppLanguage.ENGLISH, selectedCallback)
     }
@@ -520,6 +528,7 @@ class LanguageLocalizationRobolectricTest {
 
         composeRule.onNodeWithTag("alphabet_letter_size_slider").performTouchInput {
             down(androidx.compose.ui.geometry.Offset(width * 0.5f, centerY))
+            advanceEventTime(500L)
             moveBy(androidx.compose.ui.geometry.Offset(-width * 0.4f, 0f))
             up()
         }
@@ -530,7 +539,11 @@ class LanguageLocalizationRobolectricTest {
             .getOrElse(com.example.ui.AlphabetRailTextSizeSpKey) { -1f }
         assertTrue("Expected live slider drag to reduce rail font size below 15sp, got $liveEditedSp", liveEditedSp < 15f)
 
-        composeRule.onNodeWithTag("alphabet_reset_button").performClick()
+        composeRule.onNodeWithTag("alphabet_reset_button").performTouchInput {
+            down(center)
+            advanceEventTime(500L)
+            up()
+        }
         composeRule.waitForIdle()
         val resetRailNode = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode()
         assertEquals(
@@ -986,7 +999,11 @@ class MainActivityAlphabetPersistenceRobolectricTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("settings_hub_row_language").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("language_option_ru").performClick()
+            composeRule.onNodeWithTag("language_option_ru").performTouchInput {
+                down(center)
+                advanceEventTime(500L)
+                up()
+            }
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithText("Поиск").fetchSemanticsNodes().isNotEmpty()
             }
@@ -1064,7 +1081,11 @@ class MainActivityAlphabetPersistenceRobolectricTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("settings_hub_row_language").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("language_option_ru").performClick()
+            composeRule.onNodeWithTag("language_option_ru").performTouchInput {
+                down(center)
+                advanceEventTime(500L)
+                up()
+            }
 
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithText("Поиск").fetchSemanticsNodes().isNotEmpty() &&
@@ -1100,7 +1121,11 @@ class MainActivityAlphabetPersistenceRobolectricTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("settings_hub_row_language").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("language_option_en").performClick()
+            composeRule.onNodeWithTag("language_option_en").performTouchInput {
+                down(center)
+                advanceEventTime(500L)
+                up()
+            }
 
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithText("Search").fetchSemanticsNodes().isNotEmpty() &&

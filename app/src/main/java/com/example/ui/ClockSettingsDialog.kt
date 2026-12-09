@@ -2,7 +2,6 @@ package com.example.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +40,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -601,7 +606,11 @@ internal fun ClockSettingsDialog(
                             color = if (canReset) HairlineBorder else HairlineBorder.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(12.dp),
                         )
-                        .clickable(enabled = canReset, onClick = onReset)
+                        .holdToActivate(
+                            enabled = canReset,
+                            shape = RoundedCornerShape(12.dp),
+                            onActivate = onReset,
+                        )
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                         .testTag("clock_reset_button"),
                     contentAlignment = Alignment.Center,
@@ -633,7 +642,11 @@ private fun ClockSettingSwitchRow(
             .clip(RoundedCornerShape(14.dp))
             .background(VoidBlack)
             .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-            .clickable { onCheckedChange(!checked) }
+            .holdToActivate(
+                shape = RoundedCornerShape(14.dp),
+                role = Role.Switch,
+                onActivate = { onCheckedChange(!checked) },
+            )
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag(rowTestTag),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -649,7 +662,7 @@ private fun ClockSettingSwitchRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = VoidBlack,
                 checkedTrackColor = PureWhite,
@@ -657,7 +670,16 @@ private fun ClockSettingSwitchRow(
                 uncheckedTrackColor = ObsidianSurfaceVariant,
                 uncheckedBorderColor = HairlineBorder,
             ),
-            modifier = Modifier.testTag(switchTestTag),
+            modifier = Modifier
+                .semantics(mergeDescendants = true) {
+                    role = Role.Switch
+                    toggleableState = ToggleableState(checked)
+                    onClick {
+                        onCheckedChange(!checked)
+                        true
+                    }
+                }
+                .testTag(switchTestTag),
         )
     }
 }

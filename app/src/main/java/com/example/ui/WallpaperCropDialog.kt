@@ -517,6 +517,7 @@ internal fun WallpaperCropDialog(
                                 testTag = "wallpaper_crop_reset",
                                 minHeight = 28.dp,
                                 horizontalPadding = 10.dp,
+                                requireHold = true,
                             )
                         }
 
@@ -553,6 +554,7 @@ internal fun WallpaperCropDialog(
                                 },
                                 testTag = "crop_mode_fill",
                                 modifier = Modifier.weight(1.05f),
+                                requireHold = true,
                             )
                             CropCompactChip(
                                 label = stringResource(R.string.wallpaper_crop_mode_fit),
@@ -566,6 +568,7 @@ internal fun WallpaperCropDialog(
                                 },
                                 testTag = "crop_mode_fit",
                                 modifier = Modifier.weight(0.88f),
+                                requireHold = true,
                             )
                             CropCompactChip(
                                 label = stringResource(R.string.wallpaper_crop_mode_stretch),
@@ -579,6 +582,7 @@ internal fun WallpaperCropDialog(
                                 },
                                 testTag = "crop_mode_stretch",
                                 modifier = Modifier.weight(1.05f),
+                                requireHold = true,
                             )
                             CropCompactChip(
                                 label = stringResource(R.string.wallpaper_crop_center),
@@ -590,6 +594,7 @@ internal fun WallpaperCropDialog(
                                 },
                                 testTag = "crop_mode_center",
                                 modifier = Modifier.weight(1.08f),
+                                requireHold = true,
                             )
                         }
 
@@ -950,6 +955,7 @@ private fun CropCompactChip(
     modifier: Modifier = Modifier,
     minHeight: androidx.compose.ui.unit.Dp = 32.dp,
     horizontalPadding: androidx.compose.ui.unit.Dp = 4.dp,
+    requireHold: Boolean = false,
 ) {
     val bgColor = if (selected) {
         ObsidianSurfaceVariant.copy(alpha = 0.92f)
@@ -962,13 +968,22 @@ private fun CropCompactChip(
         selected -> PureWhite
         else -> SoftWhite
     }
+    val interactionModifier = if (requireHold) {
+        Modifier.holdToActivate(
+            enabled = enabled,
+            shape = RoundedCornerShape(8.dp),
+            onActivate = onClick,
+        )
+    } else {
+        Modifier.clickable(enabled = enabled, onClick = onClick)
+    }
     Box(
         modifier = modifier
             .heightIn(min = minHeight)
             .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(interactionModifier)
             .padding(horizontal = horizontalPadding, vertical = 4.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center,

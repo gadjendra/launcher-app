@@ -117,6 +117,13 @@ class ExampleRobolectricTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.performHoldClick(): androidx.compose.ui.test.SemanticsNodeInteraction =
+        performTouchInput {
+            down(center)
+            advanceEventTime(500L)
+            up()
+        }
+
     @Test
     fun `app name matches Void Home and package matches applicationId`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -919,7 +926,7 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("city_result_101", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Татарстан, Россия").assertIsDisplayed()
-        composeRule.onNodeWithTag("city_result_101").performClick()
+        composeRule.onNodeWithTag("city_result_101").performHoldClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("12°C, дождь").assertIsDisplayed()
@@ -1099,7 +1106,7 @@ class ExampleRobolectricTest {
         fakeWeatherRepo.autoResolvedCity = SavedCity("Самара", "Самарская область", "Россия", 53.19, 50.10)
         fakeWeatherRepo.nextAutoWeather = CurrentWeatherResponse(temperatureC = 22, weatherCode = 0)
 
-        composeRule.onNodeWithTag("weather_mode_auto").performClick()
+        composeRule.onNodeWithTag("weather_mode_auto").performHoldClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("weather_auto_city_name").assertIsDisplayed()
@@ -1352,7 +1359,7 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("icon_style_option_${style.storageValue}")
                 .performScrollTo()
                 .assertIsDisplayed()
-                .performClick()
+                .performHoldClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("icon_style_dialog").assertDoesNotExist()
             assertEquals(style, viewModel.uiState.value.homeIconStyle)
@@ -1656,7 +1663,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wallpaper_reset_button")
             .performScrollTo()
             .assertIsEnabled()
-            .performClick()
+            .performHoldClick()
         composeRule.waitForIdle()
 
         assertEquals(WallpaperSettings.DEFAULT_BRIGHTNESS, viewModel.uiState.value.wallpaperSettings.brightness, 0.001f)
@@ -1664,7 +1671,7 @@ class ExampleRobolectricTest {
         assertEquals(WallpaperSettings.DEFAULT_CONTRAST, viewModel.uiState.value.wallpaperSettings.contrast, 0.001f)
 
         // Remove wallpaper returns black background
-        composeRule.onNodeWithTag("wallpaper_remove_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wallpaper_remove_button").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("launcher_wallpaper_image").assertDoesNotExist()
         composeRule.onNodeWithTag("wallpaper_preview_image").assertDoesNotExist()
@@ -2144,13 +2151,13 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wallpaper_crop_template").assertIsDisplayed()
 
         // Switch to "Вписать", drag freely, tap "По центру" to re-center, then confirm "Готово"
-        composeRule.onNodeWithTag("crop_mode_fit").performClick()
+        composeRule.onNodeWithTag("crop_mode_fit").performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("wallpaper_crop_frame").performTouchInput {
             swipe(start = center, end = Offset(center.x + 140f, center.y + 80f))
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("crop_mode_center").performClick()
+        composeRule.onNodeWithTag("crop_mode_center").performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("wallpaper_crop_done").performClick()
         composeRule.waitForIdle()
@@ -2169,7 +2176,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wallpaper_crop_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("wallpaper_crop_tools").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("crop_mode_stretch").performClick()
+        composeRule.onNodeWithTag("crop_mode_stretch").performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("crop_stretch_warning").assertIsDisplayed()
         composeRule.onNodeWithTag("wallpaper_crop_cancel").performClick()
@@ -2268,7 +2275,7 @@ class ExampleRobolectricTest {
         // Open "Обои" dialog -> scroll to Vignette controls & enable vignette
         composeRule.onNodeWithTag("home_empty_space").performTouchInput { longClick(Offset(20f, 20f)) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vignette_enable_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vignette_enable_switch").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
 
         assertTrue(viewModel.uiState.value.wallpaperSettings.vignette.enabled)
@@ -2282,12 +2289,12 @@ class ExampleRobolectricTest {
             .performSemanticsAction(SemanticsActions.SetProgress) { it(0.70f) }
         composeRule.onNodeWithTag("vignette_softness_slider").performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(0.85f) }
-        composeRule.onNodeWithTag("vignette_shape_circle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vignette_shape_circle").performScrollTo().performHoldClick()
         composeRule.onNodeWithTag("vignette_center_x_slider").performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(0.25f) }
         composeRule.onNodeWithTag("vignette_center_y_slider").performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(-0.30f) }
-        composeRule.onNodeWithTag("vignette_color_swatch_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vignette_color_swatch_1").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
 
         val updated = viewModel.uiState.value.wallpaperSettings.vignette
@@ -2308,7 +2315,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         // Reset vignette restores defaults
-        composeRule.onNodeWithTag("vignette_reset_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vignette_reset_button").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.VignetteSettings(), viewModel.uiState.value.wallpaperSettings.vignette)
         composeRule.onNodeWithTag("launcher_wallpaper_image_vignette").assertDoesNotExist()
@@ -2417,18 +2424,18 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().assertIsNotEnabled()
 
         // Select "Холодная" -> applies immediately
-        composeRule.onNodeWithTag("indicator_palette_cool").performScrollTo().performClick()
+        composeRule.onNodeWithTag("indicator_palette_cool").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.IndicatorPalettePreset.COOL, viewModel.uiState.value.indicatorColorSettings.selectedPreset)
         composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().assertIsEnabled()
 
         // Select "Свои цвета" -> custom editor opens and edits slots immediately
-        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performClick()
+        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("indicator_custom_editor").performScrollTo().assertIsDisplayed()
 
         // Pick swatch for Полный (slot 0) and Средний (slot 1) and Низкий (slot 2)
-        composeRule.onNodeWithTag("custom_swatch_0").performScrollTo().performClick() // PureWhite
+        composeRule.onNodeWithTag("custom_swatch_0").performScrollTo().performHoldClick() // PureWhite
         composeRule.waitForIdle()
         assertEquals(
             androidx.compose.ui.graphics.Color(0xFFFFFFFF),
@@ -2436,7 +2443,7 @@ class ExampleRobolectricTest {
         )
 
         composeRule.onNodeWithTag("custom_slot_medium").performScrollTo().performClick()
-        composeRule.onNodeWithTag("custom_swatch_7").performScrollTo().performClick() // Blue 0xFF3B82F6
+        composeRule.onNodeWithTag("custom_swatch_7").performScrollTo().performHoldClick() // Blue 0xFF3B82F6
         composeRule.waitForIdle()
         assertEquals(
             androidx.compose.ui.graphics.Color(0xFF3B82F6),
@@ -2444,7 +2451,7 @@ class ExampleRobolectricTest {
         )
 
         composeRule.onNodeWithTag("custom_slot_low").performScrollTo().performClick()
-        composeRule.onNodeWithTag("custom_swatch_11").performScrollTo().performClick() // Dark Red 0xFFB91C1C
+        composeRule.onNodeWithTag("custom_swatch_11").performScrollTo().performHoldClick() // Dark Red 0xFFB91C1C
         composeRule.waitForIdle()
         assertEquals(
             androidx.compose.ui.graphics.Color(0xFFB91C1C),
@@ -2458,7 +2465,7 @@ class ExampleRobolectricTest {
         assertTrue(viewModel.uiState.value.indicatorColorSettings.customColors.low.blue > 0.8f)
 
         // Reset returns to Classic
-        composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, viewModel.uiState.value.indicatorColorSettings.selectedPreset)
         composeRule.onNodeWithTag("indicator_reset_button").performScrollTo().assertIsNotEnabled()
@@ -2605,19 +2612,19 @@ class ExampleRobolectricTest {
         }
 
         // Selecting new styles Куб, Луна, Спираль, Цифры updates state
-        composeRule.onNodeWithTag("battery_style_cube").performScrollTo().performClick()
+        composeRule.onNodeWithTag("battery_style_cube").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.BatteryIndicatorStyle.CUBE, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
 
-        composeRule.onNodeWithTag("battery_style_moon").performScrollTo().performClick()
+        composeRule.onNodeWithTag("battery_style_moon").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.BatteryIndicatorStyle.MOON, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
 
-        composeRule.onNodeWithTag("battery_style_vortex").performScrollTo().performClick()
+        composeRule.onNodeWithTag("battery_style_vortex").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.BatteryIndicatorStyle.VORTEX, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
 
-        composeRule.onNodeWithTag("battery_style_level_digits").performScrollTo().performClick()
+        composeRule.onNodeWithTag("battery_style_level_digits").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.BatteryIndicatorStyle.LEVEL_DIGITS, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
 
@@ -3047,27 +3054,27 @@ class ExampleRobolectricTest {
         assertEquals(0, composeRule.onAllNodesWithTag("mobile_style_segments_5").fetchSemanticsNodes().size)
 
         // Selecting a Wi-Fi style leaves Mobile style unchanged and vice versa (including Honeycomb, Arcs, and Vortex)
-        composeRule.onNodeWithTag("wifi_style_honeycomb").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wifi_style_honeycomb").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.HONEYCOMB, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.STEPS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
 
-        composeRule.onNodeWithTag("wifi_style_arcs").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wifi_style_arcs").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.STEPS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
 
-        composeRule.onNodeWithTag("mobile_style_honeycomb").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mobile_style_honeycomb").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.HONEYCOMB, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
 
-        composeRule.onNodeWithTag("mobile_style_arcs").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mobile_style_arcs").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
 
-        composeRule.onNodeWithTag("mobile_style_slashes").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mobile_style_slashes").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.ARCS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.SLASHES, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
@@ -3280,7 +3287,7 @@ class ExampleRobolectricTest {
             .performSemanticsAction(SemanticsActions.SetProgress) { it(28f) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("wifi_style_digits").performScrollTo().assertTextContains("28%")
-        composeRule.onNodeWithTag("wifi_style_digits").performClick()
+        composeRule.onNodeWithTag("wifi_style_digits").performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
 
@@ -3290,7 +3297,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("mobile_style_digits").performScrollTo().assertTextContains("45%")
         composeRule.onNodeWithTag("mobile_style_cube").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("mobile_style_moon").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("mobile_style_digits").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mobile_style_digits").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.DIGITS, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
@@ -3377,7 +3384,7 @@ class ExampleRobolectricTest {
         ).forEach { (tileTag, style) ->
             composeRule.onNodeWithTag("cellular_status_row").performTouchInput { longClick() }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag(tileTag).performScrollTo().performClick()
+            composeRule.onNodeWithTag(tileTag).performScrollTo().performHoldClick()
             composeRule.waitForIdle()
             assertEquals(style, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
             composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
@@ -3975,7 +3982,7 @@ class ExampleRobolectricTest {
         ).forEach { id ->
             composeRule.onNodeWithTag("font_option_$id").performScrollTo().assertIsDisplayed()
         }
-        composeRule.onNodeWithTag("font_option_cascadia_code").performScrollTo().performClick()
+        composeRule.onNodeWithTag("font_option_cascadia_code").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.LauncherFontOption.CASCADIA_CODE, viewModel.uiState.value.fontSettings.fontOption)
 
@@ -3983,7 +3990,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("font_text_style_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("font_text_style_strength_slider").performScrollTo().assertIsNotEnabled()
 
-        composeRule.onNodeWithTag("font_text_style_glow").performScrollTo().performClick()
+        composeRule.onNodeWithTag("font_text_style_glow").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.LauncherTextStyle.GLOW, viewModel.uiState.value.fontSettings.textStyle)
         composeRule.onNodeWithTag("font_text_style_strength_slider").performScrollTo().assertIsEnabled()
@@ -3993,7 +4000,7 @@ class ExampleRobolectricTest {
         assertEquals(0.9f, viewModel.uiState.value.fontSettings.textStyleStrength, 0.05f)
 
         // Switch to OUTLINE and verify launcher UI has no duplicate semantic text nodes
-        composeRule.onNodeWithTag("font_text_style_outline").performScrollTo().performClick()
+        composeRule.onNodeWithTag("font_text_style_outline").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.LauncherTextStyle.OUTLINE, viewModel.uiState.value.fontSettings.textStyle)
 
@@ -4019,7 +4026,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("font_reset_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("font_reset_button").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.LauncherFontOption.DEFAULT, viewModel.uiState.value.fontSettings.fontOption)
         assertEquals(com.example.data.LauncherTextStyle.NONE, viewModel.uiState.value.fontSettings.textStyle)
@@ -4091,10 +4098,10 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertIsNotEnabled()
 
         // Switch to JetBrains Mono and pick a cyan color swatch, adjust brightness
-        composeRule.onNodeWithTag("font_option_jetbrains_mono").performScrollTo().performClick()
+        composeRule.onNodeWithTag("font_option_jetbrains_mono").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.LauncherFontOption.JETBRAINS_MONO, viewModel.uiState.value.fontSettings.fontOption)
-        composeRule.onNodeWithTag("font_color_swatch_6").performScrollTo().performClick() // Teal 0xFF2DD4BF
+        composeRule.onNodeWithTag("font_color_swatch_6").performScrollTo().performHoldClick() // Teal 0xFF2DD4BF
         composeRule.waitForIdle()
         assertEquals(androidx.compose.ui.graphics.Color(0xFF2DD4BF), viewModel.uiState.value.fontSettings.fontColor)
 
@@ -4133,7 +4140,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_hub_row_font").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertIsEnabled().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.LauncherFontOption.DEFAULT, viewModel.uiState.value.fontSettings.fontOption)
         assertEquals(PureWhite, viewModel.uiState.value.fontSettings.fontColor)
@@ -4613,33 +4620,37 @@ class ExampleRobolectricTest {
             )
         }
 
-        // Tap near center of Hue slider -> should switch from PureWhite to green/cyan hue
+        // Hold near center of Hue slider -> should switch from PureWhite to green/cyan hue
         composeRule.onNodeWithTag("font_hue_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.45f, centerY))
+            down(Offset(width * 0.45f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.waitForIdle()
         val afterHueTap = viewModel.uiState.value.fontSettings.fontColor
-        assertTrue("Expected chromatic green/cyan color after tapping hue slider, got $afterHueTap", afterHueTap.green > 0.7f && afterHueTap.red < 0.4f)
+        assertTrue("Expected chromatic green/cyan color after holding hue slider, got $afterHueTap", afterHueTap.green > 0.7f && afterHueTap.red < 0.4f)
 
-        // Drag Hue slider toward purple/blue on right
+        // Hold & drag Hue slider toward purple/blue on right
         composeRule.onNodeWithTag("font_hue_slider").performTouchInput {
-            swipe(
-                start = Offset(width * 0.45f, centerY),
-                end = Offset(width * 0.72f, centerY),
-            )
+            down(Offset(width * 0.45f, centerY))
+            advanceEventTime(500L)
+            moveTo(Offset(width * 0.72f, centerY))
+            up()
         }
         composeRule.waitForIdle()
         val afterHueDrag = viewModel.uiState.value.fontSettings.fontColor
         assertTrue("Expected blue/purple color after dragging hue slider, got $afterHueDrag", afterHueDrag.blue > 0.7f)
 
-        // Tap left quarter of Brightness slider -> darkens font color without snapping back to white
+        // Hold left quarter of Brightness slider -> darkens font color without snapping back to white
         composeRule.onNodeWithTag("font_brightness_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.25f, centerY))
+            down(Offset(width * 0.25f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.waitForIdle()
         val afterBrightnessTap = viewModel.uiState.value.fontSettings.fontColor
         val brightnessMaxChannel = maxOf(afterBrightnessTap.red, afterBrightnessTap.green, afterBrightnessTap.blue)
-        assertTrue("Expected darkened color (< 0.65) after brightness tap, got maxChannel=$brightnessMaxChannel", brightnessMaxChannel in 0.20f..0.65f)
+        assertTrue("Expected darkened color (< 0.65) after brightness hold, got maxChannel=$brightnessMaxChannel", brightnessMaxChannel in 0.20f..0.65f)
 
         composeRule.onNodeWithTag("font_dialog_close").performClick()
         composeRule.waitForIdle()
@@ -4652,7 +4663,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
         composeRule.waitForIdle()
         val indDialogBounds = composeRule.onNodeWithTag("indicator_colors_dialog").fetchSemanticsNode().boundsInRoot
-        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performClick()
+        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("custom_swatch_13").performScrollTo()
         composeRule.waitForIdle()
@@ -4672,9 +4683,11 @@ class ExampleRobolectricTest {
             )
         }
 
-        // Tap Hue slider inside custom indicator editor -> changes active slot hue immediately
+        // Hold Hue slider inside custom indicator editor -> changes active slot hue
         composeRule.onNodeWithTag("custom_hue_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.50f, centerY))
+            down(Offset(width * 0.50f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.waitForIdle()
         val customHigh = viewModel.uiState.value.indicatorColorSettings.customColors.high
@@ -4763,15 +4776,18 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("wallpaper_brightness_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.20f, centerY))
+            down(Offset(width * 0.20f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.waitForIdle()
         val brightnessAfterTap = viewModel.uiState.value.wallpaperSettings.brightness
-        assertTrue("Expected low brightness after 20% tap, got $brightnessAfterTap", brightnessAfterTap < 0.70f)
+        assertTrue("Expected low brightness after 20% hold, got $brightnessAfterTap", brightnessAfterTap < 0.70f)
 
-        // Hold finger down and drag with vertical jitter (simulates human drag inside verticalScroll) -> must move smoothly & hold after release
+        // Hold finger down 500ms and drag with vertical jitter (simulates human drag inside verticalScroll) -> must move smoothly & hold after release
         composeRule.onNodeWithTag("wallpaper_saturation_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.50f, centerY))
+            advanceEventTime(500L)
             moveBy(Offset(width * 0.30f, 18f))
             moveBy(Offset(0f, 0f))
             up()
@@ -4782,6 +4798,7 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("wallpaper_contrast_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.25f, centerY))
+            advanceEventTime(500L)
             moveBy(Offset(width * 0.55f, -15f))
             up()
         }
@@ -4789,26 +4806,37 @@ class ExampleRobolectricTest {
         val contrastAfterDrag = viewModel.uiState.value.wallpaperSettings.contrast
         assertTrue("Expected high contrast (> 1.25) after 80% drag, got $contrastAfterDrag", contrastAfterDrag > 1.25f)
 
-        // Enable Vignette and verify all 6 sliders respond smoothly without snap-back
-        composeRule.onNodeWithTag("vignette_enable_switch").performScrollTo().performClick()
+        // Enable Vignette and verify all 6 sliders respond smoothly after 500ms hold without snap-back
+        composeRule.onNodeWithTag("vignette_enable_switch").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vignette_strength_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.85f, centerY))
+            down(Offset(width * 0.85f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.onNodeWithTag("vignette_size_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.75f, centerY))
+            down(Offset(width * 0.75f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.onNodeWithTag("vignette_softness_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.80f, centerY))
+            down(Offset(width * 0.80f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.onNodeWithTag("vignette_center_x_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.80f, centerY))
+            down(Offset(width * 0.80f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.onNodeWithTag("vignette_center_y_slider").performScrollTo().performTouchInput {
-            click(Offset(width * 0.20f, centerY))
+            down(Offset(width * 0.20f, centerY))
+            advanceEventTime(500L)
+            up()
         }
         composeRule.onNodeWithTag("vignette_hue_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.15f, centerY))
+            advanceEventTime(500L)
             moveBy(Offset(width * 0.45f, 12f))
             up()
         }
@@ -4837,11 +4865,13 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_hue_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.20f, centerY))
+            advanceEventTime(500L)
             moveBy(Offset(width * 0.40f, 10f))
             up()
         }
         composeRule.onNodeWithTag("font_brightness_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.80f, centerY))
+            advanceEventTime(500L)
             moveBy(Offset(-width * 0.40f, -10f))
             up()
         }
@@ -4859,10 +4889,11 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performClick()
+        composeRule.onNodeWithTag("indicator_palette_custom").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("custom_hue_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.10f, centerY))
+            advanceEventTime(500L)
             moveBy(Offset(width * 0.65f, 14f))
             up()
         }
@@ -5041,7 +5072,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("crop_crosshair_overlay", useUnmergedTree = true).assertIsDisplayed()
 
         // Switch to "Вписать" -> scale = 100.0%, X = 0 px, Y = 0 px
-        composeRule.onNodeWithTag("crop_mode_fit").performClick()
+        composeRule.onNodeWithTag("crop_mode_fit").performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("crop_metrics_badge").assertTextContains("X: 0 px  Y: 0 px  100.0%")
 
@@ -5068,8 +5099,8 @@ class ExampleRobolectricTest {
         assertEquals(1.0f, currentControlsAlpha(), 0.02f)
         assertEquals(1.0f, currentTemplateAlpha(), 0.02f)
 
-        // Button click never hides controls
-        composeRule.onNodeWithTag("crop_mode_center").performClick()
+        // Button hold never hides controls
+        composeRule.onNodeWithTag("crop_mode_center").performHoldClick()
         composeRule.waitForIdle()
         assertEquals(1.0f, currentControlsAlpha(), 0.02f)
 
@@ -5561,14 +5592,16 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("alphabet_touch_width_value").assertTextEquals("38 dp")
         composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().assertIsNotEnabled()
 
-        // Drag sliders smoothly (with slight vertical drift inside verticalScroll)
+        // Hold sliders 500ms and drag smoothly (with slight vertical drift inside verticalScroll)
         composeRule.onNodeWithTag("alphabet_letter_size_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.25f, centerY))
+            advanceEventTime(500L)
             moveBy(Offset(width * 0.55f, 12f))
             up()
         }
         composeRule.onNodeWithTag("alphabet_touch_width_slider").performScrollTo().performTouchInput {
             down(Offset(width * 0.0f + 4f, centerY))
+            advanceEventTime(500L)
             moveBy(Offset(width * 0.85f, -10f))
             up()
         }
@@ -5593,7 +5626,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_hub_row_alphabet").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP, viewModel.uiState.value.fontSettings.alphabetTextSizeSp, 0.05f)
         assertEquals(com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP, viewModel.uiState.value.fontSettings.alphabetTouchWidthDp, 0.05f)
@@ -6052,7 +6085,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_row_icon_style").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("icon_style_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("icon_style_option_monogram").performScrollTo().performClick()
+        composeRule.onNodeWithTag("icon_style_option_monogram").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(HomeIconStyle.MONOGRAM, viewModel.uiState.value.homeIconStyle)
         composeRule.onNodeWithTag("settings_hub_dialog").assertIsDisplayed()
@@ -6170,7 +6203,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("clock_reset_button").assertIsNotEnabled()
 
         // 1. Toggle 12-hour format: 14:05 -> "2:05" (no leading zero) + "PM"
-        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_12h_row").performHoldClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.clockSettings.is12Hour)
         composeRule.onNodeWithTag("clock_reset_button").assertIsEnabled()
@@ -6194,7 +6227,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("clock_period", useUnmergedTree = true).assertTextEquals("PM")
 
         // 2. Toggle Date near clock ON (while Seconds is OFF) -> vertically centered next to clock
-        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_date_row").performHoldClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.clockSettings.showDateNearClock)
         composeRule.onNodeWithTag("clock_date", useUnmergedTree = true).assertTextEquals("ВС, 29 НОЯ")
@@ -6209,8 +6242,8 @@ class ExampleRobolectricTest {
         )
 
         // 3. Turn Date OFF and Seconds ON -> seconds vertically centered next to clock
-        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
-        composeRule.onNodeWithTag("clock_switch_seconds_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_date_row").performHoldClick()
+        composeRule.onNodeWithTag("clock_switch_seconds_row").performHoldClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("clock_date", useUnmergedTree = true).fetchSemanticsNodes().size)
         val clockRowWithSecOnly = composeRule.onNodeWithTag("clock_text").fetchSemanticsNode().boundsInRoot
@@ -6223,7 +6256,7 @@ class ExampleRobolectricTest {
         )
 
         // 4. Turn Date back ON with Seconds ON + 12h ON -> Date on top, Seconds below, no ring or operator overlap
-        composeRule.onNodeWithTag("clock_switch_date_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_date_row").performHoldClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("clock_dialog_close").performClick()
         composeRule.waitForIdle()
@@ -6264,7 +6297,7 @@ class ExampleRobolectricTest {
         // 5. Re-open Clock dialog and Reset -> restores all 3 defaults off
         composeRule.onNodeWithTag("clock_text").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("clock_reset_button").performClick()
+        composeRule.onNodeWithTag("clock_reset_button").performHoldClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.clockSettings.isDefault)
         composeRule.onNodeWithTag("clock_reset_button").assertIsNotEnabled()
@@ -6553,7 +6586,7 @@ class ExampleRobolectricTest {
         val batGridBottom = composeRule.onNodeWithTag("battery_style_grid").fetchSemanticsNode().boundsInRoot.bottom
         val batSliderTop = composeRule.onNodeWithTag("battery_preview_level_slider").fetchSemanticsNode().boundsInRoot.top
         assertTrue(batSliderTop >= batGridBottom - 1f)
-        composeRule.onNodeWithTag("battery_style_cube").performScrollTo().performClick()
+        composeRule.onNodeWithTag("battery_style_cube").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.BatteryIndicatorStyle.CUBE, viewModel.uiState.value.indicatorColorSettings.batteryStyle)
         composeRule.onNodeWithTag("battery_quick_dialog_close").performClick()
@@ -6575,8 +6608,8 @@ class ExampleRobolectricTest {
         val mobSliderTop = composeRule.onNodeWithTag("mobile_preview_level_slider").fetchSemanticsNode().boundsInRoot.top
         assertTrue(mobSliderTop >= mobGridBottom - 1f)
 
-        composeRule.onNodeWithTag("wifi_style_vortex").performScrollTo().performClick()
-        composeRule.onNodeWithTag("mobile_style_moon").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wifi_style_vortex").performScrollTo().performHoldClick()
+        composeRule.onNodeWithTag("mobile_style_moon").performScrollTo().performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.SignalIndicatorStyle.VORTEX, viewModel.uiState.value.indicatorColorSettings.wifiStyle)
         assertEquals(com.example.data.SignalIndicatorStyle.MOON, viewModel.uiState.value.indicatorColorSettings.mobileSignalStyle)
@@ -6645,7 +6678,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("font_dialog").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("alphabet_settings_section").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertTextEquals("Сбросить шрифт").performClick()
+        composeRule.onNodeWithTag("font_reset_button").performScrollTo().assertTextEquals("Сбросить шрифт").performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.LauncherFontOption.DEFAULT, viewModel.uiState.value.fontSettings.fontOption)
         assertEquals(18f, viewModel.uiState.value.fontSettings.alphabetTextSizeSp, 0.05f)
@@ -6660,7 +6693,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("alphabet_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("alphabet_dialog_title").assertTextEquals("Алфавит")
-        composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().assertTextEquals("Сбросить алфавит").performClick()
+        composeRule.onNodeWithTag("alphabet_reset_button").performScrollTo().assertTextEquals("Сбросить алфавит").performHoldClick()
         composeRule.waitForIdle()
         assertEquals(com.example.data.DEFAULT_ALPHABET_TEXT_SIZE_SP, viewModel.uiState.value.fontSettings.alphabetTextSizeSp, 0.05f)
         assertEquals(com.example.data.DEFAULT_ALPHABET_TOUCH_WIDTH_DP, viewModel.uiState.value.fontSettings.alphabetTouchWidthDp, 0.05f)
@@ -6672,7 +6705,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hub_row_clock").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("clock_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("clock_switch_12h_row").performClick()
+        composeRule.onNodeWithTag("clock_switch_12h_row").performHoldClick()
         composeRule.onNodeWithTag("clock_reset_button").assertTextEquals("Сбросить")
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.clockSettings.is12Hour)

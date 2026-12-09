@@ -2,7 +2,6 @@ package com.example.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +31,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -209,7 +214,11 @@ internal fun AlphabetSettingsSection(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .clickable { onToggleAlphabetVibration(!settings.alphabetVibrationEnabled) }
+                .holdToActivate(
+                    shape = RoundedCornerShape(10.dp),
+                    role = Role.Switch,
+                    onActivate = { onToggleAlphabetVibration(!settings.alphabetVibrationEnabled) },
+                )
                 .padding(vertical = 4.dp)
                 .testTag("alphabet_vibration_row"),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -225,7 +234,7 @@ internal fun AlphabetSettingsSection(
             )
             Switch(
                 checked = settings.alphabetVibrationEnabled,
-                onCheckedChange = onToggleAlphabetVibration,
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = VoidBlack,
                     checkedTrackColor = PureWhite,
@@ -233,7 +242,16 @@ internal fun AlphabetSettingsSection(
                     uncheckedTrackColor = ObsidianSurfaceVariant,
                     uncheckedBorderColor = HairlineBorder,
                 ),
-                modifier = Modifier.testTag("alphabet_vibration_switch"),
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Switch
+                        toggleableState = ToggleableState(settings.alphabetVibrationEnabled)
+                        onClick {
+                            onToggleAlphabetVibration(!settings.alphabetVibrationEnabled)
+                            true
+                        }
+                    }
+                    .testTag("alphabet_vibration_switch"),
             )
         }
 
@@ -251,7 +269,11 @@ internal fun AlphabetSettingsSection(
                     color = if (canResetAlphabet) HairlineBorder else HairlineBorder.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(12.dp),
                 )
-                .clickable(enabled = canResetAlphabet, onClick = onResetAlphabet)
+                .holdToActivate(
+                    enabled = canResetAlphabet,
+                    shape = RoundedCornerShape(12.dp),
+                    onActivate = onResetAlphabet,
+                )
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag("alphabet_reset_button"),
             contentAlignment = Alignment.Center,
