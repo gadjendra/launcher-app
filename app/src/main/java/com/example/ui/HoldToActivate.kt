@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -44,10 +45,9 @@ import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.VoidBlack
-import kotlin.math.abs
 
 internal const val HOLD_MS = 450L
-internal const val SLIDER_EMIT_INTERVAL_MS = 80L
+internal const val SLIDER_IDLE_EMIT_MS = 250L
 
 internal val HoldArmedKey = SemanticsPropertyKey<Boolean>("HoldArmed")
 
@@ -188,15 +188,11 @@ internal fun AppTouchSlider(
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
     val currentRange by rememberUpdatedState(valueRange)
 
-    val displayValue = localValue.coerceIn(valueRange.start, valueRange.endInclusive)
-    val rangeSpan = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
-    val normalized = ((displayValue - valueRange.start) / rangeSpan).coerceIn(0f, 1f)
-
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
-            .progressSemantics(displayValue, valueRange, steps = 0)
+            .progressSemantics(clampedExternal, valueRange, steps = 0)
             .semantics {
                 this[HoldArmedKey] = isArmed
                 this.contentDescription = contentDescription
@@ -226,7 +222,6 @@ internal fun AppTouchSlider(
                     if (!currentEnabled) return@awaitEachGesture
                     val downPosition = down.position
                     var latestPosition = downPosition
-                    var latestUptimeMillis = down.uptimeMillis
                     var cancelled = false
                     val waitOutcome = withTimeoutOrNull(HOLD_MS) {
                         while (true) {
@@ -242,7 +237,6 @@ internal fun AppTouchSlider(
                                 break
                             }
                             latestPosition = active.position
-                            latestUptimeMillis = active.uptimeMillis
                         }
                     }
                     if (cancelled || waitOutcome != null || !currentEnabled) {
@@ -255,30 +249,49 @@ internal fun AppTouchSlider(
                     val initialValue = xToValue(latestPosition.x)
                     localValue = initialValue
                     var lastEmittedValue = initialValue
-                    var lastEmitUptimeMs = maxOf(latestUptimeMillis, down.uptimeMillis + HOLD_MS)
                     currentOnValueChange(initialValue)
                     try {
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val activePointer = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                            event.changes.forEach { it.consume() }
-                            if (activePointer != null && activePointer.pressed) {
-                                val nextValue = xToValue(activePointer.position.x)
-                                localValue = nextValue
-                                val rangeSpan = (currentRange.endInclusive - currentRange.start)
-                                    .coerceAtLeast(0.0001f)
-                                val minDelta = rangeSpan * 0.005f
-                                val elapsedMs = activePointer.uptimeMillis - lastEmitUptimeMs
-                                if (abs(nextValue - lastEmittedValue) >= minDelta &&
-                                    elapsedMs >= SLIDER_EMIT_INTERVAL_MS
-                                ) {
-                                    lastEmittedValue = nextValue
-                                    lastEmitUptimeMs = activePointer.uptimeMillis
-                                    currentOnValueChange(nextValue)
+                        var idleTimerActive = true
+                        while (true) {
+                            val event = if (idleTimerActive) {
+                                withTimeoutOrNull(SLIDER_IDLE_EMIT_MS) {
+                                    awaitPointerEvent(PointerEventPass.Main)
                                 }
+                            } else {
+                                awaitPointerEvent(PointerEventPass.Main)
                             }
-                        } while (event.changes.any { it.pressed })
+                            if (event == null) {
+                                if (localValue != lastEmittedValue) {
+                                    lastEmittedValue = localValue
+                                    currentOnValueChange(localValue)
+                                }
+                                idleTimerActive = false
+                                continue
+                            }
+                            idleTimerActive = true
+                            val changes = event.changes
+                            var activePointer: PointerInputChange? = null
+                            var anyPressed = false
+                            for (i in 0 until changes.size) {
+                                val change = changes[i]
+                                if (change.id == down.id) {
+                                    activePointer = change
+                                }
+                                if (change.pressed) {
+                                    anyPressed = true
+                                }
+                                change.consume()
+                            }
+                            if (activePointer == null && changes.isNotEmpty()) {
+                                activePointer = changes[0]
+                            }
+                            if (activePointer != null && activePointer.pressed) {
+                                localValue = xToValue(activePointer.position.x)
+                            }
+                            if (!anyPressed) {
+                                break
+                            }
+                        }
                     } finally {
                         isArmed = false
                         isDragging = false
@@ -293,6 +306,10 @@ internal fun AppTouchSlider(
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val range = currentRange
+            val rangeSpan = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
+            val displayValue = localValue.coerceIn(range.start, range.endInclusive)
+            val normalized = ((displayValue - range.start) / rangeSpan).coerceIn(0f, 1f)
             val isGradient = gradientBrush != null
             val thumbRadiusPx = if (isGradient) 10.dp.toPx() else 9.dp.toPx()
             val usableSpan = (size.width - thumbRadiusPx * 2f).coerceAtLeast(1f)

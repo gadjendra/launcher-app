@@ -1,9 +1,12 @@
 package com.example
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +20,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -69,11 +73,12 @@ import com.example.ui.LanguageSelectionDialog
 import com.example.ui.LauncherScreen
 import com.example.ui.LauncherUiState
 import com.example.ui.LauncherViewModel
-import com.example.ui.SLIDER_EMIT_INTERVAL_MS
+import com.example.ui.SLIDER_IDLE_EMIT_MS
 import com.example.ui.SettingsHubDialog
 import com.example.ui.WallpaperSettingsDialog
 import com.example.ui.hideImeHard
 import com.example.ui.theme.VoidHomeTheme
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,6 +91,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "en-w360dp-h640dp-xhdpi")
@@ -455,14 +461,16 @@ class UiFixesNew29RobolectricTest {
         composeRule.waitForIdle()
         assertEquals(true, sliderNode.fetchSemanticsNode().config.getOrNull(HoldArmedKey))
 
-        // Step 2: drag while finger remains down -> slider tracks finger toward right (~88%)
+        // Step 2: drag while finger remains down -> waits 250ms idle, then emits strength near high end (~88%)
         sliderNode.performTouchInput {
-            moveTo(Offset(width * 0.88f, centerY))
+            moveTo(Offset(width * 0.88f, centerY), delayMillis = 16L)
         }
         composeRule.waitForIdle()
         assertEquals(true, sliderNode.fetchSemanticsNode().config.getOrNull(HoldArmedKey))
+        composeRule.mainClock.advanceTimeBy(SLIDER_IDLE_EMIT_MS + 30L)
+        composeRule.waitForIdle()
         val valueAfterDrag = fontSettings.textStyleStrength
-        assertTrue("Expected strength near high end after armed drag, got $valueAfterDrag", valueAfterDrag > 0.70f)
+        assertTrue("Expected strength near high end after 250ms pause, got $valueAfterDrag", valueAfterDrag > 0.70f)
 
         // Step 3: release finger -> returns to sleep and persists finished value
         sliderNode.performTouchInput { up() }
@@ -942,8 +950,9 @@ class UiFixesNew29RobolectricTest {
     }
 
     @Test
-    fun appTouchSlider_throttles100MovesOver200ms_andFlushesFinalValueOnRelease() {
-        assertEquals(80L, SLIDER_EMIT_INTERVAL_MS)
+    fun appTouchSlider_100ConsecutiveMoves_emitsNothingWhileMoving_andFlushesOnceOnRelease() {
+        assertEquals(250L, SLIDER_IDLE_EMIT_MS)
+        val events = mutableListOf<String>()
         val changeEmissions = mutableListOf<Float>()
         val finishEmissions = mutableListOf<Float>()
         var sliderValue by mutableStateOf(0f)
@@ -954,22 +963,24 @@ class UiFixesNew29RobolectricTest {
                     AppTouchSlider(
                         value = sliderValue,
                         valueRange = 0f..100f,
-                        contentDescription = "test_slider",
+                        contentDescription = "test_slider_moves",
                         onValueChange = { next ->
                             sliderValue = next
                             changeEmissions += next
+                            events += "change:$next"
                         },
                         onValueChangeFinished = { finalVal ->
                             finishEmissions += finalVal
+                            events += "finish:$finalVal"
                         },
-                        modifier = Modifier.testTag("throttle_test_slider"),
+                        modifier = Modifier.testTag("idle_emit_test_slider"),
                     )
                 }
             }
         }
         composeRule.waitForIdle()
 
-        val node = composeRule.onNodeWithTag("throttle_test_slider")
+        val node = composeRule.onNodeWithTag("idle_emit_test_slider")
         node.performTouchInput {
             down(Offset(width * 0.05f, centerY))
             advanceEventTime(HOLD_MS + 30L)
@@ -978,8 +989,10 @@ class UiFixesNew29RobolectricTest {
         composeRule.mainClock.advanceTimeBy(HOLD_MS + 30L)
         composeRule.waitForIdle()
 
-        // Reset counter right before 100 rapid moves across 200ms
+        // Reset counters right after arming; run 100 rapid moves without any 250ms pause
         changeEmissions.clear()
+        finishEmissions.clear()
+        events.clear()
         node.performTouchInput {
             for (step in 1..100) {
                 val targetX = width * (0.05f + 0.90f * (step / 100f))
@@ -987,17 +1000,231 @@ class UiFixesNew29RobolectricTest {
             }
         }
         composeRule.waitForIdle()
+        assertEquals(
+            "Expected ZERO onValueChange calls during 100 continuous moves",
+            0,
+            changeEmissions.size,
+        )
+        assertEquals(0, finishEmissions.size)
+
+        // Release: exactly 1 onValueChange with final value, followed by onValueChangeFinished
+        node.performTouchInput { up() }
+        composeRule.waitForIdle()
+        assertEquals(1, changeEmissions.size)
+        assertEquals(1, finishEmissions.size)
+        val finalValue = finishEmissions.single()
+        assertTrue("Expected final value near high end (> 90f), got $finalValue", finalValue > 90f)
+        assertEquals(finalValue, changeEmissions.single(), 0.001f)
+        assertEquals(listOf("change:$finalValue", "finish:$finalValue"), events)
+    }
+
+    @Test
+    fun appTouchSlider_pause300ms_emitsOnceOnPause_andAvoidsDuplicateEmitOnRelease() {
+        val changeEmissions = mutableListOf<Float>()
+        val finishEmissions = mutableListOf<Float>()
+        var sliderValue by mutableStateOf(0f)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                Box(modifier = Modifier.size(width = 320.dp, height = 64.dp)) {
+                    AppTouchSlider(
+                        value = sliderValue,
+                        valueRange = 0f..100f,
+                        contentDescription = "test_slider_pause",
+                        onValueChange = { next ->
+                            sliderValue = next
+                            changeEmissions += next
+                        },
+                        onValueChangeFinished = { finalVal ->
+                            finishEmissions += finalVal
+                        },
+                        modifier = Modifier.testTag("pause_emit_test_slider"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = composeRule.onNodeWithTag("pause_emit_test_slider")
+
+        // Case 1: drag -> pause 300ms -> drag further -> release
+        node.performTouchInput {
+            down(Offset(width * 0.10f, centerY))
+            advanceEventTime(HOLD_MS + 30L)
+            moveBy(Offset.Zero)
+        }
+        composeRule.mainClock.advanceTimeBy(HOLD_MS + 30L)
+        composeRule.waitForIdle()
+        changeEmissions.clear()
+        finishEmissions.clear()
+
+        node.performTouchInput {
+            moveTo(Offset(width * 0.45f, centerY), delayMillis = 16L)
+        }
+        composeRule.waitForIdle()
+        assertEquals("Move itself must not emit onValueChange", 0, changeEmissions.size)
+
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertEquals("300ms pause must emit once", 1, changeEmissions.size)
+        val pauseValue = changeEmissions.single()
+        assertTrue("Expected pause value around mid range (35..55), got $pauseValue", pauseValue in 35f..55f)
+
+        node.performTouchInput {
+            moveTo(Offset(width * 0.85f, centerY), delayMillis = 16L)
+        }
+        composeRule.waitForIdle()
+        assertEquals("Move after pause must not emit immediately", 1, changeEmissions.size)
+
+        node.performTouchInput { up() }
+        composeRule.waitForIdle()
+        assertEquals("Release after new move must emit changed final value once", 2, changeEmissions.size)
+        assertEquals(1, finishEmissions.size)
+        assertTrue("Expected final value > 75f, got ${changeEmissions[1]}", changeEmissions[1] > 75f)
+        assertEquals(changeEmissions[1], finishEmissions.single(), 0.001f)
+
+        // Case 2: drag -> pause 300ms -> release without moving again (no duplicate emit)
+        node.performTouchInput {
+            down(Offset(width * 0.10f, centerY))
+            advanceEventTime(HOLD_MS + 30L)
+            moveBy(Offset.Zero)
+        }
+        composeRule.mainClock.advanceTimeBy(HOLD_MS + 30L)
+        composeRule.waitForIdle()
+        changeEmissions.clear()
+        finishEmissions.clear()
+
+        node.performTouchInput {
+            moveTo(Offset(width * 0.60f, centerY), delayMillis = 16L)
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, changeEmissions.size)
+
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertEquals(1, changeEmissions.size)
+
+        node.performTouchInput { up() }
+        composeRule.waitForIdle()
+        assertEquals(
+            "Release without movement after pause must NOT send duplicate identical value",
+            1,
+            changeEmissions.size,
+        )
+        assertEquals(1, finishEmissions.size)
+        assertEquals(changeEmissions.single(), finishEmissions.single(), 0.001f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun appTouchSlider_thumbLocalValueUpdatesEveryMoveEventWithoutRecomposition() {
+        val changeEmissions = mutableListOf<Float>()
+        var sliderValue by mutableStateOf(0f)
+        var recompositionCount = 0
+        var hostView: View? = null
+
+        composeRule.setContent {
+            hostView = LocalView.current
+            VoidHomeTheme {
+                Box(modifier = Modifier.size(width = 320.dp, height = 64.dp)) {
+                    SideEffect { recompositionCount += 1 }
+                    AppTouchSlider(
+                        value = sliderValue,
+                        valueRange = 0f..100f,
+                        contentDescription = "test_slider_thumb",
+                        onValueChange = { next ->
+                            sliderValue = next
+                            changeEmissions += next
+                        },
+                        onValueChangeFinished = {},
+                        modifier = Modifier.testTag("thumb_draw_test_slider"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        fun captureNodeBitmap(rootView: View, targetNode: SemanticsNodeInteraction): Bitmap {
+            val bounds = targetNode.fetchSemanticsNode().boundsInRoot
+            return composeRule.runOnIdle {
+                val fullBitmap = Bitmap.createBitmap(
+                    rootView.width.coerceAtLeast(1),
+                    rootView.height.coerceAtLeast(1),
+                    Bitmap.Config.ARGB_8888,
+                )
+                val canvas = Canvas(fullBitmap)
+                rootView.draw(canvas)
+                val left = bounds.left.roundToInt().coerceIn(0, fullBitmap.width - 1)
+                val top = bounds.top.roundToInt().coerceIn(0, fullBitmap.height - 1)
+                val cropW = bounds.width.roundToInt().coerceIn(1, fullBitmap.width - left)
+                val cropH = bounds.height.roundToInt().coerceIn(1, fullBitmap.height - top)
+                Bitmap.createBitmap(fullBitmap, left, top, cropW, cropH)
+            }
+        }
+
+        fun measureThumbCenterX(bitmap: Bitmap): Float {
+            // Sample band above the 6dp center track but inside the 11dp white thumb circle
+            val yStart = (bitmap.height * 0.30f).roundToInt().coerceIn(0, bitmap.height - 1)
+            val yEnd = (bitmap.height * 0.40f).roundToInt().coerceIn(yStart, bitmap.height - 1)
+            var sumX = 0L
+            var count = 0
+            for (y in yStart..yEnd) {
+                for (x in 0 until bitmap.width) {
+                    val p = bitmap.getPixel(x, y)
+                    if (android.graphics.Color.alpha(p) > 200 &&
+                        android.graphics.Color.red(p) > 220 &&
+                        android.graphics.Color.green(p) > 220 &&
+                        android.graphics.Color.blue(p) > 220
+                    ) {
+                        sumX += x
+                        count += 1
+                    }
+                }
+            }
+            assertTrue("Expected white thumb pixels in band $yStart..$yEnd, found $count", count > 0)
+            return sumX.toFloat() / count.toFloat()
+        }
+
+        val node = composeRule.onNodeWithTag("thumb_draw_test_slider")
+        node.performTouchInput {
+            down(Offset(width * 0.05f, centerY))
+            advanceEventTime(HOLD_MS + 30L)
+            moveBy(Offset.Zero)
+        }
+        composeRule.mainClock.advanceTimeBy(HOLD_MS + 30L)
+        composeRule.waitForIdle()
+
+        changeEmissions.clear()
+        val recompositionsBeforeMoves = recompositionCount
+        val root = hostView!!
+        val thumbXs = mutableListOf<Float>()
+        val targetFractions = listOf(0.25f, 0.55f, 0.85f)
+        for (fraction in targetFractions) {
+            node.performTouchInput {
+                moveTo(Offset(width * fraction, centerY), delayMillis = 16L)
+            }
+            composeRule.waitForIdle()
+            assertEquals(
+                "Moving finger to $fraction must NOT emit onValueChange",
+                0,
+                changeEmissions.size,
+            )
+            thumbXs += measureThumbCenterX(captureNodeBitmap(root, node))
+        }
+
+        assertEquals(
+            "Moving slider thumb must NOT recompose parent scope",
+            recompositionsBeforeMoves,
+            recompositionCount,
+        )
         assertTrue(
-            "Expected <= 3 onValueChange calls during 100 moves in 200ms, got ${changeEmissions.size}",
-            changeEmissions.size <= 3,
+            "Thumb rendered X must advance on each move event: $thumbXs",
+            thumbXs[0] < thumbXs[1] - 40f && thumbXs[1] < thumbXs[2] - 40f,
         )
 
         node.performTouchInput { up() }
         composeRule.waitForIdle()
-        assertEquals(1, finishEmissions.size)
-        val finalEmitted = finishEmissions.single()
-        assertTrue("Expected final value near high end (> 85f), got $finalEmitted", finalEmitted > 85f)
-        assertEquals(finalEmitted, changeEmissions.last(), 0.001f)
+        assertEquals(1, changeEmissions.size)
     }
 
     @Test
