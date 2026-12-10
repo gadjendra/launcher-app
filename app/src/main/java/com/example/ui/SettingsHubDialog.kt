@@ -330,12 +330,19 @@ internal fun AboutVoidHomeDialog(
                     color = PureWhite,
                     modifier = Modifier.testTag("about_app_name"),
                 )
-                Text(
-                    text = stringResource(R.string.about_version_format, BuildConfig.VERSION_NAME),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MutedSilver,
-                    modifier = Modifier.testTag("about_app_version"),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("about_version_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_version_format, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSilver,
+                        modifier = Modifier.testTag("about_app_version"),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

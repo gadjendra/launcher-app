@@ -21,8 +21,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -59,6 +62,7 @@ import com.example.data.createLocalizedContext
 import com.example.model.HomeIconStyle
 import com.example.model.InstalledApp
 import com.example.model.StableList
+import com.example.ui.AboutVoidHomeDialog
 import com.example.ui.AlphabetSettingsDialog
 import com.example.ui.AppTouchSlider
 import com.example.ui.CityPickerDialog
@@ -1420,5 +1424,50 @@ class UiFixesNew29RobolectricTest {
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
         assertEquals(1, hideImeHardCalls)
+    }
+
+    @Test
+    fun aboutDialog_displaysVersionRowFromBuildConfig_en() {
+        val baseContext = ApplicationProvider.getApplicationContext<android.content.Context>()
+        @Suppress("DEPRECATION")
+        val pkgVersionName = baseContext.packageManager.getPackageInfo(baseContext.packageName, 0).versionName
+        assertEquals(BuildConfig.VERSION_NAME, pkgVersionName)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                AboutVoidHomeDialog(onDismiss = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_version_row")
+            .assertIsDisplayed()
+            .assert(hasAnyDescendant(hasText("Version ${BuildConfig.VERSION_NAME}")))
+        composeRule.onNodeWithTag("about_app_version")
+            .assertTextEquals("Version ${BuildConfig.VERSION_NAME}")
+    }
+
+    @Test
+    @Config(qualifiers = "ru-w360dp-h640dp-xhdpi")
+    fun aboutDialog_displaysVersionRowFromBuildConfig_ru() {
+        val baseContext = ApplicationProvider.getApplicationContext<android.content.Context>()
+        @Suppress("DEPRECATION")
+        val pkgVersionName = baseContext.packageManager.getPackageInfo(baseContext.packageName, 0).versionName
+        assertEquals(BuildConfig.VERSION_NAME, pkgVersionName)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                AboutVoidHomeDialog(onDismiss = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_version_row")
+            .assertIsDisplayed()
+            .assert(hasAnyDescendant(hasText("Версия ${BuildConfig.VERSION_NAME}")))
+        composeRule.onNodeWithTag("about_app_version")
+            .assertTextEquals("Версия ${BuildConfig.VERSION_NAME}")
     }
 }
