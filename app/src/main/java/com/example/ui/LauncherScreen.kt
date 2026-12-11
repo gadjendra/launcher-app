@@ -31,6 +31,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -153,15 +154,18 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -4719,6 +4723,31 @@ internal fun MinimalSearchBar(
     val showCloseButton = interactive && isSearchActive
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val baseInputStyle = MaterialTheme.typography.headlineLarge
+    val maxInputHeightPx = remember(density) { with(density) { 40.dp.roundToPx() }.coerceAtLeast(1) }
+    val inputStyle = remember(baseInputStyle, maxInputHeightPx, textMeasurer) {
+        computeAutoFitTextStyle(
+            text = "Ag",
+            baseStyle = baseInputStyle,
+            maxWidthPx = 0,
+            maxHeightPx = maxInputHeightPx,
+            textMeasurer = textMeasurer,
+            minScale = 0.70f,
+        )
+    }
+    val inputTier = pillTextSpec.tierFor(inputStyle)
+    val inputFillStyle = remember(inputStyle, fontColor, inputTier.shadow) {
+        inputStyle.copy(
+            color = fontColor,
+            shadow = inputTier.shadow,
+        )
+    }
+    val inputStrokeStyle = remember(inputStyle, inputTier.outlineStroke) {
+        inputTier.outlineStroke?.let { stroke ->
+            inputStyle.copy(drawStyle = stroke, shadow = null)
+        }
+    }
     Row(
         modifier = modifier
             .height(48.dp)
@@ -4806,8 +4835,8 @@ internal fun MinimalSearchBar(
                 .size(18.dp)
                 .testTag("${tagPrefix}search_leading_icon"),
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Box(
+        Spacer(modifier = Modifier.width(5.dp))
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
@@ -4822,26 +4851,123 @@ internal fun MinimalSearchBar(
                     minScale = 0.70f,
                     contentAlignment = Alignment.CenterStart,
                     textMeasurer = textMeasurer,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 3.dp),
                 )
             }
             if (interactive) {
+                var textFieldValueState by remember {
+                    mutableStateOf(TextFieldValue(text = query, selection = TextRange(query.length)))
+                }
+                LaunchedEffect(query) {
+                    if (textFieldValueState.text != query) {
+                        textFieldValueState = TextFieldValue(
+                            text = query,
+                            selection = TextRange(query.length),
+                        )
+                    }
+                }
+                var lastTextValue by remember(query) { mutableStateOf(query) }
+                val textFieldValue = if (textFieldValueState.text == query) {
+                    textFieldValueState
+                } else {
+                    val coercedSel = TextRange(
+                        textFieldValueState.selection.start.coerceIn(0, query.length),
+                        textFieldValueState.selection.end.coerceIn(0, query.length),
+                    )
+                    val coercedComp = textFieldValueState.composition?.takeIf { it.end <= query.length }
+                    textFieldValueState.copy(
+                        text = query,
+                        selection = coercedSel,
+                        composition = coercedComp,
+                    )
+                }
+                val scrollState = rememberScrollState()
+                var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                val boxMaxWidth = maxWidth
+                val boxMaxWidthPx = constraints.maxWidth
+                val innerMinWidth = (boxMaxWidth - 6.dp).coerceAtLeast(1.dp)
+
+                LaunchedEffect(textFieldValue.selection, textLayoutResult, boxMaxWidthPx) {
+                    val layout = textLayoutResult ?: return@LaunchedEffect
+                    if (boxMaxWidthPx <= 0) return@LaunchedEffect
+                    val padPx = with(density) { 3.dp.toPx() }
+                    val cursorMarginPx = with(density) { 4.dp.toPx() }
+                    val offset = textFieldValue.selection.end.coerceIn(0, textFieldValue.text.length)
+                    val cursorRect = layout.getCursorRect(offset)
+                    val cursorInBoxLeft = padPx + cursorRect.left
+                    val cursorInBoxRight = padPx + cursorRect.right + cursorMarginPx
+                    if (cursorInBoxRight > scrollState.value + boxMaxWidthPx) {
+                        val target = (cursorInBoxRight - boxMaxWidthPx)
+                            .roundToInt()
+                            .coerceIn(0, scrollState.maxValue)
+                        scrollState.scrollTo(target)
+                    } else if (cursorInBoxLeft - padPx < scrollState.value) {
+                        val target = (cursorInBoxLeft - padPx)
+                            .roundToInt()
+                            .coerceIn(0, scrollState.maxValue)
+                        scrollState.scrollTo(target)
+                    }
+                }
+
                 BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
+                    value = textFieldValue,
+                    onValueChange = { newValue ->
+                        textFieldValueState = newValue
+                        val changed = lastTextValue != newValue.text
+                        lastTextValue = newValue.text
+                        if (changed) {
+                            onQueryChange(newValue.text)
+                        }
+                    },
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = fontColor,
-                        shadow = pillTextSpec.searchFieldShadow,
-                    ),
+                    textStyle = inputFillStyle,
                     cursorBrush = SolidColor(fontColor),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
+                    onTextLayout = { textLayoutResult = it },
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .focusRequester(searchFocusRequester)
                         .onFocusChanged { onFocusChanged(it.isFocused) }
                         .testTag("search_field"),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds()
+                                .horizontalScroll(scrollState),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(min = boxMaxWidth)
+                                    .padding(horizontal = 3.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (inputStrokeStyle != null && textFieldValue.text.isNotEmpty()) {
+                                    Text(
+                                        text = textFieldValue.text,
+                                        style = inputStrokeStyle,
+                                        color = pillTextSpec.outlineColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        modifier = Modifier
+                                            .widthIn(min = innerMinWidth)
+                                            .clearAndSetSemantics {},
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.widthIn(min = innerMinWidth),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    innerTextField()
+                                }
+                            }
+                        }
+                    },
                 )
             }
         }
