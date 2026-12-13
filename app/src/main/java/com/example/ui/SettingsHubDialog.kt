@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
@@ -71,6 +72,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.AppLanguage
+import com.example.data.OtherLauncher
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianSurface
@@ -91,6 +93,7 @@ internal fun SettingsHubDialog(
     onOpenIndicators: () -> Unit,
     onOpenIconStyle: () -> Unit,
     onOpenWallpaper: () -> Unit,
+    onSwitchLauncher: () -> Unit = {},
     onOpenAbout: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -192,6 +195,12 @@ internal fun SettingsHubDialog(
                     title = stringResource(R.string.settings_item_wallpaper),
                     onClick = onOpenWallpaper,
                     testTag = "settings_hub_row_wallpaper",
+                )
+                SettingsHubRow(
+                    icon = Icons.AutoMirrored.Rounded.ExitToApp,
+                    title = stringResource(R.string.settings_item_switch_launcher),
+                    onClick = onSwitchLauncher,
+                    testTag = "settings_hub_row_switch_launcher",
                 )
                 if (donationUrl.isNotEmpty()) {
                     SettingsHubRow(
@@ -729,6 +738,122 @@ internal fun LanguageSelectionDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OtherLauncherChoiceDialog(
+    launchers: List<OtherLauncher>,
+    onSelectLauncher: (OtherLauncher) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 380.dp)
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
+                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .testTag("launcher_choice_dialog"),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_choice_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("launcher_choice_title"),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("launcher_choice_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_dialog),
+                        tint = SoftWhite,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                launchers.forEach { launcher ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(VoidBlack)
+                            .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                            .clickable { onSelectLauncher(launcher) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("launcher_choice_item_${launcher.packageName}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = launcher.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SoftWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MutedSilver,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(VoidBlack)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag("launcher_choice_cancel"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.wallpaper_crop_cancel),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SoftWhite,
+                )
             }
         }
     }

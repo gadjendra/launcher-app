@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.clearSearch()
                         viewModel.selectAppForMenu(null)
                         viewModel.closeCityPicker()
+                        viewModel.dismissOtherLauncherDialog()
                         listState.scrollToItem(0)
                     }
                 }
@@ -228,6 +229,10 @@ class MainActivity : ComponentActivity() {
                     onResetClockSettings = viewModel::onResetClockSettings,
                     onDismissGesturesHint = viewModel::onDismissGesturesHint,
                     onDismissBeerTip = viewModel::onDismissBeerTip,
+                    onRequestSwitchToOtherLauncher = viewModel::requestSwitchToOtherLauncher,
+                    onSelectOtherLauncher = viewModel::launchOtherLauncher,
+                    onDismissOtherLauncherDialog = viewModel::dismissOtherLauncherDialog,
+                    onDismissOtherLauncherError = viewModel::dismissOtherLauncherError,
                     onHomeAppLimitChanged = viewModel::onHomeAppLimitChanged,
                     onUpdateSearchBackInterceptor = { canExit, exitAction ->
                         canSingleBackExitSearch = canExit

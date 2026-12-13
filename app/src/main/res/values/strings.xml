@@ -184,6 +184,9 @@
     <string name="settings_item_indicators">Indicators</string>
     <string name="settings_item_icon_style">Icon style</string>
     <string name="settings_item_wallpaper">Wallpaper</string>
+    <string name="settings_item_switch_launcher">Switch to another launcher</string>
+    <string name="launcher_choice_title">Choose a launcher</string>
+    <string name="other_launchers_not_found">No other launchers found</string>
     <string name="settings_item_support_author">Support the author</string>
     <string name="settings_item_about">About</string>
     <string name="language_dialog_title">Language</string>

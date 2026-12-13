@@ -184,6 +184,9 @@
     <string name="settings_item_indicators">Индикаторы</string>
     <string name="settings_item_icon_style">Стиль значков</string>
     <string name="settings_item_wallpaper">Обои</string>
+    <string name="settings_item_switch_launcher">Выйти в другой лаунчер</string>
+    <string name="launcher_choice_title">Выберите лаунчер</string>
+    <string name="other_launchers_not_found">Другие лаунчеры не найдены</string>
     <string name="settings_item_support_author">Поддержать автора</string>
     <string name="settings_item_about">О программе</string>
     <string name="language_dialog_title">Язык</string>

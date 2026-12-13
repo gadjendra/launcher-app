@@ -41,6 +41,7 @@ import com.example.data.NoOpIndicatorColorRepository
 import com.example.data.NoOpLanguageRepository
 import com.example.data.NoOpWallpaperRepository
 import com.example.data.NoOpWeatherRepository
+import com.example.data.OtherLauncher
 import com.example.data.SignalIndicatorStyle
 import com.example.data.StoredWeatherState
 import com.example.data.VignetteSettings
@@ -116,6 +117,8 @@ data class LauncherUiState(
     val showGesturesHint: Boolean = false,
     val showBeerTip: Boolean = false,
     val currentLanguage: AppLanguage = AppLanguage.ENGLISH,
+    val otherLauncherChoices: StableList<OtherLauncher>? = null,
+    val otherLauncherNotFoundError: Boolean = false,
 ) {
     internal val pinnedAppsForOrdering: StableList<InstalledApp>
         get() = if (allPinnedApps.isNotEmpty()) allPinnedApps else homeApps
@@ -155,6 +158,8 @@ class LauncherViewModel(
     private val wallpaperCropSession = MutableStateFlow<WallpaperCropSession?>(null)
     private val gesturesHintDismissedLocal = MutableStateFlow(false)
     private val beerTipDismissedLocal = MutableStateFlow(false)
+    private val otherLauncherChoices = MutableStateFlow<StableList<OtherLauncher>?>(null)
+    private val otherLauncherNotFoundError = MutableStateFlow(false)
     private var citySearchJob: Job? = null
     private var wallpaperSaveJob: Job? = null
     private var vignetteSaveJob: Job? = null
@@ -363,16 +368,34 @@ class LauncherViewModel(
         )
     }
 
+    private val otherLauncherUiBundle = combine(
+        otherLauncherChoices,
+        otherLauncherNotFoundError,
+    ) { choices, notFound ->
+        Pair(choices, notFound)
+    }
+
+    private val queryAndLauncherBundle = combine(
+        searchQuery,
+        otherLauncherUiBundle,
+    ) { query, (choices, notFound) ->
+        QueryAndLauncherBundle(
+            searchQuery = query,
+            otherLauncherChoices = choices,
+            otherLauncherNotFoundError = notFound,
+        )
+    }
+
     val uiState: StateFlow<LauncherUiState> = combine(
         filteredAppsState,
-        searchQuery,
+        queryAndLauncherBundle,
         metaUiState,
         wallpaperUiBundle,
         appearanceUiBundle,
-    ) { (base, filtered), query, meta, wallpaper, appearance ->
+    ) { (base, filtered), queryAndLauncher, meta, wallpaper, appearance ->
         LauncherUiState(
             isLoading = base.loading,
-            searchQuery = query,
+            searchQuery = queryAndLauncher.searchQuery,
             allApps = base.allApps,
             homeApps = base.homeApps,
             allPinnedApps = base.allPinnedApps,
@@ -396,6 +419,8 @@ class LauncherViewModel(
             showGesturesHint = appearance.showGesturesHint,
             showBeerTip = appearance.showBeerTip,
             currentLanguage = appearance.currentLanguage,
+            otherLauncherChoices = queryAndLauncher.otherLauncherChoices,
+            otherLauncherNotFoundError = queryAndLauncher.otherLauncherNotFoundError,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -962,6 +987,41 @@ class LauncherViewModel(
         launchErrorAppLabel.value = null
     }
 
+    fun requestSwitchToOtherLauncher() {
+        val launchers = repository.findOtherLaunchers()
+        when (launchers.size) {
+            0 -> {
+                otherLauncherChoices.value = null
+                otherLauncherNotFoundError.value = true
+            }
+            1 -> {
+                otherLauncherChoices.value = null
+                if (!repository.launchOtherLauncher(launchers[0])) {
+                    otherLauncherNotFoundError.value = true
+                }
+            }
+            else -> {
+                otherLauncherNotFoundError.value = false
+                otherLauncherChoices.value = launchers.toStableList()
+            }
+        }
+    }
+
+    fun launchOtherLauncher(launcher: OtherLauncher) {
+        otherLauncherChoices.value = null
+        if (!repository.launchOtherLauncher(launcher)) {
+            otherLauncherNotFoundError.value = true
+        }
+    }
+
+    fun dismissOtherLauncherDialog() {
+        otherLauncherChoices.value = null
+    }
+
+    fun dismissOtherLauncherError() {
+        otherLauncherNotFoundError.value = false
+    }
+
     fun refreshWeatherIfStale() {
         viewModelScope.launch {
             weatherRepository.refreshIfNeeded(force = false)
@@ -1163,6 +1223,12 @@ class LauncherViewModel(
         val errorMessage: String?,
         val isLoading: Boolean,
         val cropSession: WallpaperCropSession?,
+    )
+
+    private data class QueryAndLauncherBundle(
+        val searchQuery: String,
+        val otherLauncherChoices: StableList<OtherLauncher>?,
+        val otherLauncherNotFoundError: Boolean,
     )
 
     private data class AppearanceUiBundle(

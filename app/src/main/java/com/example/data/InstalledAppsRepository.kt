@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.LruCache
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -37,6 +39,13 @@ const val MIN_HOME_APPS_LIMIT = 3
 const val DEFAULT_HOME_APPS_LIMIT = 8
 const val MAX_HOME_APPS = DEFAULT_HOME_APPS_LIMIT
 
+@Immutable
+data class OtherLauncher(
+    val packageName: String,
+    val activityName: String,
+    val label: String,
+)
+
 interface AppsRepository {
     val homeAppKeys: Flow<List<String>>
     val homeIconStyle: Flow<HomeIconStyle>
@@ -59,6 +68,8 @@ interface AppsRepository {
     fun uninstallApp(packageName: String)
     fun isDefaultLauncher(): Boolean
     fun openHomeSettings()
+    fun findOtherLaunchers(): List<OtherLauncher> = emptyList()
+    fun launchOtherLauncher(launcher: OtherLauncher): Boolean = false
 }
 
 class AndroidAppsRepository(
@@ -308,7 +319,84 @@ class AndroidAppsRepository(
             runCatching { context.startActivity(fallback) }
         }
     }
+
+    override fun findOtherLaunchers(): List<OtherLauncher> {
+        val pm = context.packageManager
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+        }
+        val resolvedList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                homeIntent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+
+        val selfPackage = context.packageName
+        val seenComponents = HashSet<String>(resolvedList.size)
+        val result = ArrayList<OtherLauncher>(resolvedList.size)
+
+        for (resolveInfo in resolvedList) {
+            val activityInfo = resolveInfo.activityInfo ?: continue
+            val pkg = activityInfo.packageName ?: continue
+            val act = activityInfo.name ?: continue
+            if (pkg == selfPackage || pkg == SELF_LAUNCHER_PACKAGE) continue
+            if (pkg == "android" || act.endsWith("ResolverActivity")) continue
+            if (!activityInfo.exported) continue
+            val isAppEnabled = activityInfo.applicationInfo?.enabled ?: true
+            if (!isAppEnabled) continue
+            val componentEnabled = when (pm.getComponentEnabledSetting(ComponentName(pkg, act))) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED,
+                -> false
+                else -> activityInfo.enabled
+            }
+            if (!componentEnabled) continue
+
+            val key = "$pkg/$act"
+            if (!seenComponents.add(key)) continue
+
+            val label = resolveInfo.loadLabel(pm)?.toString()?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: pkg
+            result.add(
+                OtherLauncher(
+                    packageName = pkg,
+                    activityName = act,
+                    label = label,
+                ),
+            )
+        }
+
+        result.sortWith { a, b ->
+            val cmp = collator.compare(a.label, b.label)
+            if (cmp != 0) cmp else compareValuesBy(a, b, { it.packageName }, { it.activityName })
+        }
+        return result
+    }
+
+    override fun launchOtherLauncher(launcher: OtherLauncher): Boolean {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            component = ComponentName(launcher.packageName, launcher.activityName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        }
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
 }
+
+private const val SELF_LAUNCHER_PACKAGE = "io.github.gadjendra.voidhome"
 
 private const val NO_EXTRACTED_COLOR_SENTINEL = 0
 

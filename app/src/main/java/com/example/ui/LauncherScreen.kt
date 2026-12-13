@@ -15,13 +15,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.StartOffsetType
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -106,6 +109,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -136,10 +140,12 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -148,6 +154,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -204,6 +211,7 @@ import com.example.data.MIN_ALPHABET_TEXT_SIZE_SP
 import com.example.data.MIN_ALPHABET_TOUCH_WIDTH_DP
 import com.example.data.MIN_HOME_APPS_LIMIT
 import com.example.data.MobileDataIndicatorState
+import com.example.data.OtherLauncher
 import com.example.data.SignalIndicatorStyle
 import com.example.data.StoredWeatherState
 import com.example.data.VignetteSettings
@@ -222,6 +230,8 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.VoidBlack
 import com.example.ui.theme.launcherTypography
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
@@ -231,11 +241,17 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal val HOME_APP_ROW_HEIGHT_DP = 48.dp
 internal val HOME_TOP_CLUSTER_HEIGHT_DP = 154.dp
 internal val HOME_BOTTOM_BAR_HEIGHT_DP = 66.dp
+internal val DEAD_ZONE_LEFT_DP = 28.dp
+internal val PULL_THRESHOLD_DP = 130.dp
+internal const val HOLD_AT_THRESHOLD_MS = 400L
+internal const val PULL_RESISTANCE = 0.6f
+internal val MAX_PULL_SHIFT_DP = 180.dp
 
 internal fun computeAdaptiveHomeAppLimit(availableListHeightDp: Float): Int {
     if (availableListHeightDp <= 0f) return MIN_HOME_APPS_LIMIT
@@ -309,6 +325,10 @@ fun LauncherScreen(
     onDismissGesturesHint: () -> Unit = {},
     onDismissBeerTip: () -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onRequestSwitchToOtherLauncher: () -> Unit = {},
+    onSelectOtherLauncher: (OtherLauncher) -> Unit = {},
+    onDismissOtherLauncherDialog: () -> Unit = {},
+    onDismissOtherLauncherError: () -> Unit = {},
     onHomeAppLimitChanged: (Int) -> Unit = {},
     onUpdateSearchBackInterceptor: (canExitSearch: Boolean, exitAction: () -> Unit) -> Unit = { _, _ -> },
     isImeVisibleOverride: Boolean? = null,
@@ -358,6 +378,12 @@ fun LauncherScreen(
         val failedLabel = uiState.launchErrorAppLabel ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(String.format(errorTemplate, failedLabel))
         onDismissError()
+    }
+    val otherLauncherNotFoundText = stringResource(R.string.other_launchers_not_found)
+    LaunchedEffect(uiState.otherLauncherNotFoundError) {
+        if (!uiState.otherLauncherNotFoundError) return@LaunchedEffect
+        snackbarHostState.showSnackbar(otherLauncherNotFoundText)
+        onDismissOtherLauncherError()
     }
 
     val selectedBucketState = remember { mutableStateOf<Char?>(null) }
@@ -428,6 +454,7 @@ fun LauncherScreen(
         isSettingsHubOpen ||
         uiState.wallpaperCropSession != null ||
         uiState.cityPickerState.isOpen ||
+        uiState.otherLauncherChoices != null ||
         uiState.selectedAppForMenu != null
     val showGesturesHintOverlay = uiState.showGesturesHint && !hasOtherDialogOrMenuOpen
     val showBeerTipOverlay = uiState.showBeerTip && !showGesturesHintOverlay && !hasOtherDialogOrMenuOpen
@@ -474,6 +501,7 @@ fun LauncherScreen(
             }
             isIconStyleDialogOpen -> isIconStyleDialogOpen = false
             isSettingsHubOpen -> isSettingsHubOpen = false
+            uiState.otherLauncherChoices != null -> onDismissOtherLauncherDialog()
             uiState.selectedAppForMenu != null -> onSelectAppForMenu(null)
             selectedBucketState.value != null -> selectedBucketState.value = null
             isImeVisible || isSearchFieldFocused || uiState.searchQuery.isNotEmpty() -> {
@@ -587,6 +615,21 @@ fun LauncherScreen(
         bottom = systemBarsInsets.calculateBottomPadding(),
     )
     var hostRootSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var untranslatedRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val pullOffsetPx = remember { Animatable(0f) }
+    val canPullToSwitchLauncher = !hasOtherDialogOrMenuOpen && !showGesturesHintOverlay && !showBeerTipOverlay
+
+    LaunchedEffect(canPullToSwitchLauncher) {
+        if (!canPullToSwitchLauncher && (pullOffsetPx.value != 0f || pullOffsetPx.targetValue != 0f)) {
+            pullOffsetPx.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
 
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme,
@@ -596,6 +639,11 @@ fun LauncherScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        untranslatedRootCoords = coords
+                    }
+                }
                 .onSizeChanged { size ->
                     if (size.width > 0 && size.height > 0 && hostRootSizePx != size) {
                         hostRootSizePx = size
@@ -614,7 +662,10 @@ fun LauncherScreen(
             )
 
             Scaffold(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationY = pullOffsetPx.value }
+                    .testTag("home_content_scaffold"),
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 snackbarHost = {
@@ -660,6 +711,10 @@ fun LauncherScreen(
                     resetOverlaySignal = resetOverlaySignal,
                     onSearchFocusChanged = { focused -> isSearchFieldFocused = focused },
                     onHomeAppLimitChanged = onHomeAppLimitChanged,
+                    canPullToSwitchLauncher = canPullToSwitchLauncher,
+                    pullOffsetPx = pullOffsetPx,
+                    untranslatedRootCoords = untranslatedRootCoords,
+                    onRequestSwitchToOtherLauncher = onRequestSwitchToOtherLauncher,
                 )
             } // closes Scaffold
 
@@ -938,7 +993,8 @@ fun LauncherScreen(
         !isWallpaperDialogOpen &&
         uiState.wallpaperCropSession == null &&
         !isAboutDialogOpen &&
-        !isDonateDialogOpen
+        !isDonateDialogOpen &&
+        uiState.otherLauncherChoices == null
     if (showSettingsHub) {
         SettingsHubDialog(
             currentLanguage = uiState.currentLanguage,
@@ -949,8 +1005,22 @@ fun LauncherScreen(
             onOpenIndicators = { isIndicatorColorsDialogOpen = true },
             onOpenIconStyle = { isIconStyleDialogOpen = true },
             onOpenWallpaper = { isWallpaperDialogOpen = true },
+            onSwitchLauncher = {
+                isSettingsHubOpen = false
+                clearSearchFocus()
+                onRequestSwitchToOtherLauncher()
+            },
             onOpenAbout = { isAboutDialogOpen = true },
             onDismiss = { isSettingsHubOpen = false },
+        )
+    }
+
+    val otherLauncherChoices = uiState.otherLauncherChoices
+    if (otherLauncherChoices != null) {
+        OtherLauncherChoiceDialog(
+            launchers = otherLauncherChoices,
+            onSelectLauncher = onSelectOtherLauncher,
+            onDismiss = onDismissOtherLauncherDialog,
         )
     }
 
@@ -1027,6 +1097,10 @@ internal fun LauncherHomeContent(
     resetOverlaySignal: Int = 0,
     onSearchFocusChanged: (Boolean) -> Unit = {},
     onHomeAppLimitChanged: (Int) -> Unit = {},
+    canPullToSwitchLauncher: Boolean = false,
+    pullOffsetPx: Animatable<Float, AnimationVector1D>? = null,
+    untranslatedRootCoords: LayoutCoordinates? = null,
+    onRequestSwitchToOtherLauncher: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tagPrefix = if (isTemplatePreview) "crop_template_" else ""
@@ -1254,12 +1328,38 @@ internal fun LauncherHomeContent(
         val homeRowBoundsInRoot = remember { HashMap<String, Rect>() }
         val popupRowBoundsInRoot = remember { HashMap<String, Rect>() }
         var middleBoxOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+        var emptySpaceCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
         var railBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
         var coreRailLeftInRoot by remember { mutableFloatStateOf(0f) }
         val currentSymbols by rememberUpdatedState(uiState.indexData.railSymbols)
         val currentShowAlphabetRail by rememberUpdatedState(showAlphabetRail)
         val currentAlphabetVibrationEnabled by rememberUpdatedState(uiState.fontSettings.alphabetVibrationEnabled)
         val currentOnBucketSelected by rememberUpdatedState(onBucketSelected)
+        val hapticFeedback = LocalHapticFeedback.current
+        val pullScope = rememberCoroutineScope()
+        val currentCanPullToSwitchLauncher by rememberUpdatedState(canPullToSwitchLauncher)
+        val currentOnRequestSwitchToOtherLauncher by rememberUpdatedState(onRequestSwitchToOtherLauncher)
+        val currentUntranslatedRootCoords by rememberUpdatedState(untranslatedRootCoords)
+        val deadZoneLeftPx = with(densityForWidth) { DEAD_ZONE_LEFT_DP.toPx() }
+        val pullThresholdPx = with(densityForWidth) { PULL_THRESHOLD_DP.toPx() }
+        val maxPullShiftPx = with(densityForWidth) { MAX_PULL_SHIFT_DP.toPx() }
+        val currentDeadZoneLeftPx by rememberUpdatedState(deadZoneLeftPx)
+        val currentPullThresholdPx by rememberUpdatedState(pullThresholdPx)
+        val currentMaxPullShiftPx by rememberUpdatedState(maxPullShiftPx)
+
+        LaunchedEffect(interactive, isSearchActive, isPopupVisibleState.value, pullOffsetPx) {
+            if (interactive && pullOffsetPx != null && (isSearchActive || isPopupVisibleState.value) &&
+                (pullOffsetPx.value != 0f || pullOffsetPx.targetValue != 0f)
+            ) {
+                pullOffsetPx.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+            }
+        }
 
         // Pre-warm popup label measurements off the critical touch frame so first alphabet press is lag-free
         val popupWarmupBaseStyle = MaterialTheme.typography.titleMedium
@@ -1312,6 +1412,7 @@ internal fun LauncherHomeContent(
                         Modifier.onGloballyPositioned { coords ->
                             if (coords.isAttached) {
                                 middleBoxOriginInRoot = coords.positionInRoot()
+                                emptySpaceCoords = coords
                             }
                         }
                     } else {
@@ -1386,17 +1487,221 @@ internal fun LauncherHomeContent(
                                 }
                             }
                             .pointerInput(interactive) {
-                                detectTapGestures(
-                                    onTap = {
-                                        when {
-                                            currentIsSearching -> currentOnExitSearch()
-                                            !isPopupVisibleState.value -> currentTapHomeEmptySpace()
+                                fun resolveRootPosition(localPos: Offset): Offset {
+                                    val root = currentUntranslatedRootCoords
+                                    val space = emptySpaceCoords
+                                    return if (root != null && space != null && root.isAttached && space.isAttached) {
+                                        root.localPositionOf(space, localPos)
+                                    } else {
+                                        Offset(
+                                            x = middleBoxOriginInRoot.x + localPos.x,
+                                            y = middleBoxOriginInRoot.y + localPos.y,
+                                        )
+                                    }
+                                }
+
+                                val slopPx = viewConfiguration.touchSlop
+                                val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(
+                                        requireUnconsumed = true,
+                                        pass = PointerEventPass.Main,
+                                    )
+                                    val downInLayoutRoot = Offset(
+                                        x = middleBoxOriginInRoot.x + down.position.x,
+                                        y = middleBoxOriginInRoot.y + down.position.y,
+                                    )
+                                    val inAlphabetDeadZone = currentShowAlphabetRail &&
+                                        railBoundsInRoot != Rect.Zero &&
+                                        downInLayoutRoot.y in railBoundsInRoot.top..railBoundsInRoot.bottom &&
+                                        downInLayoutRoot.x >= (railBoundsInRoot.left - currentDeadZoneLeftPx)
+                                    val touchesAppRow = when {
+                                        isPopupVisibleState.value ->
+                                            popupRowBoundsInRoot.values.any { it.contains(downInLayoutRoot) }
+                                        !currentIsSearching ->
+                                            homeRowBoundsInRoot.values.any { it.contains(downInLayoutRoot) }
+                                        else -> false
+                                    }
+                                    val canStartWallpaperOrPull = currentCanPullToSwitchLauncher &&
+                                        !isPopupVisibleState.value &&
+                                        !currentIsSearching &&
+                                        !inAlphabetDeadZone &&
+                                        !touchesAppRow
+
+                                    val startScreenPos = resolveRootPosition(down.position)
+                                    val startScreenX = startScreenPos.x
+                                    val startScreenY = startScreenPos.y
+                                    val downTimeMs = down.uptimeMillis
+                                    var lastTimeMs = downTimeMs
+                                    var enteredPull = false
+                                    var initialPullDy = 0f
+                                    var longPressHandled = false
+                                    var finishedInitialWait = false
+
+                                    while (!enteredPull && !longPressHandled && !finishedInitialWait) {
+                                        val elapsedMs = (lastTimeMs - downTimeMs).coerceAtLeast(0L)
+                                        val remainingMs = longPressTimeoutMs - elapsedMs
+                                        if (remainingMs <= 0L) {
+                                            if (canStartWallpaperOrPull &&
+                                                currentCanPullToSwitchLauncher &&
+                                                !isPopupVisibleState.value &&
+                                                !currentIsSearching
+                                            ) {
+                                                longPressHandled = true
+                                                currentLongPressHomeEmptySpace()
+                                            } else {
+                                                finishedInitialWait = true
+                                            }
+                                            break
                                         }
-                                    },
-                                    onLongPress = {
-                                        if (!isPopupVisibleState.value && !currentIsSearching) currentLongPressHomeEmptySpace()
-                                    },
-                                )
+                                        val event = withTimeoutOrNull(remainingMs) {
+                                            awaitPointerEvent(PointerEventPass.Main)
+                                        }
+                                        if (event == null) {
+                                            if (canStartWallpaperOrPull &&
+                                                currentCanPullToSwitchLauncher &&
+                                                !isPopupVisibleState.value &&
+                                                !currentIsSearching
+                                            ) {
+                                                longPressHandled = true
+                                                currentLongPressHomeEmptySpace()
+                                            } else {
+                                                finishedInitialWait = true
+                                            }
+                                            break
+                                        }
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.firstOrNull()
+                                        if (change == null) {
+                                            finishedInitialWait = true
+                                            break
+                                        }
+                                        lastTimeMs = change.uptimeMillis
+                                        if (change.isConsumed) {
+                                            finishedInitialWait = true
+                                            break
+                                        }
+                                        if (!change.pressed || change.changedToUpIgnoreConsumed()) {
+                                            change.consume()
+                                            when {
+                                                currentIsSearching -> currentOnExitSearch()
+                                                !isPopupVisibleState.value -> currentTapHomeEmptySpace()
+                                            }
+                                            finishedInitialWait = true
+                                            break
+                                        }
+                                        if (event.changes.count { it.pressed } > 1) {
+                                            finishedInitialWait = true
+                                            break
+                                        }
+                                        val currRootPos = resolveRootPosition(change.position)
+                                        val dx = currRootPos.x - startScreenX
+                                        val dy = currRootPos.y - startScreenY
+                                        if (hypot(dx, dy) > slopPx) {
+                                            if (pullOffsetPx != null &&
+                                                canStartWallpaperOrPull &&
+                                                currentCanPullToSwitchLauncher &&
+                                                !isPopupVisibleState.value &&
+                                                !currentIsSearching &&
+                                                dy > 0f &&
+                                                dy > abs(dx)
+                                            ) {
+                                                change.consume()
+                                                initialPullDy = dy
+                                                enteredPull = true
+                                            } else {
+                                                finishedInitialWait = true
+                                            }
+                                        }
+                                    }
+
+                                    if (enteredPull && pullOffsetPx != null) {
+                                        var holdJob: Job? = null
+                                        var triggered = false
+
+                                        fun launchSpringReset() {
+                                            pullScope.launch {
+                                                pullOffsetPx.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow,
+                                                    ),
+                                                )
+                                            }
+                                        }
+
+                                        fun applyPullDy(dy: Float) {
+                                            val clampedShift = (dy.coerceAtLeast(0f) * PULL_RESISTANCE)
+                                                .coerceIn(0f, currentMaxPullShiftPx)
+                                            pullScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                pullOffsetPx.snapTo(clampedShift)
+                                            }
+                                            if (dy >= currentPullThresholdPx) {
+                                                if (holdJob == null) {
+                                                    holdJob = pullScope.launch {
+                                                        delay(HOLD_AT_THRESHOLD_MS)
+                                                        if (!triggered &&
+                                                            currentCanPullToSwitchLauncher &&
+                                                            !isPopupVisibleState.value &&
+                                                            !currentIsSearching
+                                                        ) {
+                                                            triggered = true
+                                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            currentOnRequestSwitchToOtherLauncher()
+                                                            launchSpringReset()
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                holdJob?.cancel()
+                                                holdJob = null
+                                            }
+                                        }
+
+                                        try {
+                                            applyPullDy(initialPullDy)
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                                if (!triggered && (
+                                                        !currentCanPullToSwitchLauncher ||
+                                                            isPopupVisibleState.value ||
+                                                            currentIsSearching
+                                                        )
+                                                ) {
+                                                    break
+                                                }
+                                                val change = event.changes.firstOrNull { it.id == down.id }
+                                                    ?: event.changes.firstOrNull()
+                                                    ?: break
+                                                if (!change.pressed || change.changedToUpIgnoreConsumed()) {
+                                                    change.consume()
+                                                    break
+                                                }
+                                                if (event.changes.count { it.pressed } > 1) {
+                                                    break
+                                                }
+                                                change.consume()
+                                                if (!triggered) {
+                                                    val currRootPos = resolveRootPosition(change.position)
+                                                    val dy = currRootPos.y - startScreenY
+                                                    applyPullDy(dy)
+                                                }
+                                            }
+                                        } finally {
+                                            holdJob?.cancel()
+                                            holdJob = null
+                                            val alreadyResettingToZero =
+                                                pullOffsetPx.isRunning && pullOffsetPx.targetValue == 0f
+                                            if (!alreadyResettingToZero &&
+                                                (pullOffsetPx.value != 0f || pullOffsetPx.targetValue != 0f)
+                                            ) {
+                                                launchSpringReset()
+                                            }
+                                        }
+                                    }
+                                }
                             }
                     } else {
                         Modifier
