@@ -17,9 +17,11 @@ import com.example.data.OtherLauncher
 import com.example.model.InstalledApp
 import com.example.ui.DEAD_ZONE_LEFT_DP
 import com.example.ui.HOLD_AT_THRESHOLD_MS
+import com.example.ui.HOLD_HYSTERESIS_DP
 import com.example.ui.LauncherScreen
 import com.example.ui.LauncherViewModel
 import com.example.ui.PULL_THRESHOLD_DP
+import com.example.ui.TOUCH_JITTER_DP
 import com.example.ui.theme.VoidHomeTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,9 +124,9 @@ class HomeDeadZoneAndPullSwitchRobolectricTest {
     }
 
     @Test
-    fun `versionCode is 33 and versionName is new33`() {
-        assertEquals(33, BuildConfig.VERSION_CODE)
-        assertEquals("new33", BuildConfig.VERSION_NAME)
+    fun `versionCode is 34 and versionName is new34`() {
+        assertEquals(34, BuildConfig.VERSION_CODE)
+        assertEquals("new34", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -396,5 +398,160 @@ class HomeDeadZoneAndPullSwitchRobolectricTest {
         }
         composeRule.waitForIdle()
         assertEquals(0, switchRequests)
+    }
+
+    @Test
+    fun `long press on empty space with finger jitter inside 20dp opens wallpaper dialog`() {
+        setUpScreen()
+        val density = composeRule.density.density
+        val emptyBounds = composeRule.onNodeWithTag("home_empty_space").fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val appListBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        val safeRootX = (appListBounds.right + (railBounds.left - DEAD_ZONE_LEFT_DP.value * density)) * 0.5f
+        val startOffset = Offset(safeRootX - emptyBounds.left, 60f * density)
+
+        assertTrue(TOUCH_JITTER_DP.value >= 20f)
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            down(startOffset)
+            advanceEventTime(120L)
+            moveBy(Offset(9f * density, 6f * density))
+            advanceEventTime(120L)
+            moveBy(Offset(-18f * density, -2f * density))
+            advanceEventTime(120L)
+            moveBy(Offset(14f * density, -10f * density))
+            advanceEventTime(150L)
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun `dragging past 20dp sideways or upward cancels wallpaper long press without pull switch`() {
+        var switchRequests = 0
+        val repo = FakeGestureAppsRepository()
+        setUpScreen(
+            repo = repo,
+            onRequestSwitchOverride = { switchRequests += 1 },
+        )
+        val density = composeRule.density.density
+        val initialTop = composeRule.onNodeWithTag("home_content_scaffold")
+            .fetchSemanticsNode().boundsInRoot.top
+        val emptyBounds = composeRule.onNodeWithTag("home_empty_space").fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val appListBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        val safeRootX = (appListBounds.right + (railBounds.left - DEAD_ZONE_LEFT_DP.value * density)) * 0.5f
+
+        // Sideways drag (40dp)
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            down(Offset(safeRootX - emptyBounds.left, 80f * density))
+            moveBy(Offset(40f * density, 0f))
+            advanceEventTime(450L)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("wallpaper_dialog").fetchSemanticsNodes().size)
+        assertEquals(0, switchRequests)
+        assertEquals(
+            initialTop,
+            composeRule.onNodeWithTag("home_content_scaffold").fetchSemanticsNode().boundsInRoot.top,
+            0.5f,
+        )
+
+        // Upward drag (40dp)
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            down(Offset(safeRootX - emptyBounds.left, 120f * density))
+            moveBy(Offset(0f, -40f * density))
+            advanceEventTime(450L)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("wallpaper_dialog").fetchSemanticsNodes().size)
+        assertEquals(0, switchRequests)
+        assertEquals(
+            initialTop,
+            composeRule.onNodeWithTag("home_content_scaffold").fetchSemanticsNode().boundsInRoot.top,
+            0.5f,
+        )
+    }
+
+    @Test
+    fun `pull down with 10dp jitter around 130dp threshold still triggers launcher switch after 400ms`() {
+        val repo = FakeGestureAppsRepository()
+        setUpScreen(repo = repo)
+        val density = composeRule.density.density
+        val initialTop = composeRule.onNodeWithTag("home_content_scaffold")
+            .fetchSemanticsNode().boundsInRoot.top
+        val emptyBounds = composeRule.onNodeWithTag("home_empty_space").fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val appListBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        val safeRootX = (appListBounds.right + (railBounds.left - DEAD_ZONE_LEFT_DP.value * density)) * 0.5f
+        val startOffset = Offset(safeRootX - emptyBounds.left, 40f)
+
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            down(startOffset)
+            moveBy(Offset(0f, (PULL_THRESHOLD_DP.value + 2f) * density))
+            advanceEventTime(150L)
+            // Dip 10dp below PULL_THRESHOLD_DP (still within HOLD_HYSTERESIS_DP = 24dp)
+            moveBy(Offset(0f, -12f * density))
+            advanceEventTime(150L)
+            // Jitter back down past threshold
+            moveBy(Offset(0f, 20f * density))
+            advanceEventTime(160L)
+            up()
+        }
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        assertEquals(1, repo.launchedOtherLaunchers.size)
+        assertEquals(
+            initialTop,
+            composeRule.onNodeWithTag("home_content_scaffold").fetchSemanticsNode().boundsInRoot.top,
+            1.5f,
+        )
+    }
+
+    @Test
+    fun `pull down returning above 24dp hysteresis resets timer and does not switch launcher`() {
+        var switchRequests = 0
+        val repo = FakeGestureAppsRepository()
+        setUpScreen(
+            repo = repo,
+            onRequestSwitchOverride = { switchRequests += 1 },
+        )
+        val density = composeRule.density.density
+        val initialTop = composeRule.onNodeWithTag("home_content_scaffold")
+            .fetchSemanticsNode().boundsInRoot.top
+        val emptyBounds = composeRule.onNodeWithTag("home_empty_space").fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val appListBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        val safeRootX = (appListBounds.right + (railBounds.left - DEAD_ZONE_LEFT_DP.value * density)) * 0.5f
+        val startOffset = Offset(safeRootX - emptyBounds.left, 40f)
+
+        assertTrue(HOLD_HYSTERESIS_DP.value >= 24f)
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            down(startOffset)
+            // Reach threshold (135dp) and hold 260ms (< 400ms)
+            moveBy(Offset(0f, (PULL_THRESHOLD_DP.value + 5f) * density))
+            advanceEventTime(260L)
+            // Return above (PULL_THRESHOLD_DP - HOLD_HYSTERESIS_DP = 106dp) to 100dp -> timer must reset
+            moveBy(Offset(0f, -35f * density))
+            advanceEventTime(300L)
+            // Return down to 135dp for only 200ms (< 400ms): would fire if timer hadn't reset!
+            moveBy(Offset(0f, 35f * density))
+            advanceEventTime(200L)
+            up()
+        }
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        assertEquals(0, switchRequests)
+        assertTrue(repo.launchedOtherLaunchers.isEmpty())
+        assertEquals(
+            initialTop,
+            composeRule.onNodeWithTag("home_content_scaffold").fetchSemanticsNode().boundsInRoot.top,
+            1.5f,
+        )
     }
 }

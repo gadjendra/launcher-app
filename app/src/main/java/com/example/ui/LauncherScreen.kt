@@ -248,7 +248,9 @@ internal val HOME_APP_ROW_HEIGHT_DP = 48.dp
 internal val HOME_TOP_CLUSTER_HEIGHT_DP = 154.dp
 internal val HOME_BOTTOM_BAR_HEIGHT_DP = 66.dp
 internal val DEAD_ZONE_LEFT_DP = 28.dp
+internal val TOUCH_JITTER_DP = 20.dp
 internal val PULL_THRESHOLD_DP = 130.dp
+internal val HOLD_HYSTERESIS_DP = 24.dp
 internal const val HOLD_AT_THRESHOLD_MS = 400L
 internal const val PULL_RESISTANCE = 0.6f
 internal val MAX_PULL_SHIFT_DP = 180.dp
@@ -1341,10 +1343,14 @@ internal fun LauncherHomeContent(
         val currentOnRequestSwitchToOtherLauncher by rememberUpdatedState(onRequestSwitchToOtherLauncher)
         val currentUntranslatedRootCoords by rememberUpdatedState(untranslatedRootCoords)
         val deadZoneLeftPx = with(densityForWidth) { DEAD_ZONE_LEFT_DP.toPx() }
+        val touchJitterPx = with(densityForWidth) { TOUCH_JITTER_DP.toPx() }
         val pullThresholdPx = with(densityForWidth) { PULL_THRESHOLD_DP.toPx() }
+        val holdHysteresisPx = with(densityForWidth) { HOLD_HYSTERESIS_DP.toPx() }
         val maxPullShiftPx = with(densityForWidth) { MAX_PULL_SHIFT_DP.toPx() }
         val currentDeadZoneLeftPx by rememberUpdatedState(deadZoneLeftPx)
+        val currentTouchJitterPx by rememberUpdatedState(touchJitterPx)
         val currentPullThresholdPx by rememberUpdatedState(pullThresholdPx)
+        val currentHoldHysteresisPx by rememberUpdatedState(holdHysteresisPx)
         val currentMaxPullShiftPx by rememberUpdatedState(maxPullShiftPx)
 
         LaunchedEffect(interactive, isSearchActive, isPopupVisibleState.value, pullOffsetPx) {
@@ -1500,7 +1506,6 @@ internal fun LauncherHomeContent(
                                     }
                                 }
 
-                                val slopPx = viewConfiguration.touchSlop
                                 val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
 
                                 awaitEachGesture {
@@ -1598,7 +1603,7 @@ internal fun LauncherHomeContent(
                                         val currRootPos = resolveRootPosition(change.position)
                                         val dx = currRootPos.x - startScreenX
                                         val dy = currRootPos.y - startScreenY
-                                        if (hypot(dx, dy) > slopPx) {
+                                        if (hypot(dx, dy) > currentTouchJitterPx) {
                                             if (pullOffsetPx != null &&
                                                 canStartWallpaperOrPull &&
                                                 currentCanPullToSwitchLauncher &&
@@ -1638,8 +1643,10 @@ internal fun LauncherHomeContent(
                                             pullScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                                 pullOffsetPx.snapTo(clampedShift)
                                             }
-                                            if (dy >= currentPullThresholdPx) {
-                                                if (holdJob == null) {
+                                            val cancelThresholdPx =
+                                                (currentPullThresholdPx - currentHoldHysteresisPx).coerceAtLeast(0f)
+                                            if (holdJob == null) {
+                                                if (dy >= currentPullThresholdPx) {
                                                     holdJob = pullScope.launch {
                                                         delay(HOLD_AT_THRESHOLD_MS)
                                                         if (!triggered &&
@@ -1654,7 +1661,7 @@ internal fun LauncherHomeContent(
                                                         }
                                                     }
                                                 }
-                                            } else {
+                                            } else if (dy < cancelThresholdPx) {
                                                 holdJob?.cancel()
                                                 holdJob = null
                                             }
