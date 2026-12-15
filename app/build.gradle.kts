@@ -16,8 +16,8 @@ android {
     applicationId = "io.github.gadjendra.voidhome"
     minSdk = 21
     targetSdk = 29
-    versionCode = 34
-    versionName = "new34"
+    versionCode = 35
+    versionName = "new35"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

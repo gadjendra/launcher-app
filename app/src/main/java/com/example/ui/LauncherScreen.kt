@@ -1866,7 +1866,7 @@ internal fun LauncherHomeContent(
 
                                 LazyColumn(
                                     state = listState,
-                                    userScrollEnabled = interactive,
+                                    userScrollEnabled = false,
                                     verticalArrangement = Arrangement.Bottom,
                                     horizontalAlignment = Alignment.Start,
                                     modifier = Modifier

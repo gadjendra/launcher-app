@@ -11,6 +11,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import com.example.data.AppsRepository
 import com.example.data.DeviceStatus
 import com.example.data.OtherLauncher
@@ -69,12 +70,16 @@ class HomeDeadZoneAndPullSwitchRobolectricTest {
     ) : AppsRepository {
         override val homeAppKeys: Flow<List<String>> = MutableStateFlow(homeKeys)
         val launchedOtherLaunchers = mutableListOf<OtherLauncher>()
+        val launchedApps = mutableListOf<InstalledApp>()
 
         override suspend fun loadInstalledApps(): List<InstalledApp> = apps
         override suspend fun addHomeApp(componentKey: String): Boolean = false
         override suspend fun removeHomeApp(componentKey: String) {}
         override suspend fun saveHomeAppOrder(orderedKeys: List<String>) {}
-        override fun launchApp(app: InstalledApp): Boolean = true
+        override fun launchApp(app: InstalledApp): Boolean {
+            launchedApps += app
+            return true
+        }
         override fun openAppInfo(packageName: String) {}
         override fun uninstallApp(packageName: String) {}
         override fun isDefaultLauncher(): Boolean = true
@@ -124,9 +129,9 @@ class HomeDeadZoneAndPullSwitchRobolectricTest {
     }
 
     @Test
-    fun `versionCode is 34 and versionName is new34`() {
-        assertEquals(34, BuildConfig.VERSION_CODE)
-        assertEquals("new34", BuildConfig.VERSION_NAME)
+    fun `versionCode is 35 and versionName is new35`() {
+        assertEquals(35, BuildConfig.VERSION_CODE)
+        assertEquals("new35", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -553,5 +558,196 @@ class HomeDeadZoneAndPullSwitchRobolectricTest {
             composeRule.onNodeWithTag("home_content_scaffold").fetchSemanticsNode().boundsInRoot.top,
             1.5f,
         )
+    }
+
+    private fun mixedLengthRepo(): Pair<FakeGestureAppsRepository, InstalledApp> {
+        val shortApp = InstalledApp(
+            label = "Go",
+            packageName = "com.test.go",
+            activityName = "MainActivity",
+        )
+        val longApp = InstalledApp(
+            label = "Very Long Application Name That Extends Wide",
+            packageName = "com.test.longname",
+            activityName = "MainActivity",
+        )
+        val midApp = InstalledApp(
+            label = "Notes",
+            packageName = "com.test.notes",
+            activityName = "MainActivity",
+        )
+        val repo = FakeGestureAppsRepository(
+            apps = listOf(shortApp, longApp, midApp),
+            homeKeys = listOf(
+                shortApp.componentKey,
+                longApp.componentKey,
+                midApp.componentKey,
+            ),
+        )
+        return repo to shortApp
+    }
+
+    @Test
+    fun `long press inside app list bounds to the right of short name opens wallpaper dialog`() {
+        val (repo, shortApp) = mixedLengthRepo()
+        setUpScreen(repo = repo)
+        val density = composeRule.density.density
+        val emptyBounds = composeRule.onNodeWithTag("home_empty_space").fetchSemanticsNode().boundsInRoot
+        val appListBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        val shortRowBounds = composeRule.onNodeWithTag("home_item_${shortApp.packageName}")
+            .fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val deadZoneLeft = railBounds.left - DEAD_ZONE_LEFT_DP.value * density
+
+        val targetRootX = (shortRowBounds.right + appListBounds.right) * 0.5f
+        val targetRootY = shortRowBounds.center.y
+        assertTrue("Expected space to the right of short row inside appList", targetRootX > shortRowBounds.right + 4f)
+        assertTrue("Expected target inside home_app_list horizontal bounds", targetRootX < appListBounds.right)
+        assertTrue("Expected target left of alphabet dead zone", targetRootX < deadZoneLeft)
+
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            longClick(Offset(targetRootX - emptyBounds.left, targetRootY - emptyBounds.top))
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun `long press inside app list beside short name with jitter and 8 to 16px vertical drift opens wallpaper dialog`() {
+        val (repo, shortApp) = mixedLengthRepo()
+        setUpScreen(repo = repo)
+        val density = composeRule.density.density
+        val emptyBounds = composeRule.onNodeWithTag("home_empty_space").fetchSemanticsNode().boundsInRoot
+        val appListBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        val shortRowBounds = composeRule.onNodeWithTag("home_item_${shortApp.packageName}")
+            .fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val deadZoneLeft = railBounds.left - DEAD_ZONE_LEFT_DP.value * density
+
+        val targetRootX = (shortRowBounds.right + appListBounds.right) * 0.5f
+        val targetRootY = shortRowBounds.center.y
+        assertTrue(targetRootX > shortRowBounds.right + 4f)
+        assertTrue(targetRootX < appListBounds.right)
+        assertTrue(targetRootX < deadZoneLeft)
+
+        val startOffset = Offset(targetRootX - emptyBounds.left, targetRootY - emptyBounds.top)
+        // At density 2.0 (xhdpi), touchSlop is 8dp = 16px while TOUCH_JITTER_DP is 20dp = 40px.
+        // Move 12px vertically (within 8-16px), then +6px more (total dy = 18px > touchSlop), then settle to +14px.
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            down(startOffset)
+            advanceEventTime(100L)
+            moveBy(Offset(4f, 12f))
+            advanceEventTime(100L)
+            moveBy(Offset(-6f, 6f))
+            advanceEventTime(100L)
+            moveBy(Offset(3f, -4f))
+            advanceEventTime(160L)
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("wallpaper_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun `pull down with hold inside app list bounds beside short name switches launcher`() {
+        val (repo, shortApp) = mixedLengthRepo()
+        setUpScreen(repo = repo)
+        val density = composeRule.density.density
+        val initialTop = composeRule.onNodeWithTag("home_content_scaffold")
+            .fetchSemanticsNode().boundsInRoot.top
+        val emptyBounds = composeRule.onNodeWithTag("home_empty_space").fetchSemanticsNode().boundsInRoot
+        val appListBounds = composeRule.onNodeWithTag("home_app_list").fetchSemanticsNode().boundsInRoot
+        val shortRowBounds = composeRule.onNodeWithTag("home_item_${shortApp.packageName}")
+            .fetchSemanticsNode().boundsInRoot
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        val deadZoneLeft = railBounds.left - DEAD_ZONE_LEFT_DP.value * density
+
+        val targetRootX = (shortRowBounds.right + appListBounds.right) * 0.5f
+        val targetRootY = shortRowBounds.center.y
+        assertTrue(targetRootX > shortRowBounds.right + 4f)
+        assertTrue(targetRootX < appListBounds.right)
+        assertTrue(targetRootX < deadZoneLeft)
+
+        val startOffset = Offset(targetRootX - emptyBounds.left, targetRootY - emptyBounds.top)
+        val thresholdPlusDy = (PULL_THRESHOLD_DP.value + 20f) * density
+        composeRule.onNodeWithTag("home_empty_space").performTouchInput {
+            down(startOffset)
+            moveBy(Offset(0f, thresholdPlusDy))
+            advanceEventTime(HOLD_AT_THRESHOLD_MS + 50L)
+            up()
+        }
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        assertEquals(1, repo.launchedOtherLaunchers.size)
+        val restoredTop = composeRule.onNodeWithTag("home_content_scaffold")
+            .fetchSemanticsNode().boundsInRoot.top
+        assertEquals(initialTop, restoredTop, 1.5f)
+    }
+
+    @Test
+    fun `long press directly on app row opens app menu instead of wallpaper dialog`() {
+        val (repo, shortApp) = mixedLengthRepo()
+        val viewModel = setUpScreen(repo = repo)
+
+        composeRule.onNodeWithTag("home_item_${shortApp.packageName}").performTouchInput {
+            longClick()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(shortApp.componentKey, viewModel.uiState.value.selectedAppForMenu?.componentKey)
+        assertEquals(0, composeRule.onAllNodesWithTag("wallpaper_dialog").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `short tap directly on app row launches app`() {
+        val (repo, shortApp) = mixedLengthRepo()
+        setUpScreen(repo = repo)
+
+        composeRule.onNodeWithTag("home_item_${shortApp.packageName}").performTouchInput {
+            click()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(shortApp.componentKey), repo.launchedApps.map { it.componentKey })
+        assertEquals(0, composeRule.onAllNodesWithTag("wallpaper_dialog").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `alphabet popup list remains vertically scrollable`() {
+        val zebraApps = (1..20).map { idx ->
+            val padded = idx.toString().padStart(2, '0')
+            InstalledApp(
+                label = "Zebra $padded",
+                packageName = "com.test.zebra$padded",
+                activityName = "MainActivity",
+            )
+        }
+        val repo = FakeGestureAppsRepository(
+            apps = zebraApps,
+            homeKeys = listOf(zebraApps.first().componentKey),
+        )
+        setUpScreen(repo = repo)
+
+        val railBounds = composeRule.onNodeWithTag("alphabet_rail").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("alphabet_rail").performTouchInput {
+            click(Offset(railBounds.width * 0.5f, railBounds.height * 0.5f))
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("niagara_bucket_popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("popup_app_com.test.zebra01").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("popup_app_com.test.zebra20").fetchSemanticsNodes().size)
+
+        repeat(3) {
+            composeRule.onNodeWithTag("niagara_bucket_popup").performTouchInput {
+                swipeUp()
+            }
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithTag("popup_app_com.test.zebra20").assertIsDisplayed()
     }
 }
