@@ -153,6 +153,9 @@ class LauncherViewModel(
     private val liveAlphabetSettings = MutableStateFlow<Pair<Float, Float>?>(null)
     private val liveAlphabetVibration = MutableStateFlow<Boolean?>(null)
     private val liveCustomIndicatorColors = MutableStateFlow<IndicatorPaletteColors?>(null)
+    private val liveBatteryPreviewPercent = MutableStateFlow<Int?>(null)
+    private val liveWifiPreviewPercent = MutableStateFlow<Int?>(null)
+    private val liveMobilePreviewPercent = MutableStateFlow<Int?>(null)
     private val wallpaperErrorMessage = MutableStateFlow<String?>(null)
     private val isWallpaperLoading = MutableStateFlow(false)
     private val wallpaperCropSession = MutableStateFlow<WallpaperCropSession?>(null)
@@ -167,6 +170,9 @@ class LauncherViewModel(
     private var textStyleStrengthSaveJob: Job? = null
     private var alphabetSaveJob: Job? = null
     private var customIndicatorSaveJob: Job? = null
+    private var batteryPreviewSaveJob: Job? = null
+    private var wifiPreviewSaveJob: Job? = null
+    private var mobilePreviewSaveJob: Job? = null
     private var wallpaperLoadJob: Job? = null
     private var lastRefreshElapsedMs: Long = 0L
 
@@ -336,21 +342,47 @@ class LauncherViewModel(
         ClockHintAndLanguage(clockSettings, showGesturesHint, showBeerTip, language)
     }
 
+    private data class LiveIndicatorOverrides(
+        val customColors: IndicatorPaletteColors?,
+        val batteryPreviewPercent: Int?,
+        val wifiPreviewPercent: Int?,
+        val mobilePreviewPercent: Int?,
+    )
+
+    private val liveIndicatorOverridesBundle = combine(
+        liveCustomIndicatorColors,
+        liveBatteryPreviewPercent,
+        liveWifiPreviewPercent,
+        liveMobilePreviewPercent,
+    ) { customColors, batteryPreview, wifiPreview, mobilePreview ->
+        LiveIndicatorOverrides(
+            customColors = customColors,
+            batteryPreviewPercent = batteryPreview,
+            wifiPreviewPercent = wifiPreview,
+            mobilePreviewPercent = mobilePreview,
+        )
+    }
+
     private val appearanceUiBundle = combine(
         indicatorColorRepository.settings,
         fontSettingsRepository.settings,
-        liveCustomIndicatorColors,
+        liveIndicatorOverridesBundle,
         liveFontOverridesBundle,
         clockAndHintBundle,
-    ) { indicatorColors, fontSettings, liveCustom, liveFontOverrides, clockAndHint ->
-        val effectiveIndicator = if (liveCustom != null) {
+    ) { indicatorColors, fontSettings, liveIndicator, liveFontOverrides, clockAndHint ->
+        val withCustom = if (liveIndicator.customColors != null) {
             indicatorColors.copy(
                 selectedPreset = IndicatorPalettePreset.CUSTOM,
-                customColors = liveCustom,
+                customColors = liveIndicator.customColors,
             )
         } else {
             indicatorColors
         }
+        val effectiveIndicator = withCustom.copy(
+            batteryPreviewPercent = liveIndicator.batteryPreviewPercent ?: indicatorColors.batteryPreviewPercent,
+            wifiPreviewPercent = liveIndicator.wifiPreviewPercent ?: indicatorColors.wifiPreviewPercent,
+            mobilePreviewPercent = liveIndicator.mobilePreviewPercent ?: indicatorColors.mobilePreviewPercent,
+        )
         val effectiveFont = fontSettings.copy(
             fontColor = liveFontOverrides.fontColor ?: fontSettings.fontColor,
             textStyleStrength = liveFontOverrides.textStyleStrength ?: fontSettings.textStyleStrength,
@@ -834,6 +866,45 @@ class LauncherViewModel(
     fun onSelectMobileSignalStyle(style: SignalIndicatorStyle) {
         viewModelScope.launch {
             indicatorColorRepository.selectMobileSignalStyle(style)
+        }
+    }
+
+    fun onUpdateBatteryPreviewPercent(percent: Int, persistNow: Boolean) {
+        val clamped = percent.coerceIn(0, 100)
+        liveBatteryPreviewPercent.value = clamped
+        batteryPreviewSaveJob?.cancel()
+        if (!persistNow) return
+        batteryPreviewSaveJob = viewModelScope.launch {
+            indicatorColorRepository.updateBatteryPreviewPercent(clamped)
+            if (liveBatteryPreviewPercent.value == clamped) {
+                liveBatteryPreviewPercent.value = null
+            }
+        }
+    }
+
+    fun onUpdateWifiPreviewPercent(percent: Int, persistNow: Boolean) {
+        val clamped = percent.coerceIn(0, 100)
+        liveWifiPreviewPercent.value = clamped
+        wifiPreviewSaveJob?.cancel()
+        if (!persistNow) return
+        wifiPreviewSaveJob = viewModelScope.launch {
+            indicatorColorRepository.updateWifiPreviewPercent(clamped)
+            if (liveWifiPreviewPercent.value == clamped) {
+                liveWifiPreviewPercent.value = null
+            }
+        }
+    }
+
+    fun onUpdateMobilePreviewPercent(percent: Int, persistNow: Boolean) {
+        val clamped = percent.coerceIn(0, 100)
+        liveMobilePreviewPercent.value = clamped
+        mobilePreviewSaveJob?.cancel()
+        if (!persistNow) return
+        mobilePreviewSaveJob = viewModelScope.launch {
+            indicatorColorRepository.updateMobilePreviewPercent(clamped)
+            if (liveMobilePreviewPercent.value == clamped) {
+                liveMobilePreviewPercent.value = null
+            }
         }
     }
 

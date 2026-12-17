@@ -2351,8 +2351,13 @@ class ExampleRobolectricTest {
     @Test
     fun `DefaultIndicatorColorRepository persists selected palette, custom colors, and resets to Classic`(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        context.launcherDataStore.edit { it.clear() }
         val repo1 = com.example.data.DefaultIndicatorColorRepository(context)
-        assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, repo1.settings.first().selectedPreset)
+        val initial = repo1.settings.first()
+        assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, initial.selectedPreset)
+        assertEquals(null, initial.batteryPreviewPercent)
+        assertEquals(null, initial.wifiPreviewPercent)
+        assertEquals(null, initial.mobilePreviewPercent)
 
         repo1.selectPreset(com.example.data.IndicatorPalettePreset.NEON)
         assertEquals(com.example.data.IndicatorPalettePreset.NEON, repo1.settings.first().selectedPreset)
@@ -2363,16 +2368,26 @@ class ExampleRobolectricTest {
             low = androidx.compose.ui.graphics.Color(0xFFEC4899),
         )
         repo1.updateCustomColors(custom)
+        repo1.updateBatteryPreviewPercent(33)
+        repo1.updateWifiPreviewPercent(67)
+        repo1.updateMobilePreviewPercent(84)
 
-        // New instance restores both preset and custom colors
+        // New instance restores preset, custom colors, and preview slider values
         val repo2 = com.example.data.DefaultIndicatorColorRepository(context)
         val restored = repo2.settings.first()
         assertEquals(com.example.data.IndicatorPalettePreset.CUSTOM, restored.selectedPreset)
         assertEquals(custom, restored.customColors)
+        assertEquals(33, restored.batteryPreviewPercent)
+        assertEquals(67, restored.wifiPreviewPercent)
+        assertEquals(84, restored.mobilePreviewPercent)
 
-        // Reset returns Classic
+        // Reset returns Classic without overwriting custom preview slider values
         repo2.resetToClassic()
-        assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, repo2.settings.first().selectedPreset)
+        val afterReset = repo2.settings.first()
+        assertEquals(com.example.data.IndicatorPalettePreset.CLASSIC, afterReset.selectedPreset)
+        assertEquals(33, afterReset.batteryPreviewPercent)
+        assertEquals(67, afterReset.wifiPreviewPercent)
+        assertEquals(84, afterReset.mobilePreviewPercent)
         Unit
     }
 
@@ -3447,6 +3462,9 @@ class ExampleRobolectricTest {
                     onSelectBatteryStyle = viewModel::onSelectBatteryStyle,
                     onSelectWifiStyle = viewModel::onSelectWifiStyle,
                     onSelectMobileSignalStyle = viewModel::onSelectMobileSignalStyle,
+                    onUpdateBatteryPreviewPercent = viewModel::onUpdateBatteryPreviewPercent,
+                    onUpdateWifiPreviewPercent = viewModel::onUpdateWifiPreviewPercent,
+                    onUpdateMobilePreviewPercent = viewModel::onUpdateMobilePreviewPercent,
                 )
             }
         }
@@ -3490,14 +3508,194 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("64%")
         composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("88%")
 
-        // Closing dialog and reopening re-initializes slider snapshot from live phone status
+        // Closing dialog and reopening: untouched sliders initialize from live phone status (41%, 88%),
+        // while moved mobile slider remembers its saved position (15%)
         composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("41%")
         composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("88%")
-        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("100%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("15%")
+    }
+
+    @Test
+    fun `preview sliders persist across dialog reopen and ViewModel recreation while home shows real levels on close`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        runBlocking {
+            context.launcherDataStore.edit { it.clear() }
+        }
+        val fakeAppsRepo = FakeAppsRepository(apps = emptyList())
+        val viewModel1 = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = com.example.data.DefaultIndicatorColorRepository(context),
+        )
+        val statusFlow = MutableStateFlow(
+            sampleStatus().copy(
+                batteryPercent = 72,
+                cellularBars = 3,
+                cellularPercent = 78,
+                wifiPercent = 64,
+                isWifiConnected = true,
+            ),
+        )
+        var activeViewModel by mutableStateOf(viewModel1)
+
+        composeRule.setContent {
+            VoidHomeTheme {
+                androidx.compose.runtime.key(activeViewModel) {
+                    val vm = activeViewModel
+                    val state by vm.uiState.collectAsState()
+                    val status by statusFlow.collectAsState()
+                    LauncherScreen(
+                        uiState = state,
+                        deviceStatus = status,
+                        onSearchQueryChange = vm::onSearchQueryChange,
+                        onClearSearch = vm::clearSearch,
+                        onLaunchApp = vm::launchApp,
+                        onLaunchTopMatch = vm::launchTopMatch,
+                        onAddToHomeScreen = vm::addToHomeScreen,
+                        onRemoveFromHomeScreen = vm::removeFromHomeScreen,
+                        onOpenAppInfo = vm::openAppInfo,
+                        onUninstallApp = vm::uninstallApp,
+                        onSelectAppForMenu = vm::selectAppForMenu,
+                        onDismissError = vm::dismissError,
+                        onSelectIndicatorPreset = vm::onSelectIndicatorPreset,
+                        onUpdateCustomIndicatorColors = vm::onUpdateCustomIndicatorColors,
+                        onResetIndicatorColors = vm::onResetIndicatorColors,
+                        onSelectBatteryStyle = vm::onSelectBatteryStyle,
+                        onSelectWifiStyle = vm::onSelectWifiStyle,
+                        onSelectMobileSignalStyle = vm::onSelectMobileSignalStyle,
+                        onUpdateBatteryPreviewPercent = vm::onUpdateBatteryPreviewPercent,
+                        onUpdateWifiPreviewPercent = vm::onUpdateWifiPreviewPercent,
+                        onUpdateMobilePreviewPercent = vm::onUpdateMobilePreviewPercent,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Never moved yet -> quick dialogs start from live device status
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("72%")
+        composeRule.onNodeWithTag("battery_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        statusFlow.value = statusFlow.value.copy(batteryPercent = 61)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("61%")
+
+        // Move battery preview slider in BatteryStyleQuickDialog -> home previews 18%, then returns to real 61% on close
+        composeRule.onNodeWithTag("battery_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(18f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").assertTextEquals("18%")
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("18%")
+        composeRule.onNodeWithTag("battery_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("61%")
+
+        // Open SignalStyleQuickDialog -> untouched Wi-Fi & mobile sliders start at real 64% and 78%
+        composeRule.onNodeWithTag("wifi_status_row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("64%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("78%")
+
+        composeRule.onNodeWithTag("wifi_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(27f) }
+        composeRule.onNodeWithTag("mobile_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(43f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("27%")
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("43%")
+        composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("64%")
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("78%")
+
+        // Full IndicatorColorsDialog remembers all 3 sliders and persists edits across close
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("18%")
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("27%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("43%")
+
+        composeRule.onNodeWithTag("battery_preview_level_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(55f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("55%")
+        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("61%")
+
+        // Wait for async DataStore writes to finish before recreating ViewModel
+        val repoCheck = com.example.data.DefaultIndicatorColorRepository(context)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val saved = runBlocking { repoCheck.settings.first() }
+            saved.batteryPreviewPercent == 55 &&
+                saved.wifiPreviewPercent == 27 &&
+                saved.mobilePreviewPercent == 43
+        }
+
+        // Recreate ViewModel + DefaultIndicatorColorRepository with changed real status (simulating app restart)
+        statusFlow.value = statusFlow.value.copy(
+            batteryPercent = 91,
+            wifiPercent = 12,
+            cellularBars = 4,
+            cellularPercent = 95,
+        )
+        val viewModel2 = LauncherViewModel(
+            repository = fakeAppsRepo,
+            indicatorColorRepository = com.example.data.DefaultIndicatorColorRepository(context),
+        )
+        activeViewModel = viewModel2
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val s = viewModel2.uiState.value.indicatorColorSettings
+            s.batteryPreviewPercent == 55 && s.wifiPreviewPercent == 27 && s.mobilePreviewPercent == 43
+        }
+        composeRule.waitForIdle()
+
+        // Home screen starts with real Session-2 values, NOT saved preview values
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("91%")
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("12%")
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("95%")
+
+        // Quick dialogs and full dialog restore saved 55%, 27%, 43% after restart
+        composeRule.onNodeWithTag("battery_ring").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("55%")
+        composeRule.onNodeWithTag("battery_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("91%")
+
+        composeRule.onNodeWithTag("cellular_status_row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("27%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("43%")
+        composeRule.onNodeWithTag("signal_quick_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("12%")
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("95%")
+
+        composeRule.onNodeWithTag("settings_button").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hub_row_indicators").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_preview_level_value").performScrollTo().assertTextEquals("55%")
+        composeRule.onNodeWithTag("wifi_preview_level_value").performScrollTo().assertTextEquals("27%")
+        composeRule.onNodeWithTag("mobile_preview_level_value").performScrollTo().assertTextEquals("43%")
+        composeRule.onNodeWithTag("indicator_colors_dialog_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("battery_percent_text").assertTextEquals("91%")
+        composeRule.onNodeWithTag("wifi_percent_text").assertTextEquals("12%")
+        composeRule.onNodeWithTag("cellular_percent_text", useUnmergedTree = true).assertTextEquals("95%")
     }
 
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
@@ -8464,6 +8662,18 @@ class ExampleRobolectricTest {
 
         override suspend fun selectMobileSignalStyle(style: com.example.data.SignalIndicatorStyle) {
             state.value = state.value.copy(mobileSignalStyle = style)
+        }
+
+        override suspend fun updateBatteryPreviewPercent(percent: Int) {
+            state.value = state.value.copy(batteryPreviewPercent = percent.coerceIn(0, 100))
+        }
+
+        override suspend fun updateWifiPreviewPercent(percent: Int) {
+            state.value = state.value.copy(wifiPreviewPercent = percent.coerceIn(0, 100))
+        }
+
+        override suspend fun updateMobilePreviewPercent(percent: Int) {
+            state.value = state.value.copy(mobilePreviewPercent = percent.coerceIn(0, 100))
         }
     }
 

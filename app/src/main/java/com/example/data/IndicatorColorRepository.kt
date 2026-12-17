@@ -178,6 +178,9 @@ data class IndicatorColorSettings(
     val batteryStyle: BatteryIndicatorStyle = BatteryIndicatorStyle.RING,
     val wifiStyle: SignalIndicatorStyle = SignalIndicatorStyle.CLASSIC,
     val mobileSignalStyle: SignalIndicatorStyle = SignalIndicatorStyle.STEPS,
+    val batteryPreviewPercent: Int? = null,
+    val wifiPreviewPercent: Int? = null,
+    val mobilePreviewPercent: Int? = null,
 ) {
     val activeColors: IndicatorPaletteColors
         get() = if (selectedPreset == IndicatorPalettePreset.CUSTOM) {
@@ -195,6 +198,9 @@ interface IndicatorColorRepository {
     suspend fun selectBatteryStyle(style: BatteryIndicatorStyle) {}
     suspend fun selectWifiStyle(style: SignalIndicatorStyle) {}
     suspend fun selectMobileSignalStyle(style: SignalIndicatorStyle) {}
+    suspend fun updateBatteryPreviewPercent(percent: Int) {}
+    suspend fun updateWifiPreviewPercent(percent: Int) {}
+    suspend fun updateMobilePreviewPercent(percent: Int) {}
 }
 
 object NoOpIndicatorColorRepository : IndicatorColorRepository {
@@ -205,6 +211,9 @@ object NoOpIndicatorColorRepository : IndicatorColorRepository {
     override suspend fun selectBatteryStyle(style: BatteryIndicatorStyle) {}
     override suspend fun selectWifiStyle(style: SignalIndicatorStyle) {}
     override suspend fun selectMobileSignalStyle(style: SignalIndicatorStyle) {}
+    override suspend fun updateBatteryPreviewPercent(percent: Int) {}
+    override suspend fun updateWifiPreviewPercent(percent: Int) {}
+    override suspend fun updateMobilePreviewPercent(percent: Int) {}
 }
 
 class DefaultIndicatorColorRepository(
@@ -220,6 +229,9 @@ class DefaultIndicatorColorRepository(
     private val mobileSignalStyleKey = stringPreferencesKey("mobile_indicator_style")
     private val signalStyleMigratedKey = booleanPreferencesKey("signal_indicator_style_migrated")
     private val legacySignalStyleKey = stringPreferencesKey("signal_indicator_style")
+    private val batteryPreviewPercentKey = intPreferencesKey("battery_preview_percent")
+    private val wifiPreviewPercentKey = intPreferencesKey("wifi_preview_percent")
+    private val mobilePreviewPercentKey = intPreferencesKey("mobile_preview_percent")
 
     private suspend fun migrateLegacySignalStyleIfNeeded() {
         context.launcherDataStore.edit { prefs ->
@@ -259,6 +271,9 @@ class DefaultIndicatorColorRepository(
                     batteryStyle = batteryStyle,
                     wifiStyle = wifiStyle,
                     mobileSignalStyle = mobileSignalStyle,
+                    batteryPreviewPercent = prefs[batteryPreviewPercentKey]?.coerceIn(0, 100),
+                    wifiPreviewPercent = prefs[wifiPreviewPercentKey]?.coerceIn(0, 100),
+                    mobilePreviewPercent = prefs[mobilePreviewPercentKey]?.coerceIn(0, 100),
                 )
             },
         )
@@ -312,6 +327,24 @@ class DefaultIndicatorColorRepository(
             }
             prefs[mobileSignalStyleKey] = resolved.id
             prefs[signalStyleMigratedKey] = true
+        }
+    }
+
+    override suspend fun updateBatteryPreviewPercent(percent: Int) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[batteryPreviewPercentKey] = percent.coerceIn(0, 100)
+        }
+    }
+
+    override suspend fun updateWifiPreviewPercent(percent: Int) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[wifiPreviewPercentKey] = percent.coerceIn(0, 100)
+        }
+    }
+
+    override suspend fun updateMobilePreviewPercent(percent: Int) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[mobilePreviewPercentKey] = percent.coerceIn(0, 100)
         }
     }
 }

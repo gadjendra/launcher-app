@@ -102,13 +102,13 @@ internal fun IndicatorColorsDialog(
     settings: IndicatorColorSettings,
     realBatteryPercent: Int = 100,
     previewPercentOverride: Int? = null,
-    onPreviewPercentChange: (Int?) -> Unit = {},
+    onPreviewPercentChange: (Int?, Boolean) -> Unit = { _, _ -> },
     realWifiPercent: Int = 100,
     wifiPreviewPercentOverride: Int? = null,
-    onWifiPreviewPercentChange: (Int?) -> Unit = {},
+    onWifiPreviewPercentChange: (Int?, Boolean) -> Unit = { _, _ -> },
     realMobilePercent: Int = 100,
     mobilePreviewPercentOverride: Int? = null,
-    onMobilePreviewPercentChange: (Int?) -> Unit = {},
+    onMobilePreviewPercentChange: (Int?, Boolean) -> Unit = { _, _ -> },
     fontFamily: FontFamily = FontFamily.Default,
     isMonospace: Boolean = false,
     fontColor: Color = PureWhite,
@@ -125,9 +125,15 @@ internal fun IndicatorColorsDialog(
     val initialBatteryPreview = remember { realBatteryPercent.coerceIn(0, 100) }
     val initialWifiPreview = remember { realWifiPercent.coerceIn(0, 100) }
     val initialMobilePreview = remember { realMobilePercent.coerceIn(0, 100) }
-    val effectivePreviewPercent = (previewPercentOverride ?: initialBatteryPreview).coerceIn(0, 100)
-    val effectiveWifiPreviewPercent = (wifiPreviewPercentOverride ?: initialWifiPreview).coerceIn(0, 100)
-    val effectiveMobilePreviewPercent = (mobilePreviewPercentOverride ?: initialMobilePreview).coerceIn(0, 100)
+    val effectivePreviewPercent = (
+        previewPercentOverride ?: settings.batteryPreviewPercent ?: initialBatteryPreview
+        ).coerceIn(0, 100)
+    val effectiveWifiPreviewPercent = (
+        wifiPreviewPercentOverride ?: settings.wifiPreviewPercent ?: initialWifiPreview
+        ).coerceIn(0, 100)
+    val effectiveMobilePreviewPercent = (
+        mobilePreviewPercentOverride ?: settings.mobilePreviewPercent ?: initialMobilePreview
+        ).coerceIn(0, 100)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -291,7 +297,7 @@ internal fun BatteryStyleQuickDialog(
     settings: IndicatorColorSettings,
     realBatteryPercent: Int = 100,
     previewPercentOverride: Int? = null,
-    onPreviewPercentChange: (Int?) -> Unit = {},
+    onPreviewPercentChange: (Int?, Boolean) -> Unit = { _, _ -> },
     fontFamily: FontFamily = FontFamily.Default,
     isMonospace: Boolean = false,
     fontColor: Color = PureWhite,
@@ -300,7 +306,9 @@ internal fun BatteryStyleQuickDialog(
 ) {
     val activeColors = settings.activeColors
     val initialBatteryPreview = remember { realBatteryPercent.coerceIn(0, 100) }
-    val effectivePreviewPercent = (previewPercentOverride ?: initialBatteryPreview).coerceIn(0, 100)
+    val effectivePreviewPercent = (
+        previewPercentOverride ?: settings.batteryPreviewPercent ?: initialBatteryPreview
+        ).coerceIn(0, 100)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -374,10 +382,10 @@ internal fun SignalStyleQuickDialog(
     settings: IndicatorColorSettings,
     realWifiPercent: Int = 100,
     wifiPreviewPercentOverride: Int? = null,
-    onWifiPreviewPercentChange: (Int?) -> Unit = {},
+    onWifiPreviewPercentChange: (Int?, Boolean) -> Unit = { _, _ -> },
     realMobilePercent: Int = 100,
     mobilePreviewPercentOverride: Int? = null,
-    onMobilePreviewPercentChange: (Int?) -> Unit = {},
+    onMobilePreviewPercentChange: (Int?, Boolean) -> Unit = { _, _ -> },
     onSelectWifiStyle: (SignalIndicatorStyle) -> Unit,
     onSelectMobileSignalStyle: (SignalIndicatorStyle) -> Unit,
     onDismiss: () -> Unit,
@@ -385,8 +393,12 @@ internal fun SignalStyleQuickDialog(
     val activeColors = settings.activeColors
     val initialWifiPreview = remember { realWifiPercent.coerceIn(0, 100) }
     val initialMobilePreview = remember { realMobilePercent.coerceIn(0, 100) }
-    val effectiveWifiPreviewPercent = (wifiPreviewPercentOverride ?: initialWifiPreview).coerceIn(0, 100)
-    val effectiveMobilePreviewPercent = (mobilePreviewPercentOverride ?: initialMobilePreview).coerceIn(0, 100)
+    val effectiveWifiPreviewPercent = (
+        wifiPreviewPercentOverride ?: settings.wifiPreviewPercent ?: initialWifiPreview
+        ).coerceIn(0, 100)
+    val effectiveMobilePreviewPercent = (
+        mobilePreviewPercentOverride ?: settings.mobilePreviewPercent ?: initialMobilePreview
+        ).coerceIn(0, 100)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -464,7 +476,7 @@ private fun BatteryStyleSelectionSection(
     fontFamily: FontFamily,
     isMonospace: Boolean,
     fontColor: Color,
-    onPreviewPercentChange: (Int?) -> Unit,
+    onPreviewPercentChange: (Int?, Boolean) -> Unit,
     onSelectStyle: (BatteryIndicatorStyle) -> Unit,
     showHeader: Boolean = true,
 ) {
@@ -547,10 +559,10 @@ private fun BatteryStyleSelectionSection(
             contentDescription = previewLabel,
             thumbColor = indicatorColorForPercent(previewPercent, palette),
             onValueChange = { raw ->
-                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100), false)
             },
             onValueChangeFinished = { raw ->
-                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100), true)
             },
             modifier = Modifier.testTag("battery_preview_level_slider"),
         )
@@ -637,8 +649,8 @@ private fun SignalStyleSelectionSection(
     wifiPreviewPercent: Int,
     mobilePreviewPercent: Int,
     palette: IndicatorPaletteColors,
-    onWifiPreviewPercentChange: (Int?) -> Unit,
-    onMobilePreviewPercentChange: (Int?) -> Unit,
+    onWifiPreviewPercentChange: (Int?, Boolean) -> Unit,
+    onMobilePreviewPercentChange: (Int?, Boolean) -> Unit,
     onSelectWifiStyle: (SignalIndicatorStyle) -> Unit,
     onSelectMobileStyle: (SignalIndicatorStyle) -> Unit,
     showHeader: Boolean = true,
@@ -709,7 +721,7 @@ private fun SignalStyleSubsection(
     previewPercent: Int,
     palette: IndicatorPaletteColors,
     dimZeroPercent: Boolean,
-    onPreviewPercentChange: (Int?) -> Unit,
+    onPreviewPercentChange: (Int?, Boolean) -> Unit,
     onSelectStyle: (SignalIndicatorStyle) -> Unit,
     sectionTag: String,
     gridTag: String,
@@ -789,10 +801,10 @@ private fun SignalStyleSubsection(
             contentDescription = "$title: $previewLabel",
             thumbColor = indicatorColorForPercent(previewPercent, palette),
             onValueChange = { raw ->
-                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100), false)
             },
             onValueChangeFinished = { raw ->
-                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100))
+                onPreviewPercentChange(raw.roundToInt().coerceIn(0, 100), true)
             },
             modifier = Modifier.testTag(sliderTag),
         )

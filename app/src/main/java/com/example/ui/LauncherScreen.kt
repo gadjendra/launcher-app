@@ -311,6 +311,9 @@ fun LauncherScreen(
     onSelectBatteryStyle: (BatteryIndicatorStyle) -> Unit = {},
     onSelectWifiStyle: (SignalIndicatorStyle) -> Unit = {},
     onSelectMobileSignalStyle: (SignalIndicatorStyle) -> Unit = {},
+    onUpdateBatteryPreviewPercent: (Int, Boolean) -> Unit = { _, _ -> },
+    onUpdateWifiPreviewPercent: (Int, Boolean) -> Unit = { _, _ -> },
+    onUpdateMobilePreviewPercent: (Int, Boolean) -> Unit = { _, _ -> },
     onSelectFont: (LauncherFontOption) -> Unit = {},
     onUpdateFontColor: (Color) -> Unit = {},
     onUpdateFontColorChange: ((Color, Boolean) -> Unit)? = null,
@@ -857,13 +860,28 @@ fun LauncherScreen(
             settings = uiState.indicatorColorSettings,
             realBatteryPercent = realBattery.percent,
             previewPercentOverride = batteryPreviewPercentState.value,
-            onPreviewPercentChange = { batteryPreviewPercentState.value = it },
+            onPreviewPercentChange = { value, persistNow ->
+                batteryPreviewPercentState.value = value
+                if (value != null) {
+                    onUpdateBatteryPreviewPercent(value, persistNow)
+                }
+            },
             realWifiPercent = realWifiPreviewPercent,
             wifiPreviewPercentOverride = wifiPreviewPercentState.value,
-            onWifiPreviewPercentChange = { wifiPreviewPercentState.value = it },
+            onWifiPreviewPercentChange = { value, persistNow ->
+                wifiPreviewPercentState.value = value
+                if (value != null) {
+                    onUpdateWifiPreviewPercent(value, persistNow)
+                }
+            },
             realMobilePercent = realMobilePreviewPercent,
             mobilePreviewPercentOverride = mobilePreviewPercentState.value,
-            onMobilePreviewPercentChange = { mobilePreviewPercentState.value = it },
+            onMobilePreviewPercentChange = { value, persistNow ->
+                mobilePreviewPercentState.value = value
+                if (value != null) {
+                    onUpdateMobilePreviewPercent(value, persistNow)
+                }
+            },
             fontFamily = fontOption.fontFamily,
             isMonospace = fontOption.isMonospace,
             fontColor = fontColor,
@@ -891,7 +909,12 @@ fun LauncherScreen(
             settings = uiState.indicatorColorSettings,
             realBatteryPercent = realBattery.percent,
             previewPercentOverride = batteryPreviewPercentState.value,
-            onPreviewPercentChange = { batteryPreviewPercentState.value = it },
+            onPreviewPercentChange = { value, persistNow ->
+                batteryPreviewPercentState.value = value
+                if (value != null) {
+                    onUpdateBatteryPreviewPercent(value, persistNow)
+                }
+            },
             fontFamily = fontOption.fontFamily,
             isMonospace = fontOption.isMonospace,
             fontColor = fontColor,
@@ -916,10 +939,20 @@ fun LauncherScreen(
             settings = uiState.indicatorColorSettings,
             realWifiPercent = realWifiPreviewPercent,
             wifiPreviewPercentOverride = wifiPreviewPercentState.value,
-            onWifiPreviewPercentChange = { wifiPreviewPercentState.value = it },
+            onWifiPreviewPercentChange = { value, persistNow ->
+                wifiPreviewPercentState.value = value
+                if (value != null) {
+                    onUpdateWifiPreviewPercent(value, persistNow)
+                }
+            },
             realMobilePercent = realMobilePreviewPercent,
             mobilePreviewPercentOverride = mobilePreviewPercentState.value,
-            onMobilePreviewPercentChange = { mobilePreviewPercentState.value = it },
+            onMobilePreviewPercentChange = { value, persistNow ->
+                mobilePreviewPercentState.value = value
+                if (value != null) {
+                    onUpdateMobilePreviewPercent(value, persistNow)
+                }
+            },
             onSelectWifiStyle = onSelectWifiStyle,
             onSelectMobileSignalStyle = onSelectMobileSignalStyle,
             onDismiss = {

@@ -1592,6 +1592,24 @@ class AdaptiveHomeLimitRobolectricTest {
             android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT
         assertEquals(requiredFlags, activityInfo.configChanges and requiredFlags)
     }
+
+    @Test
+    fun `MainActivity locks screenOrientation to portrait while keeping configChanges`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val activityInfo = context.packageManager.getActivityInfo(
+            android.content.ComponentName(context, MainActivity::class.java),
+            0,
+        )
+        assertEquals(
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            activityInfo.screenOrientation,
+        )
+        val requiredFlags = android.content.pm.ActivityInfo.CONFIG_ORIENTATION or
+            android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE or
+            android.content.pm.ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or
+            android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT
+        assertEquals(requiredFlags, activityInfo.configChanges and requiredFlags)
+    }
 }
 
 
