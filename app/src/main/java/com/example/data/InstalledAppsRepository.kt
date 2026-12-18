@@ -376,7 +376,7 @@ class AndroidAppsRepository(
             val cmp = collator.compare(a.label, b.label)
             if (cmp != 0) cmp else compareValuesBy(a, b, { it.packageName }, { it.activityName })
         }
-        return result
+        return filterOtherLaunchers(result)
     }
 
     override fun launchOtherLauncher(launcher: OtherLauncher): Boolean {
@@ -397,6 +397,14 @@ class AndroidAppsRepository(
 }
 
 private const val SELF_LAUNCHER_PACKAGE = "io.github.gadjendra.voidhome"
+private const val SETTINGS_PACKAGE_NAME = "com.android.settings"
+
+internal fun filterOtherLaunchers(launchers: List<OtherLauncher>): List<OtherLauncher> =
+    launchers.filterNot { launcher ->
+        launcher.packageName == SETTINGS_PACKAGE_NAME ||
+            launcher.activityName.endsWith("FallbackHome") ||
+            launcher.activityName.endsWith("NullHome")
+    }
 
 private const val NO_EXTRACTED_COLOR_SENTINEL = 0
 

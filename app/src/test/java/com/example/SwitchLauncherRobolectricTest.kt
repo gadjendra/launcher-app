@@ -24,6 +24,7 @@ import com.example.data.AndroidAppsRepository
 import com.example.data.AppsRepository
 import com.example.data.DeviceStatus
 import com.example.data.OtherLauncher
+import com.example.data.filterOtherLaunchers
 import com.example.model.InstalledApp
 import com.example.ui.LauncherScreen
 import com.example.ui.LauncherViewModel
@@ -261,6 +262,10 @@ class SwitchLauncherRobolectricTest {
         val selfEntry = makeHomeResolveInfo(context.packageName, "com.example.MainActivity", "Void Home")
         val resolverEntry = makeHomeResolveInfo("android", "com.android.internal.app.ResolverActivity", "System Resolver")
         val resolverSubEntry = makeHomeResolveInfo("com.vendor.chooser", "com.vendor.chooser.ResolverActivity", "Chooser")
+        val settingsFallbackEntry = makeHomeResolveInfo("com.android.settings", "com.android.settings.FallbackHome", "Settings")
+        val settingsNestedFallbackEntry = makeHomeResolveInfo("com.android.settings", "com.android.settings.Settings\$FallbackHome", "Settings Fallback")
+        val settingsPkgOtherEntry = makeHomeResolveInfo("com.android.settings", "com.android.settings.SomeOtherHome", "Settings Other")
+        val shellNullHomeEntry = makeHomeResolveInfo("com.android.shell", "com.android.shell.NullHome", "Null Home")
         val unexportedEntry = makeHomeResolveInfo("com.hidden.home", "com.hidden.home.Hidden", "Hidden", exported = false)
         val disabledEntry = makeHomeResolveInfo("com.disabled.home", "com.disabled.home.Main", "Disabled", enabled = false)
         val disabledAppEntry = makeHomeResolveInfo("com.disabledapp.home", "com.disabledapp.home.Main", "Disabled App", appEnabled = false)
@@ -275,6 +280,10 @@ class SwitchLauncherRobolectricTest {
                 selfEntry,
                 resolverEntry,
                 resolverSubEntry,
+                settingsFallbackEntry,
+                settingsNestedFallbackEntry,
+                settingsPkgOtherEntry,
+                shellNullHomeEntry,
                 unexportedEntry,
                 disabledEntry,
                 disabledAppEntry,
@@ -313,5 +322,77 @@ class SwitchLauncherRobolectricTest {
         assertEquals(component, startedIntent.component)
         val expectedFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         assertEquals(expectedFlags, startedIntent.flags and expectedFlags)
+    }
+
+    @Test
+    fun `filterOtherLaunchers removes FallbackHome, NullHome, and com_android_settings while keeping real launchers`() {
+        val trebuchet = OtherLauncher(
+            packageName = "org.lineageos.trebuchet",
+            activityName = "com.android.launcher3.Launcher",
+            label = "Trebuchet",
+        )
+        val mixed = listOf(
+            OtherLauncher("com.android.settings", ".FallbackHome", "FallbackHome"),
+            OtherLauncher("com.android.settings", ".Settings\$FallbackHome", "Settings Fallback"),
+            OtherLauncher("com.android.shell", ".NullHome", "NullHome"),
+            trebuchet,
+        )
+
+        assertEquals(listOf(trebuchet), filterOtherLaunchers(mixed))
+
+        val clean = listOf(
+            OtherLauncher("com.alpha.home", "com.alpha.home.Main", "Alpha Home"),
+            trebuchet,
+        )
+        assertEquals(clean, filterOtherLaunchers(clean))
+    }
+
+    @Test
+    fun `only service home stubs in PackageManager produce empty launcher list and show not found snackbar`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val shadowPm = Shadows.shadowOf(context.packageManager)
+
+        fun makeHomeResolveInfo(pkg: String, act: String, label: String): ResolveInfo {
+            val appInfo = ApplicationInfo().apply {
+                packageName = pkg
+                enabled = true
+            }
+            val actInfo = ActivityInfo().apply {
+                packageName = pkg
+                name = act
+                exported = true
+                enabled = true
+                applicationInfo = appInfo
+            }
+            return ResolveInfo().apply {
+                activityInfo = actInfo
+                nonLocalizedLabel = label
+            }
+        }
+
+        val homeQueryIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+        }
+        @Suppress("DEPRECATION")
+        shadowPm.addResolveInfoForIntent(
+            homeQueryIntent,
+            mutableListOf(
+                makeHomeResolveInfo(context.packageName, "com.example.MainActivity", "Void Home"),
+                makeHomeResolveInfo("com.android.settings", "com.android.settings.FallbackHome", "Settings"),
+                makeHomeResolveInfo("com.android.shell", "com.android.shell.NullHome", "NullHome"),
+            ),
+        )
+
+        val repo = AndroidAppsRepository(context)
+        assertTrue(repo.findOtherLaunchers().isEmpty())
+
+        val viewModel = LauncherViewModel(repository = repo)
+        setUpLauncherScreen(viewModel)
+
+        viewModel.requestSwitchToOtherLauncher()
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithTag("launcher_choice_dialog").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Другие лаунчеры не найдены").assertIsDisplayed()
     }
 }
