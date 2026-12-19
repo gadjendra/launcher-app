@@ -955,3 +955,52 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
+--- Fira Code (fira_code.ttf, fira_code_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2014-2020 The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- IBM Plex Mono (ibm_plex_mono.ttf, ibm_plex_mono_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2017 IBM Corp. All rights reserved.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- IBM Plex Sans (ibm_plex_sans.ttf, ibm_plex_sans_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2019 IBM Corp. All rights reserved.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- Inter (inter.ttf, inter_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- JetBrains Mono (jetbrains_mono.ttf, jetbrains_mono_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- Montserrat (montserrat.ttf, montserrat_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- Oswald (oswald.ttf, oswald_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2016 The Oswald Project Authors (https://github.com/googlefonts/OswaldFont)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- PT Mono (pt_mono.ttf) [SIL Open Font License 1.1] ---
+Copyright (c) 2010, ParaType Ltd. (http://www.paratype.com/public), with Reserved Font Names "PT Sans", "PT Serif", "PT Mono" and "ParaType".
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- Roboto (roboto.ttf, roboto_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
+
+--- Source Code Pro (source_code_pro.ttf, source_code_pro_bold.ttf) [SIL Open Font License 1.1] ---
+Copyright 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. The full license text is included above in this file and at https://openfontlicense.org
