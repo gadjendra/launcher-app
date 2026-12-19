@@ -129,9 +129,9 @@ class HomeDeadZoneAndPullSwitchRobolectricTest {
     }
 
     @Test
-    fun `versionCode is 38 and versionName is new38`() {
-        assertEquals(38, BuildConfig.VERSION_CODE)
-        assertEquals("new38", BuildConfig.VERSION_NAME)
+    fun `versionCode is 39 and versionName is new39`() {
+        assertEquals(39, BuildConfig.VERSION_CODE)
+        assertEquals("new39", BuildConfig.VERSION_NAME)
     }
 
     @Test
