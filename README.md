@@ -15,9 +15,21 @@ Minimalist Android launcher in the style of Niagara.
 
 ## Privacy / Приватность
 
-No ads and no analytics libraries. The app uses the network only for weather (Open-Meteo) and for looking up a city by coordinates (Nominatim, OpenStreetMap).
+No ads, no analytics and no crash-reporting libraries. No accounts, and no device or user identifiers are sent anywhere.
 
-Без рекламы и без библиотек аналитики. Сеть используется только для погоды (Open-Meteo) и поиска города по координатам (Nominatim, OpenStreetMap).
+The app uses the network only for the weather feature:
+- Open-Meteo: current weather for the chosen coordinates, and city search by name (the text you type and the interface language are sent).
+- Nominatim (OpenStreetMap): finds the city name from coordinates in automatic mode (coordinates and the interface language are sent). In automatic mode the Android system geocoder is asked first; depending on your device it may send the coordinates to the system provider (usually Google), which the app cannot control.
+
+Permissions: internet; approximate location (optional, only for automatic weather); network, Wi-Fi and phone state (only for the status indicators). The donation button opens PayPal in your browser.
+
+Без рекламы, без аналитики и без библиотек отчётов о сбоях. Нет учётных записей, никакие идентификаторы устройства или пользователя никуда не отправляются.
+
+Сеть используется только для погоды:
+- Open-Meteo: текущая погода по выбранным координатам и поиск города по названию (отправляются введённый текст и язык интерфейса).
+- Nominatim (OpenStreetMap): определение названия города по координатам в автоматическом режиме (отправляются координаты и язык интерфейса). В автоматическом режиме сначала запрашивается системный геокодер Android; в зависимости от телефона он может передать координаты системному провайдеру (обычно Google), приложение на это не влияет.
+
+Разрешения: интернет; приблизительное местоположение (необязательно, только для автоматической погоды); состояние сети, Wi-Fi и телефона (только для индикаторов). Кнопка пожертвования открывает PayPal в браузере.
 
 ## License / Лицензия
 
